@@ -1,0 +1,21 @@
+[package]
+name = "firkin"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+categories.workspace = true
+keywords = ["firkin", "barrel", "typescript", "tsconfig", "oxc"]
+description = "tsconfig-aware TypeScript barrel file generator."
+# The crates.io name `firkin` belongs to another project. Distribution is GitHub Release binaries plus npm. See docs/spec/11-research-and-decisions.md.
+publish = false
+
+[lib]
+name = "firkin"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

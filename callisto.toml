@@ -1,0 +1,34 @@
+# callisto configuration
+
+[[package]]
+match = "cargo/firkin"
+# The crate name `firkin` is taken on crates.io by an unrelated project, so firkin ships as release binaries (like the callisto CLI) and npm packages only.
+# To publish to crates.io later, rename the package (for example `firkin-cli`, keeping `[[bin]] name = "firkin"`) and add "crates-io" here.
+publish-to = ["github-release"]
+tag-template = "firkin@{version}"
+
+[release]
+product-package = "cargo/firkin"
+forge-repository = "orin-dx/firkin"
+
+[[release.artifact]]
+package = "cargo/firkin"
+target = "aarch64-apple-darwin"
+asset-name = "firkin-aarch64-apple-darwin.tar.gz"
+
+[[release.artifact]]
+package = "cargo/firkin"
+target = "x86_64-apple-darwin"
+asset-name = "firkin-x86_64-apple-darwin.tar.gz"
+
+[[release.artifact]]
+package = "cargo/firkin"
+target = "aarch64-unknown-linux-gnu"
+asset-name = "firkin-aarch64-unknown-linux-gnu.tar.gz"
+
+[[release.artifact]]
+package = "cargo/firkin"
+target = "x86_64-unknown-linux-gnu"
+asset-name = "firkin-x86_64-unknown-linux-gnu.tar.gz"
+
+# Planned (M4, M5): the npm packages @orin-dx/firkin and the platform addons join this file when packages/ exists.

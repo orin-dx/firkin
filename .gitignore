@@ -1,0 +1,27 @@
+# Rust build artifacts
+debug/
+target/
+**/*.rs.bk
+*.pdb
+**/mutants.out*/
+
+# Moon
+.moon/cache/
+.moon/docker/
+
+# Proto
+.proto/
+
+# Test coverage
+lcov.info
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Entire (local checkpoint and session history, not repo content)
+.entire/logs/
+.entire/metadata/
+.entire/tmp/
