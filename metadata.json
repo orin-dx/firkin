@@ -1,0 +1,74 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MASYTPDXW1M1291QCZCJH4Y4",
+  "strategy": "manual-commit",
+  "branch": "main",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "ARCHITECTURE.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/src/analyzer/mod.rs",
+    "crates/firkin/src/analyzer/tests.rs",
+    "crates/firkin/src/config/mod.rs",
+    "crates/firkin/src/config/tests.rs",
+    "crates/firkin/src/lib.rs",
+    "crates/firkin/src/tsconfig/mod.rs",
+    "crates/firkin/src/tsconfig/tests.rs",
+    "crates/firkin/src/workspace/mod.rs",
+    "crates/firkin/src/workspace/tests.rs",
+    "docs/adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md",
+    "docs/adr/0002-toml-config-and-no-script-config.md",
+    "docs/adr/0003-cycle-scope-is-barrel-induced-cycles.md",
+    "docs/adr/README.md",
+    "docs/spec/01-product-and-scope.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/11-research-and-decisions.md",
+    "packages/firkin/bin/firkin.mjs",
+    "packages/firkin/package.json",
+    "packages/firkin/src/index.ts",
+    "packages/firkin/src/loader.ts",
+    "packages/firkin/src/rolldown-plugin.ts",
+    "packages/firkin/src/types.ts",
+    "packages/firkin/src/vite-plugin.ts",
+    "packages/firkin/test/plugins.test.mjs",
+    "packages/firkin/tsconfig.json",
+    "packages/firkin/tsdown.config.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 83431,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 627232,
+    "output_tokens": 25713,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
