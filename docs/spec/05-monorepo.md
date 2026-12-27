@@ -8,7 +8,7 @@ Reasons carried over from that ADR: a WASM extension duplicates the command surf
 
 ## Workspace discovery
 
-`firkin generate --workspace` (or `--all`) finds projects from the workspace root.
+`firkin generate --workspace` (or `--all`) finds projects from the workspace root. Running `firkin` at a workspace root directory that has no `src/` directory auto-enables `--workspace`.
 
 1. Find the root: walk up from the current directory to the first directory containing `.moon/workspace.yml`, `pnpm-workspace.yaml`, or a `package.json` with `workspaces`. `--root` overrides.
 2. Walk the tree with the `ignore` crate (respects `.gitignore`), skipping the default deny directories.
@@ -19,10 +19,10 @@ Open question 3: read moon's `projects` globs from `.moon/workspace.yml` instead
 
 ## One process, many projects
 
-Per-project work runs in parallel. All projects share:
+Per-project work runs in parallel inside one unified `Session`. All projects share:
 
-- the parse cache ([02](02-baseline-behavior.md#parse-cache)), so a shared `types` package parsed for one project is not parsed again for the next;
-- one `oxc_resolver` instance per tsconfig, cached by path.
+- `ParseCache` ([02](02-baseline-behavior.md#parse-cache)), so a shared `types` package parsed for one project is not parsed again for the next;
+- `ResolverCache`, holding one `oxc_resolver` instance per tsconfig path.
 
 Results are grouped per project and reported in sorted order. One failing project does not stop others. The exit code is 1 if any project is stale or has an error-level diagnostic.
 
@@ -30,12 +30,7 @@ Results are grouped per project and reported in sorted order. One failing projec
 
 `export * from "@scope/ui"` where `@scope/ui` is a workspace package:
 
-| Policy | Behavior |
-| --- | --- |
-| `follow = "never"` (default) | Warn `star.unresolved`; names omitted |
-| `follow = "workspace"` | Resolve the package through the workspace (tsconfig `paths`, `references`, or `package.json` `exports` mapped back to source), parse its entry, and include its names |
-
-Default is `never`. Following another package's source couples one barrel's content to another package's barrel, so a change there makes this package stale. When `workspace` is on, `verify` accounts for it: the other package's files are dependencies in the cache entry, so a change invalidates correctly. The spike for mapping `exports` back to source is in [10](10-implementation-plan.md#m6-monorepo).
+v0.1 keeps `follow = "never"`: firkin emits a `star.unresolved` warning and omits the foreign package's names. Following another package's source couples one barrel's content to another package's source, making this package stale whenever the other changes. `follow = "workspace"` is deferred past v0.1.
 
 ## Entries from package.json
 

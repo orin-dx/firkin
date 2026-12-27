@@ -2,7 +2,7 @@
 
 ## What firkin is
 
-A Rust tool that scans TypeScript source directories and writes deterministic `index.ts` barrel files. It reads exports with a real parser (OXC), so output is correct under `isolatedModules` and `verbatimModuleSyntax`. It reads `tsconfig.json` itself, so the file set, the import specifier style and `@internal` stripping follow the project's own compiler settings instead of being configured twice. It runs across a monorepo in one process.
+A Rust tool that scans TypeScript source directories and writes deterministic `index.ts` barrel files with explicit named exports. Explicit named re-exports (`export { A } from "./a"` instead of `export *`) let Rolldown and Rspack lazy barrel optimization skip parsing unused submodules. It reads exports with a real parser (OXC), so output is correct under `isolatedModules` and `verbatimModuleSyntax`. It reads `tsconfig.json` itself, so the file set, the import specifier style and `@internal` stripping follow the project's own compiler settings instead of being configured twice. It runs across a monorepo in one process.
 
 Part of [Orin DX](https://orin-dx.com) (`github.com/orin-dx`). Agent-facing output goes through [michi](https://github.com/orin-dx/michi).
 
@@ -32,7 +32,7 @@ The naming log, including rejected names, is in [11-research-and-decisions.md](1
 
 | Tool | Approach | Where firkin differs |
 | --- | --- | --- |
-| barrelsby | Directory walk, text-based export detection, unmaintained | AST-accurate type vs value exports; boundary-aware directory modules; verify mode |
+| barrelsby | Directory walk, text-based export detection, `export *` output, unmaintained | AST-accurate type vs value exports; explicit named exports compatible with Rolldown/Rspack lazy barrel optimization; boundary-aware directory modules; verify mode |
 | ctix | TypeScript compiler API, per-directory create mode, config in its own file, `package.json` or tsconfig | Native speed; no compiler dependency; peer-aware multi-entry; cycle diagnostics |
 | create-index, barrelbot, barrelize | Simple generators | Same gaps as barrelsby |
 | oxlint `oxc/no-barrel-file`, `import/no-cycle` | Lint rules that flag barrels and cycles | Complementary. firkin generates barrels and reports only the cycles barrels cause. It does not replace the lint rules |

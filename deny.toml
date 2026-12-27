@@ -17,6 +17,7 @@ allow = [
     "Unicode-3.0", # unicode-ident
     "Zlib",
     "CC0-1.0",
+    "BSL-1.0", # xxhash-rust (via notify)
 ]
 
 [bans]

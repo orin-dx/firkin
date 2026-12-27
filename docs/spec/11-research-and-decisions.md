@@ -35,7 +35,7 @@ Gaps in all of them, found in the search: no cycle detection at generation time,
 
 ### What firkin already does better than the field
 
-Boundary-aware `directory-modules`, peer-aware multi-entry, type-versus-value exports from the AST, `@internal` stripping, a verify mode, LF-normalized idempotent writes.
+Explicit named exports (enabling Rolldown and Rspack lazy barrel optimization to skip parsing unused submodules, unlike `export *` generators), boundary-aware `directory-modules`, peer-aware multi-entry, type-versus-value exports from the AST, `@internal` stripping, a verify mode, LF-normalized idempotent writes.
 
 ## Cycle detection research
 
@@ -95,22 +95,37 @@ From the predecessor, with disposition.
 | 3 | `include` declared and never wired | Removed. tsconfig `include` replaces it ([06](06-config.md#decisions-inside-the-schema)) |
 | 4 | tsconfig resolver not wired | The headline feature: [03](03-tsconfig.md) |
 | 5 | Peer `exclude_dirs` matched by name at any depth | Path-rooted exclusion for peers ([02](02-baseline-behavior.md#entries-and-peer-boundaries)) |
-| 6 | Read-then-stat race in the cache | Open question 5 |
+| 6 | Read-then-stat race in the cache | Resolved: BLAKE3 content hash + `(mtime, len)` fast-path ([02](02-baseline-behavior.md#parse-cache)) |
 | 7 | Process-singleton cache, no manual flush | Add a clear function for tests and the NAPI addon |
 | 8 | README and `package.json` disagreed on Node version | Single source: `package.json`; a drift check |
 | 9 | Duplicate warning blames the later file | Report both paths ([04](04-cycles-and-diagnostics.md#silent-drops-to-fix)) |
 | 10 | `/index` stripped everywhere, so `sub/index.ts` appears as `./sub` | Keep; matches resolution; document it |
 | 11 | Peer boundaries removed nested entry exports from the main barrel | Document in a migration note |
 
+## Architecture review decisions (2026-12-25)
+
+Locked in with the owner before M1 implementation:
+
+- **ADRs accepted.** [ADR 0001](../adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md), [ADR 0002](../adr/0002-toml-config-and-no-script-config.md), and [ADR 0003](../adr/0003-cycle-scope-is-barrel-induced-cycles.md) moved from Proposed to Accepted.
+- **tsconfig split and TS 7.0/7.1 defaults.** `oxc_resolver` owns `extends` chain resolution (`extended_paths()`), `paths`, and module resolution; firkin's single Rust tsconfig loader reads and merges additional compiler/file-set fields (`include`, `exclude`, `files`, `outDir`, `declarationDir`, `rootDir`, `stripInternal`, `module`, `moduleResolution`, `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`, `allowJs`, `contentMappers`) along that chain. TS 7.0/7.1 defaults apply (`module: esnext`, `rootDir` = tsconfig dir, `baseUrl`/`node10`/`classic` removed in TS 7.0, `contentMappers` emits an info diagnostic).
+- **Unified `Session` and pure `ProjectPlan`.** Single-project, `--workspace`, `watch`, and NAPI share one `Session` (`ParseCache` + `ResolverCache`). `plan` computes config provenance, file decisions, expected barrel content, and diagnostics without side effects; `generate` writes, `verify` diffs, and `explain` prints from that plan.
+- **Lazy barrel optimization.** Explicit named exports (`export { A } from "./a"`) allow Rolldown and Rspack lazy barrel optimization to skip unused submodules; `export *` generators defeat it.
+- **`@internal` attachment and allocator reuse.** Replaced the 5-byte comment gap heuristic with a whitespace-only gap check (at most one blank line, CRLF- and indentation-safe). Parallel analysis reuses one OXC `Allocator` per Rayon worker thread via `map_init` and `Allocator::reset()`.
+- **Safe overwrite guard.** Writer refuses to overwrite an existing target file containing hand-written non-export statements unless `--force` is passed.
+- **Trimmed v0.1 config surface.** Dropped `exclude_regex`, deferred `firkin.toml` `extends` chains (root `[defaults]` covers sharing), and deferred `follow = "workspace"` (`follow = "never"` with `star.unresolved`).
+- **Smart workspace auto-detection.** Running `firkin` at a workspace root with no `src/` auto-enables `--workspace`.
+- **Minimal-question `firkin init`.** Detect first, prompt only for judgment calls, support `--yes` for non-interactive/agent runs, and write minimal overrides only.
+- **Fast dev oracle.** TypeScript 7.1 (`tsgo`) adopted as the fast dev oracle alongside `tsc`.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.
 2. **Windows. Resolved: out of scope.** The predecessor shipped a Windows addon. The owner confirmed on 2026-12-25 that firkin is macOS and Linux only, like the sibling repos.
 3. **Moon project discovery** by walking or by reading `projects` globs.
-4. **`exclude_regex`** keep or drop after one release.
-5. **Cache validity.** mtime only, or mtime plus size plus content hash.
-6. **npm bin.** A Node shim into NAPI `run(argv)` (this spec's default), or a downloaded native binary.
-7. **Header comment** on generated files.
+4. **`exclude_regex`. Resolved: dropped (2026-12-25).** Removed from v0.1; project-relative `exclude` globs cover exclusion without keeping a second pattern syntax.
+5. **Cache validity. Resolved: BLAKE3 content hash + `(mtime, len)` fast-path (2026-12-25).** Fast-path hits when `(mtime, len)` matches; mismatches re-read and compare the BLAKE3 hash captured at read time, closing the read-then-stat race.
+6. **npm bin. Resolved: native binary in platform packages (2026-12-25).** Ship the native `firkin` binary in each `@orin-dx/firkin-<platform>` package alongside the `.node` addon, removing `run(argv)` from `crates/firkin-napi`, eliminating Node startup overhead, and keeping CLI deps out of the NAPI crate.
+7. **Header comment. Resolved: 1-line header on by default (2026-12-25).** Non-empty generated barrels start with `// Generated by firkin. Do not edit.` (`header = true`); opt out with `header = false`.
 8. **`.js` and `.jsx`** support for `allowJs` projects.
 
 ## Not verified

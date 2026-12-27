@@ -4,9 +4,9 @@
 
 ```
 crates/firkin          library and CLI (feature `cli`)
-crates/firkin-napi     cdylib, the only crate allowed `unsafe` at the FFI edge
-packages/firkin        npm: plugins, NAPI loader, the `firkin` bin shim
-packages/platform/*    generated platform packages
+crates/firkin-napi     cdylib, the only crate allowed `unsafe` at the FFI edge (no CLI deps)
+packages/firkin        npm: plugins, NAPI loader, thin launcher for the native `firkin` bin
+packages/platform/*    generated platform packages (`.node` addon + native `firkin` binary)
 ```
 
 `unsafe_code` is `deny` workspace-wide. `napi-derive` injects `#[allow(unsafe_code)]` in its glue, which is why the workspace uses `deny` and not `forbid`.
@@ -29,16 +29,17 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 | `generate(options)` | Results per project, per entry |
 | `verify(options)` | Verify results with diagnostics (the predecessor's TypeScript type omitted `diagnostics` from verify results; model them) |
 | `explain(options, path?)` | The explain data |
-| `run(argv)` | Exit code. Backs the `firkin` bin shim |
 
-Stateless per call. The process-lifetime parse cache makes repeated calls from a dev server cheap, as in the predecessor.
+Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`) makes repeated calls from a dev server cheap. The CLI is not exposed through NAPI (`run(argv)` is omitted), keeping `crates/firkin-napi` free of CLI dependencies (`clap`, terminal formatting) and smaller to build and ship.
 
 ## npm packages
 
 | Package | Contents |
 | --- | --- |
-| `@orin-dx/firkin` | `.` (types, `defineConfig` helper for plugin options), `./vite-plugin`, `./rolldown-plugin`, bin `firkin` |
-| `@orin-dx/firkin-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu` | The `.node` addon, as optional dependencies |
+| `@orin-dx/firkin` | `.` (types, `defineConfig` helper for plugin options), `./vite-plugin`, `./rolldown-plugin`, `firkin` / `frk` bin launcher |
+| `@orin-dx/firkin-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu` | Both the `.node` addon (for plugins) and the native `firkin` binary (for the CLI), as optional dependencies |
+
+Shipping the native `firkin` binary in each `@orin-dx/firkin-<platform>` package alongside the `.node` addon eliminates Node startup overhead for CLI invocations and keeps `crates/firkin-napi` free of CLI dependencies (resolves [open question 6](11-research-and-decisions.md#open-questions)).
 
 Targets match the sibling repos' macOS and Linux four-target set. The loader resolves the platform package with `createRequire`, checks the exported functions exist, and throws an error that names the missing package and the fix. A conformance test uses the same lookup function as production (the predecessor's two lookups drifted and the regression escaped CI).
 

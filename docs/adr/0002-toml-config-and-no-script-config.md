@@ -1,6 +1,6 @@
 # 2. TOML config, and no script config
 
-**Status:** Proposed **Date:** 2026-12-25
+**Status:** Accepted **Date:** 2026-12-25
 
 ## Context
 
@@ -14,7 +14,7 @@ The ecosystem has moved from config embedded in `package.json` to dedicated file
 
 - One loader, one schema, one precedence order across CLI, NAPI, plugins and moon tasks.
 - Users who want programmatic config build the plugin options object in their `vite.config.ts`. They get type safety from the exported option types.
-- No dynamic config, no imports of shared TypeScript config packages. Shared settings use `[defaults]` in a workspace root file and `extends`.
+- No dynamic config, no imports of shared TypeScript config packages. Shared settings use `[defaults]` in a workspace root file (`extends` is deferred past v0.1).
 - Supersedes an earlier planning suggestion of `firkin.config.ts`.
 
 ## Alternatives considered

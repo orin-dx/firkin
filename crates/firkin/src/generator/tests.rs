@@ -1,0 +1,264 @@
+use camino::Utf8PathBuf;
+
+use super::*;
+
+fn make_file(rel: &str, exports: &[(&str, ExportKind)]) -> FileExports {
+    FileExports {
+        rel_path: RelativePath::new(rel),
+        abs_path: Utf8PathBuf::from(format!("/pkg/src/{rel}")),
+        exports: exports.iter().map(|&(name, kind)| ExportItem { name: name.to_owned(), kind }).collect(),
+    }
+}
+
+fn opts(type_format: TypeFormat, extension: ResolvedExtension, header: bool) -> GenerateOptions {
+    GenerateOptions { type_format, extension, header }
+}
+
+#[test]
+fn format_specifier_none_strips_ts_extensions_and_nested_index() {
+    assert_eq!(format_specifier(&RelativePath::new("button.ts"), ResolvedExtension::None), "./button");
+    assert_eq!(format_specifier(&RelativePath::new("button.tsx"), ResolvedExtension::None), "./button");
+    assert_eq!(format_specifier(&RelativePath::new("mod.mts"), ResolvedExtension::None), "./mod");
+    assert_eq!(format_specifier(&RelativePath::new("mod.cts"), ResolvedExtension::None), "./mod");
+    assert_eq!(
+        format_specifier(&RelativePath::new("icons/payments/index.tsx"), ResolvedExtension::None),
+        "./icons/payments"
+    );
+    assert_eq!(
+        format_specifier(&RelativePath::new("icons/payments/index.ts"), ResolvedExtension::None),
+        "./icons/payments"
+    );
+    assert_eq!(format_specifier(&RelativePath::new("index.ts"), ResolvedExtension::None), "./index");
+    assert_eq!(format_specifier(&RelativePath::new("index/index.ts"), ResolvedExtension::None), "./index");
+}
+
+#[test]
+fn format_specifier_js_rewrites_extensions_and_preserves_index() {
+    assert_eq!(format_specifier(&RelativePath::new("button.ts"), ResolvedExtension::Js), "./button.js");
+    assert_eq!(format_specifier(&RelativePath::new("button.tsx"), ResolvedExtension::Js), "./button.js");
+    assert_eq!(format_specifier(&RelativePath::new("mod.mts"), ResolvedExtension::Js), "./mod.mjs");
+    assert_eq!(format_specifier(&RelativePath::new("mod.cts"), ResolvedExtension::Js), "./mod.cjs");
+    assert_eq!(format_specifier(&RelativePath::new("index.ts"), ResolvedExtension::Js), "./index.js");
+    assert_eq!(
+        format_specifier(&RelativePath::new("icons/payments/index.tsx"), ResolvedExtension::Js),
+        "./icons/payments/index.js"
+    );
+}
+
+#[test]
+fn format_specifier_ts_keeps_source_extensions_and_preserves_index() {
+    assert_eq!(format_specifier(&RelativePath::new("button.ts"), ResolvedExtension::Ts), "./button.ts");
+    assert_eq!(format_specifier(&RelativePath::new("button.tsx"), ResolvedExtension::Ts), "./button.tsx");
+    assert_eq!(format_specifier(&RelativePath::new("mod.mts"), ResolvedExtension::Ts), "./mod.mts");
+    assert_eq!(format_specifier(&RelativePath::new("mod.cts"), ResolvedExtension::Ts), "./mod.cts");
+    assert_eq!(
+        format_specifier(&RelativePath::new("icons/payments/index.tsx"), ResolvedExtension::Ts),
+        "./icons/payments/index.tsx"
+    );
+}
+
+#[test]
+fn declaration_format_splits_values_and_types_and_sorts_files() {
+    let files = vec![
+        make_file("utils.ts", &[("clamp", ExportKind::Value)]),
+        make_file(
+            "component.tsx",
+            &[("Size", ExportKind::Value), ("CompProps", ExportKind::Type), ("Comp", ExportKind::Value)],
+        ),
+        make_file("types.ts", &[("ButtonSlots", ExportKind::Type), ("ButtonProps", ExportKind::Type)]),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+
+    assert_eq!(
+        barrel.content,
+        concat!(
+            "export { Comp, Size } from \"./component\";\n",
+            "export type { CompProps } from \"./component\";\n",
+            "export type { ButtonProps, ButtonSlots } from \"./types\";\n",
+            "export { clamp } from \"./utils\";\n",
+        )
+    );
+    assert_eq!(barrel.export_count, 6);
+    assert_eq!(barrel.expected_exports, vec!["ButtonProps", "ButtonSlots", "Comp", "CompProps", "Size", "clamp"]);
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
+}
+
+#[test]
+fn modifier_format_combines_values_and_types_on_one_line() {
+    let files = vec![
+        make_file(
+            "component.tsx",
+            &[("Size", ExportKind::Value), ("CompProps", ExportKind::Type), ("Comp", ExportKind::Value)],
+        ),
+        make_file("interfaces.ts", &[("Foo", ExportKind::Type), ("Baz", ExportKind::Type)]),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Modifier, ResolvedExtension::None, false));
+
+    assert_eq!(
+        barrel.content,
+        concat!(
+            "export { Comp, type CompProps, Size } from \"./component\";\n",
+            "export { type Baz, type Foo } from \"./interfaces\";\n",
+        )
+    );
+    assert_eq!(barrel.export_count, 5);
+    assert_eq!(barrel.expected_exports, vec!["Baz", "Comp", "CompProps", "Foo", "Size"]);
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
+}
+
+#[test]
+fn symbol_sorting_is_case_insensitive_with_case_sensitive_tiebreak() {
+    let files = vec![make_file(
+        "symbols.ts",
+        &[
+            ("button", ExportKind::Value),
+            ("Beta", ExportKind::Value),
+            ("alpha", ExportKind::Value),
+            ("Button", ExportKind::Value),
+            ("aLpha", ExportKind::Value),
+        ],
+    )];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+
+    assert_eq!(barrel.content, "export { aLpha, alpha, Beta, Button, button } from \"./symbols\";\n");
+    assert_eq!(barrel.export_count, 5);
+}
+
+#[test]
+fn header_option_toggles_generated_banner() {
+    let files = vec![make_file("button.ts", &[("Button", ExportKind::Value)])];
+
+    let with_header = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::Js, true));
+    assert_eq!(with_header.content, format!("{GENERATED_HEADER}export {{ Button }} from \"./button.js\";\n"));
+
+    let without_header = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::Js, false));
+    assert_eq!(without_header.content, "export { Button } from \"./button.js\";\n");
+}
+
+#[test]
+fn empty_input_and_exportless_files_produce_empty_barrel() {
+    let options = opts(TypeFormat::Declaration, ResolvedExtension::None, true);
+
+    let empty = generate_barrel(&[], &options);
+    assert_eq!(empty.content, "");
+    assert_eq!(empty.export_count, 0);
+    assert_eq!(empty.expected_exports, Vec::<String>::new());
+    assert_eq!(empty.diagnostics, Vec::<Diagnostic>::new());
+
+    let no_exports = generate_barrel(&[make_file("empty.ts", &[])], &options);
+    assert_eq!(no_exports.content, "");
+    assert_eq!(no_exports.export_count, 0);
+    assert_eq!(no_exports.expected_exports, Vec::<String>::new());
+    assert_eq!(no_exports.diagnostics, Vec::<Diagnostic>::new());
+}
+
+#[test]
+fn first_file_wins_dedup_and_emits_duplicate_warning_for_unrelated_files() {
+    let files = vec![
+        make_file("b.ts", &[("Shared", ExportKind::Value), ("OnlyB", ExportKind::Value)]),
+        make_file("a.ts", &[("Shared", ExportKind::Value)]),
+        make_file("c.ts", &[("Shared", ExportKind::Type)]),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+
+    assert_eq!(barrel.content, concat!("export { Shared } from \"./a\";\n", "export { OnlyB } from \"./b\";\n",));
+    assert_eq!(barrel.export_count, 2);
+    assert_eq!(barrel.expected_exports, vec!["OnlyB", "Shared"]);
+    assert_eq!(barrel.diagnostics.len(), 2);
+
+    assert_eq!(barrel.diagnostics[0].level, DiagnosticLevel::Warn);
+    assert_eq!(barrel.diagnostics[0].code, "export.duplicate");
+    assert_eq!(
+        barrel.diagnostics[0].message,
+        "Duplicate export \"Shared\" from \"b.ts\", already exported from \"a.ts\""
+    );
+    assert_eq!(barrel.diagnostics[0].file, Some(Utf8PathBuf::from("/pkg/src/b.ts")));
+    assert_eq!(barrel.diagnostics[0].fields.get("symbol").map(String::as_str), Some("Shared"));
+    assert_eq!(barrel.diagnostics[0].fields.get("winning").map(String::as_str), Some("a.ts"));
+    assert_eq!(barrel.diagnostics[0].fields.get("losing").map(String::as_str), Some("b.ts"));
+
+    assert_eq!(barrel.diagnostics[1].file, Some(Utf8PathBuf::from("/pkg/src/c.ts")));
+    assert_eq!(
+        barrel.diagnostics[1].message,
+        "Duplicate export \"Shared\" from \"c.ts\", already exported from \"a.ts\""
+    );
+}
+
+#[test]
+fn reexport_chains_suppress_duplicate_warning() {
+    let cases = [
+        // Same parent directory where one file is `index.*`.
+        (
+            make_file("components/button.ts", &[("Button", ExportKind::Value)]),
+            make_file("components/index.ts", &[("Button", ExportKind::Value)]),
+        ),
+        // Directory prefix from parent index to nested implementation.
+        (
+            make_file("icons/index.ts", &[("VisaIcon", ExportKind::Value)]),
+            make_file("icons/payments/visa.ts", &[("VisaIcon", ExportKind::Value)]),
+        ),
+        // Module file whose stem matches the directory prefix of a nested file.
+        (
+            make_file("icons.ts", &[("VisaIcon", ExportKind::Value)]),
+            make_file("icons/visa.ts", &[("VisaIcon", ExportKind::Value)]),
+        ),
+        // Root `index.ts` re-exporting from a nested module.
+        (
+            make_file("index.ts", &[("Helper", ExportKind::Value)]),
+            make_file("nested/helper.ts", &[("Helper", ExportKind::Value)]),
+        ),
+    ];
+
+    let options = opts(TypeFormat::Declaration, ResolvedExtension::None, false);
+    for (first, second) in cases {
+        let barrel = generate_barrel(&[first, second], &options);
+        assert_eq!(barrel.export_count, 1);
+        assert_eq!(
+            barrel.diagnostics,
+            Vec::<Diagnostic>::new(),
+            "expected re-export chain to suppress duplicate warning"
+        );
+    }
+}
+
+#[test]
+fn sibling_directories_with_shared_string_prefix_still_warn() {
+    let files = vec![
+        make_file("foo/item.ts", &[("Item", ExportKind::Value)]),
+        make_file("foobar/item.ts", &[("Item", ExportKind::Value)]),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.export_count, 1);
+    assert_eq!(barrel.diagnostics.len(), 1);
+    assert_eq!(barrel.diagnostics[0].code, "export.duplicate");
+    assert_eq!(barrel.diagnostics[0].fields.get("winning").map(String::as_str), Some("foo/item.ts"));
+    assert_eq!(barrel.diagnostics[0].fields.get("losing").map(String::as_str), Some("foobar/item.ts"));
+}
+
+#[test]
+fn root_file_and_unrelated_subdir_file_still_warn() {
+    let files = vec![
+        make_file("alpha.ts", &[("Config", ExportKind::Value)]),
+        make_file("sub/beta.ts", &[("Config", ExportKind::Value)]),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.export_count, 1);
+    assert_eq!(barrel.diagnostics.len(), 1);
+    assert_eq!(barrel.diagnostics[0].code, "export.duplicate");
+}
+
+#[test]
+fn within_file_declaration_merging_keeps_value_without_warning() {
+    let files = vec![make_file("merged.ts", &[("Thing", ExportKind::Type), ("Thing", ExportKind::Value)])];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.content, "export { Thing } from \"./merged\";\n");
+    assert_eq!(barrel.export_count, 1);
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
+}

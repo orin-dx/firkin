@@ -8,9 +8,9 @@ The spec's decision log, [`docs/spec/11-research-and-decisions.md`](../spec/11-r
 
 One line per ADR, with what it guards. Add a line when you add an ADR.
 
-- [1. Rust core reads tsconfig through oxc_resolver](0001-rust-core-reads-tsconfig-through-oxc-resolver.md) (Proposed): one tsconfig walker, in Rust; JavaScript never passes derived tsconfig values; `tsc` is the oracle.
-- [2. TOML config, and no script config](0002-toml-config-and-no-script-config.md) (Proposed): `firkin.toml` only; no `package.json` field, no `firkin.config.ts`; plugins take the same options as an object.
-- [3. Cycle detection covers barrel-induced cycles only](0003-cycle-scope-is-barrel-induced-cycles.md) (Proposed): `export *` cycles and barrel self-imports; no whole-package graph; `michi-graph` if one is ever built.
+- [1. Rust core reads tsconfig through oxc_resolver](0001-rust-core-reads-tsconfig-through-oxc-resolver.md) (Accepted): one tsconfig walker, in Rust; JavaScript never passes derived tsconfig values; `tsc` is the oracle.
+- [2. TOML config, and no script config](0002-toml-config-and-no-script-config.md) (Accepted): `firkin.toml` only; no `package.json` field, no `firkin.config.ts`; plugins take the same options as an object.
+- [3. Cycle detection covers barrel-induced cycles only](0003-cycle-scope-is-barrel-induced-cycles.md) (Accepted): `export *` cycles and barrel self-imports; no whole-package graph; `michi-graph` if one is ever built.
 
 Changing any of these needs a new ADR. Proposed ADRs become Accepted when the owner confirms them.
 

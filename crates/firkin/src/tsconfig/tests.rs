@@ -1,0 +1,402 @@
+use std::fs;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use tempfile::TempDir;
+
+use super::{build_resolver, find_nearest_tsconfig, load_tsconfig};
+use crate::error::FirkinError;
+use crate::types::{DiagnosticLevel, ResolvedExtension};
+
+fn temp_dir() -> (TempDir, Utf8PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let path = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    (dir, path)
+}
+
+fn write(path: &Utf8Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, content).unwrap();
+}
+
+#[test]
+fn find_nearest_tsconfig_walks_up_ancestors() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(&tsconfig, "{}");
+    let nested = root.join("src/components/button");
+    fs::create_dir_all(&nested).unwrap();
+
+    assert_eq!(find_nearest_tsconfig(&nested), Some(tsconfig.clone()));
+    assert_eq!(find_nearest_tsconfig(&root), Some(tsconfig));
+
+    let (_empty_tmp, empty_root) = temp_dir();
+    assert_eq!(find_nearest_tsconfig(&empty_root), None);
+}
+
+#[test]
+fn empty_tsconfig_uses_defaults_and_excludes_out_dir_and_package_dirs() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "compilerOptions": {
+                "outDir": "dist",
+                "declarationDir": "types"
+            }
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert_eq!(loaded.path, tsconfig);
+    assert_eq!(loaded.directory, root);
+    assert!(!loaded.has_files_or_include);
+    assert_eq!(loaded.root_dir, Some(root.clone()));
+    assert_eq!(loaded.out_dir, Some(root.join("dist")));
+    assert_eq!(loaded.declaration_dir, Some(root.join("types")));
+
+    assert!(loaded.includes_file(&root.join("src/index.ts")));
+    assert!(loaded.includes_file(&root.join("index.ts")));
+    assert!(loaded.includes_file(&root.join("dist-extra/keep.ts")));
+
+    assert!(!loaded.includes_file(&root.join("dist/index.ts")));
+    assert!(!loaded.includes_file(&root.join("types/index.d.ts")));
+    assert!(!loaded.includes_file(&root.join("node_modules/pkg/index.ts")));
+    assert!(!loaded.includes_file(&root.join("bower_components/pkg/index.ts")));
+    assert!(!loaded.includes_file(&root.join("jspm_packages/pkg/index.ts")));
+    assert!(!loaded.includes_file(&root.join("../outside/a.ts")));
+}
+
+#[test]
+fn files_only_disables_default_include_and_beats_exclude() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "compilerOptions": { "outDir": "dist" },
+            "files": ["src/keep.ts", "dist/explicit.ts"],
+            "exclude": ["src/keep.ts", "dist"]
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert!(loaded.has_files_or_include);
+    assert!(loaded.includes_file(&root.join("src/keep.ts")));
+    assert!(loaded.includes_file(&root.join("dist/explicit.ts")));
+    assert!(!loaded.includes_file(&root.join("src/other.ts")));
+    assert!(!loaded.includes_file(&root.join("dist/other.ts")));
+}
+
+#[test]
+fn include_and_exclude_directory_and_glob_rules() {
+    let (_tmp, root) = temp_dir();
+    fs::create_dir_all(root.join("src/nested")).unwrap();
+    fs::create_dir_all(root.join("src/generated")).unwrap();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "include": ["src", "scripts/*.ts"],
+            "exclude": ["src/generated", "**/*.test.ts"]
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert!(loaded.has_files_or_include);
+    assert!(loaded.includes_file(&root.join("src/a.ts")));
+    assert!(loaded.includes_file(&root.join("src/nested/b.ts")));
+    assert!(loaded.includes_file(&root.join("scripts/build.ts")));
+    assert!(!loaded.includes_file(&root.join("scripts/sub/build.ts")));
+    assert!(!loaded.includes_file(&root.join("src/generated/a.ts")));
+    assert!(!loaded.includes_file(&root.join("src/a.test.ts")));
+    assert!(!loaded.includes_file(&root.join("src/nested/b.test.ts")));
+    assert!(!loaded.includes_file(&root.join("lib/a.ts")));
+}
+
+#[test]
+fn explicit_empty_exclude_overrides_default_out_dir_exclusion() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "compilerOptions": { "outDir": "dist" },
+            "exclude": []
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert!(loaded.includes_file(&root.join("dist/index.ts")));
+    assert!(loaded.includes_file(&root.join("node_modules/pkg/index.ts")));
+}
+
+#[test]
+fn single_extends_chain_inherits_and_overrides_fields() {
+    let (_tmp, root) = temp_dir();
+    let grandparent = root.join("tsconfig.grandparent.json");
+    let base = root.join("tsconfig.base.json");
+    let child = root.join("packages/app/tsconfig.json");
+
+    write(
+        &grandparent,
+        r#"{
+            // JSONC comment and trailing comma
+            "compilerOptions": {
+                "stripInternal": true,
+                "moduleResolution": "nodenext",
+                "module": "nodenext",
+            },
+            "include": ["src"],
+        }"#,
+    );
+    write(
+        &base,
+        r#"{
+            "extends": "./tsconfig.grandparent.json",
+            "compilerOptions": {
+                "allowImportingTsExtensions": true,
+                "rewriteRelativeImportExtensions": true
+            }
+        }"#,
+    );
+    write(
+        &child,
+        r#"{
+            "extends": "../../tsconfig.base.json",
+            "include": ["lib"]
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert_eq!(loaded.extended_paths, vec![base, grandparent]);
+    assert_eq!(loaded.strip_internal, Some(true));
+    assert_eq!(loaded.module_resolution.as_deref(), Some("nodenext"));
+    assert_eq!(loaded.module.as_deref(), Some("nodenext"));
+    assert_eq!(loaded.allow_importing_ts_extensions, Some(true));
+    assert_eq!(loaded.rewrite_relative_import_extensions, Some(true));
+
+    // Child `include` replaces base `include` rather than merging.
+    assert!(loaded.includes_file(&root.join("packages/app/lib/index.ts")));
+    assert!(!loaded.includes_file(&root.join("packages/app/src/index.ts")));
+    assert!(!loaded.includes_file(&root.join("src/index.ts")));
+}
+
+#[test]
+fn array_extends_gives_precedence_to_later_entries() {
+    let (_tmp, root) = temp_dir();
+    let first = root.join("tsconfig.first.json");
+    let second = root.join("tsconfig.second.json");
+    let child = root.join("tsconfig.json");
+
+    write(
+        &first,
+        r#"{
+            "compilerOptions": {
+                "stripInternal": false,
+                "moduleResolution": "bundler",
+                "allowImportingTsExtensions": true
+            }
+        }"#,
+    );
+    write(
+        &second,
+        r#"{
+            "compilerOptions": {
+                "stripInternal": true,
+                "moduleResolution": "nodenext"
+            }
+        }"#,
+    );
+    write(
+        &child,
+        r#"{
+            "extends": ["./tsconfig.first.json", "./tsconfig.second.json"]
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert_eq!(loaded.strip_internal, Some(true));
+    assert_eq!(loaded.module_resolution.as_deref(), Some("nodenext"));
+    assert_eq!(loaded.allow_importing_ts_extensions, Some(true));
+}
+
+#[test]
+fn config_dir_template_resolves_against_extending_config() {
+    let (_tmp, root) = temp_dir();
+    let base = root.join("configs/base.json");
+    let child = root.join("packages/web/tsconfig.json");
+
+    write(
+        &base,
+        r#"{
+            "compilerOptions": {
+                "rootDir": "${configDir}/src",
+                "outDir": "${configDir}/build"
+            },
+            "include": ["${configDir}/src"],
+            "exclude": ["${configDir}/src/ignored"]
+        }"#,
+    );
+    write(
+        &child,
+        r#"{
+            "extends": "../../configs/base.json"
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    let pkg_dir = root.join("packages/web");
+    assert_eq!(loaded.root_dir, Some(pkg_dir.join("src")));
+    assert_eq!(loaded.out_dir, Some(pkg_dir.join("build")));
+    assert!(loaded.includes_file(&pkg_dir.join("src/app.ts")));
+    assert!(!loaded.includes_file(&pkg_dir.join("src/ignored/skip.ts")));
+    assert!(!loaded.includes_file(&root.join("configs/src/app.ts")));
+}
+
+#[test]
+fn strip_internal_null_clears_inherited_value_and_handles_bom() {
+    let (_tmp, root) = temp_dir();
+    let base = root.join("tsconfig.base.json");
+    let child = root.join("tsconfig.json");
+
+    write(&base, "\u{FEFF}{\"compilerOptions\": {\"stripInternal\": true}}");
+    write(
+        &child,
+        r#"{
+            "extends": "./tsconfig.base.json",
+            "compilerOptions": {
+                "stripInternal": null
+            }
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert_eq!(loaded.strip_internal, None);
+}
+
+#[test]
+fn allow_js_and_content_mappers_emit_info_diagnostics() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "compilerOptions": {
+                "allowJs": true,
+                "contentMappers": [".css", ".svg"]
+            }
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert_eq!(loaded.allow_js, Some(true));
+    assert_eq!(loaded.content_mappers, vec![".css".to_owned(), ".svg".to_owned()]);
+
+    let codes: Vec<(DiagnosticLevel, &str)> = loaded.diagnostics.iter().map(|d| (d.level, d.code.as_str())).collect();
+    assert_eq!(
+        codes,
+        vec![(DiagnosticLevel::Info, "tsconfig.allow-js"), (DiagnosticLevel::Info, "tsconfig.content-mappers")]
+    );
+}
+
+#[test]
+fn broken_extends_reports_warn_diagnostic_without_failing_root() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "extends": "./does-not-exist.json",
+            "compilerOptions": { "stripInternal": true }
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert_eq!(loaded.strip_internal, Some(true));
+    assert_eq!(loaded.diagnostics.len(), 1);
+    assert_eq!(loaded.diagnostics[0].level, DiagnosticLevel::Warn);
+    assert_eq!(loaded.diagnostics[0].code, "tsconfig.diagnostic");
+}
+
+#[test]
+fn missing_root_tsconfig_returns_tsconfig_load_error() {
+    let (_tmp, root) = temp_dir();
+    let missing = root.join("tsconfig.json");
+    let err = load_tsconfig(&missing).unwrap_err();
+    assert!(matches!(err, FirkinError::TsconfigLoad { path, .. } if path == missing));
+}
+
+#[test]
+fn resolve_specifier_extension_covers_module_resolution_matrix() {
+    let (_tmp, root) = temp_dir();
+    let load_with = |name: &str, json: &str| {
+        let p = root.join(name);
+        write(&p, json);
+        load_tsconfig(&p).unwrap().0
+    };
+
+    let nodenext = load_with("tsconfig.nodenext.json", r#"{ "compilerOptions": { "moduleResolution": "NodeNext" } }"#);
+    assert_eq!(nodenext.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
+    assert_eq!(nodenext.resolve_specifier_extension(Some("commonjs")).0, ResolvedExtension::None);
+    assert_eq!(nodenext.resolve_specifier_extension(None).0, ResolvedExtension::None);
+
+    let node16 = load_with("tsconfig.node16.json", r#"{ "compilerOptions": { "moduleResolution": "node16" } }"#);
+    assert_eq!(node16.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
+    assert_eq!(node16.resolve_specifier_extension(None).0, ResolvedExtension::None);
+
+    let bundler = load_with("tsconfig.bundler.json", r#"{ "compilerOptions": { "moduleResolution": "bundler" } }"#);
+    assert_eq!(bundler.resolve_specifier_extension(Some("module")).0, ResolvedExtension::None);
+    assert_eq!(bundler.resolve_specifier_extension(None).0, ResolvedExtension::None);
+
+    let legacy_node = load_with("tsconfig.node.json", r#"{ "compilerOptions": { "moduleResolution": "node10" } }"#);
+    assert_eq!(legacy_node.resolve_specifier_extension(Some("module")).0, ResolvedExtension::None);
+
+    let implied_nodenext = load_with("tsconfig.implied.json", r#"{ "compilerOptions": { "module": "nodenext" } }"#);
+    assert_eq!(implied_nodenext.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
+    assert_eq!(implied_nodenext.resolve_specifier_extension(None).0, ResolvedExtension::None);
+
+    let default_cfg = load_with("tsconfig.default.json", r"{}");
+    let (ext, reason) = default_cfg.resolve_specifier_extension(Some("module"));
+    assert_eq!(ext, ResolvedExtension::None);
+    assert!(reason.contains("esnext"));
+
+    let rewrite_cfg = load_with(
+        "tsconfig.rewrite.json",
+        r#"{
+            "compilerOptions": {
+                "moduleResolution": "nodenext",
+                "allowImportingTsExtensions": true,
+                "rewriteRelativeImportExtensions": true
+            }
+        }"#,
+    );
+    assert_eq!(rewrite_cfg.allow_importing_ts_extensions, Some(true));
+    assert_eq!(rewrite_cfg.rewrite_relative_import_extensions, Some(true));
+    assert_eq!(rewrite_cfg.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
+}
+
+#[test]
+fn build_resolver_supports_extension_alias_and_tsconfig_paths() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "compilerOptions": {
+                "paths": { "@/*": ["./src/*"] }
+            }
+        }"#,
+    );
+    let target = root.join("src/utils.ts");
+    write(&target, "export const x = 1;\n");
+
+    let resolver = build_resolver(Some(&tsconfig));
+    let resolved_ext = resolver.resolve(root.join("src").as_std_path(), "./utils.js").unwrap();
+    assert_eq!(fs::canonicalize(resolved_ext.path()).unwrap(), fs::canonicalize(target.as_std_path()).unwrap());
+
+    let resolved_alias = resolver.resolve(root.as_std_path(), "@/utils").unwrap();
+    assert_eq!(fs::canonicalize(resolved_alias.path()).unwrap(), fs::canonicalize(target.as_std_path()).unwrap());
+}

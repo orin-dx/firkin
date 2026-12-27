@@ -1,6 +1,6 @@
 [package]
 name = "firkin"
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,9 +13,41 @@ description = "tsconfig-aware TypeScript barrel file generator."
 # The crates.io name `firkin` belongs to another project. Distribution is GitHub Release binaries plus npm. See docs/spec/11-research-and-decisions.md.
 publish = false
 
+[features]
+default = ["cli"]
+cli = ["dep:miette"]
+
 [lib]
 name = "firkin"
 path = "src/lib.rs"
+
+[dependencies]
+blake3.workspace = true
+camino.workspace = true
+globset.workspace = true
+ignore.workspace = true
+json-strip-comments.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_parser.workspace = true
+oxc_resolver.workspace = true
+oxc_span.workspace = true
+oxc_syntax.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+strsim.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+miette = { workspace = true, optional = true }
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

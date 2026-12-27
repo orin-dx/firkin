@@ -1,6 +1,6 @@
 # 07. CLI and output
 
-One CLI, in Rust (`clap` derive). The npm package's `firkin` bin is a thin shim into the same code ([08](08-napi-and-plugins.md#npm-packages)), so there is one implementation of flags, exit codes and output.
+One CLI, in Rust (`clap` derive). Each npm platform package ships the native `firkin` binary alongside the `.node` addon ([08](08-napi-and-plugins.md#npm-packages)), so there is one implementation of flags, exit codes and output with no Node startup overhead.
 
 Design rule from the suite: commands are workflows, not library calls. An agent should finish a task in one call.
 
@@ -12,7 +12,7 @@ Design rule from the suite: commands are workflows, not library calls. An agent 
 | `firkin verify` | Same pipeline, writes nothing, exits 1 if any barrel is stale. `generate --check` is an alias |
 | `firkin explain [PATH]` | Why a file is in or out of a barrel, which tsconfig and settings applied and where each value came from |
 | `firkin watch` | Regenerate on change under entry territories |
-| `firkin init` | Write a minimal `firkin.toml` from what it finds: entries from `package.json` or the build config, and a note on what tsconfig will supply |
+| `firkin init` | Detect project layout first, confirm only judgment calls interactively (`--yes` skips prompts), and write minimal `firkin.toml` overrides only |
 | `firkin schema` | Print the JSON Schema for `firkin.toml` |
 
 Every command takes the common flags below. `frk` is the same binary under a short name.
@@ -22,7 +22,7 @@ Every command takes the common flags below. `frk` is the same binary under a sho
 | Flag | Meaning |
 | --- | --- |
 | `--cwd <dir>` | Project directory (default: current) |
-| `--workspace` / `--all` | Every project under the workspace root ([05](05-monorepo.md)) |
+| `--workspace` / `--all` | Every project under the workspace root ([05](05-monorepo.md)); auto-enabled at a workspace root with no `src/` |
 | `--root <dir>` | Workspace root override |
 | `--config <path>` | Use this `firkin.toml` |
 | `--entry <name=path>` | Add or override an entry, repeatable |
@@ -31,6 +31,8 @@ Every command takes the common flags below. `frk` is the same binary under a sho
 | `--strip-internal` / `--no-strip-internal` | Override the derived default |
 | `--specifier-extension <auto\|none\|js\|ts>` | |
 | `--cycles <warn\|error\|off>` | |
+| `--force` | Overwrite an existing target file even if it contains hand-written non-export statements (overrides the non-barrel overwrite guard) |
+| `--yes` / `-y` | Accept detected defaults without prompting (`init`, for non-interactive shells and coding agents) |
 | `--format <text\|json\|toon>` | Output format (default `text`; `toon` for agents) |
 | `--verbose` | Include `derived.*` info diagnostics and stack traces on error |
 | `--quiet` | Errors only |
@@ -92,6 +94,15 @@ files: 214 matched, 31 excluded (tests 12, stories 9, tsconfig exclude 10)
 ```
 
 `firkin explain <path>` answers one file: included or excluded, which rule decided, and which barrel exports it.
+
+## `init`
+
+`firkin init` follows a minimal-question flow:
+
+1. **Detect first.** Inspect `tsconfig.json`, `package.json`, build config, workspace markers, and existing entry files before asking anything.
+2. **Confirm only judgment calls.** In an interactive TTY, prompt only where detection cannot decide unambiguously (such as multiple candidate entries or workspace root `[defaults]` versus a single project). Print what `tsconfig.json` already supplies without asking.
+3. **Non-interactive mode.** Pass `--yes` (`-y`) for scripts, CI, and coding agents to accept the detected defaults with zero prompts.
+4. **Write minimal overrides only.** Emit only keys that differ from built-in defaults or cannot be derived from `tsconfig.json`. Do not repeat `strip_internal`, `specifier_extension`, or `exclude` values that tsconfig already provides.
 
 ## Errors
 
