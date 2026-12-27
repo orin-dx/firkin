@@ -1,0 +1,70 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWA69AYASJBXY3RN0RZTN37",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T17:53:54.191196Z",
+  "branch": "feat/cli-output-watch-init",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/tests/cli.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "2bd405832c1f",
+  "previous_checkpoint_id": "01MAW9TT9YEMWM64NCXZYNBPMM",
+  "checkpoint_transcript_start": 923,
+  "transcript_lines_at_start": 923,
+  "token_usage": {
+    "input_tokens": 114155,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2704329,
+    "output_tokens": 5273,
+    "api_call_count": 9
+  },
+  "session_token_usage": {
+    "input_tokens": 3958792,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 77826516,
+    "output_tokens": 308392,
+    "api_call_count": 333
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  },
+  "summary": {
+    "intent": "Modify the firkin CLI and its tests, though the transcript contains only tool calls with no content, so the specific goal is not recoverable.",
+    "outcome": "Two files were edited, crates/firkin/src/cli/mod.rs and crates/firkin/tests/cli.rs, with several commands run in between, probably builds or tests. The results of those commands are not shown, so success cannot be confirmed.",
+    "learnings": {
+      "repo": [
+        "The firkin crate keeps its CLI implementation in crates/firkin/src/cli/mod.rs and its CLI integration tests in crates/firkin/tests/cli.rs.",
+        "The change touched both the implementation and the integration tests, which suggests CLI behavior changes are expected to come with test updates."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed a read, edit, run cycle: files were read, then edited, then commands were run, repeated three times, which looks like iterating against build or test feedback."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool inputs or outputs, so any errors, failing tests or blockers cannot be identified."
+    ],
+    "open_items": [
+      "It cannot be confirmed from the transcript that the final command succeeded. Re-run the firkin CLI tests to verify the changes."
+    ]
+  }
+}
