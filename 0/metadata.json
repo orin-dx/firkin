@@ -1,0 +1,69 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWB95ZD0JA579JV3V3V25YK",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T18:12:58.142128Z",
+  "branch": "feat/firkin-napi-bindings",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin-napi/src/lib.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "2bd405832c1f",
+  "previous_checkpoint_id": "01MAWA69AYASJBXY3RN0RZTN37",
+  "checkpoint_transcript_start": 944,
+  "transcript_lines_at_start": 944,
+  "token_usage": {
+    "input_tokens": 31772,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3280421,
+    "output_tokens": 3349,
+    "api_call_count": 10
+  },
+  "session_token_usage": {
+    "input_tokens": 3990564,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 81106937,
+    "output_tokens": 311741,
+    "api_call_count": 343
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  },
+  "summary": {
+    "intent": "Unknown from the transcript; the tool calls carry no arguments or output, but the work centered on the firkin-napi crate's Rust N-API bindings.",
+    "outcome": "A single file, crates/firkin-napi/src/lib.rs, was modified after reading several files and running commands. What the edit did and whether it worked is not recorded.",
+    "learnings": {
+      "repo": [
+        "The repo has a Rust workspace with a crates/ directory that includes a firkin-napi crate, which provides Node N-API bindings in src/lib.rs."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed a read-then-edit pattern: several file reads, one edit, then commands, probably to build or test the change.",
+        "The transcript only lists tool names with no arguments or results, so it cannot support detailed learnings."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool inputs or outputs, so the intent, the edit's content and the verification results cannot be determined."
+    ],
+    "open_items": [
+      "It is unknown whether the final run_command calls (likely build or test) succeeded, so the edit to crates/firkin-napi/src/lib.rs should be checked."
+    ]
+  }
+}
