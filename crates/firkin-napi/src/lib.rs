@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::Session;
 use firkin::config::{
-    CliOverrides, DefaultsToml, EntriesToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml,
+    CliOverrides, EntriesToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml, load_workspace_defaults,
 };
 use firkin::error::FirkinError;
 use firkin::file_io::{FileIoError, FileIoOp, canonicalize_utf8, into_utf8_path};
@@ -563,33 +563,13 @@ pub(crate) fn explain_with_session(
     Ok(build_explain_result(&plan, query))
 }
 
-fn load_workspace_defaults(workspace_root: &Utf8Path) -> Result<Option<(Utf8PathBuf, DefaultsToml)>, FirkinError> {
-    let path = workspace_root.join("firkin.toml");
-    let Some(toml_cfg) = load_firkin_toml(&path)? else {
-        return Ok(None);
-    };
-    let ws_entries = toml_cfg.workspace.and_then(|ws| ws.entries);
-    match (toml_cfg.defaults, ws_entries) {
-        (Some(mut defaults), Some(entries)) => {
-            if defaults.entries.is_none() {
-                defaults.entries = Some(entries);
-            }
-            Ok(Some((path, defaults)))
-        }
-        (Some(defaults), None) => Ok(Some((path, defaults))),
-        (None, Some(entries)) => Ok(Some((path, DefaultsToml { entries: Some(entries), ..DefaultsToml::default() }))),
-        (None, None) => Ok(None),
-    }
-}
-
 fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<ProjectPlan, FirkinError> {
     let ws_defaults =
         find_workspace_root(&parsed.cwd).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
     let ws_defaults_ref = ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
 
-    let needs_config_overlay = parsed.exclude.is_some()
-        || !parsed.entry.is_empty()
-        || parsed.workspace_entries == Some(WorkspaceEntriesMode::PackageJson);
+    let needs_config_overlay =
+        parsed.exclude.is_some() || !parsed.entry.is_empty() || parsed.workspace_entries.is_some();
 
     if !needs_config_overlay {
         return session.plan_project(&parsed.cwd, ws_defaults_ref, parsed.explicit_config.as_deref(), &parsed.cli);
@@ -619,8 +599,19 @@ fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<Projec
         }
     }
 
-    if parsed.workspace_entries == Some(WorkspaceEntriesMode::PackageJson) {
-        merged.entries = Some(EntriesToml::Mode("package-json".to_owned()));
+    match parsed.workspace_entries {
+        Some(WorkspaceEntriesMode::PackageJson) => {
+            merged.entries = Some(EntriesToml::Mode("package-json".to_owned()));
+        }
+        Some(WorkspaceEntriesMode::Config) => {
+            if matches!(merged.entries, Some(EntriesToml::Mode(_))) {
+                merged.entries = Some(EntriesToml::Mode("config".to_owned()));
+            }
+            if let Some(ws) = &mut merged.workspace {
+                ws.entries = Some("config".to_owned());
+            }
+        }
+        None => {}
     }
 
     let serialized = toml::to_string(&merged)

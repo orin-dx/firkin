@@ -519,10 +519,27 @@ fn explicit_missing_config_and_workspace_root_entries_mode_propagate() {
 
     // Combined `[defaults]` + `[workspace] entries = "package-json"` propagates both.
     write_file(dir.path(), "firkin.toml", "[defaults]\nheader = false\n\n[workspace]\nentries = \"package-json\"\n");
-    let generated = generate(Some(NapiOptions { cwd: Some(pkg_cwd), ..NapiOptions::default() })).unwrap();
+    let generated = generate(Some(NapiOptions { cwd: Some(pkg_cwd.clone()), ..NapiOptions::default() })).unwrap();
     assert_eq!(generated.entries[0].file, "src/public.ts");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("packages/sdk/src/public.ts")).unwrap(),
         "export { Client } from \"./client\";\n"
     );
+
+    // Passing workspace.entries = "config" overrides a project firkin.toml that opted into "package-json".
+    write_file(
+        dir.path(),
+        "packages/sdk/firkin.toml",
+        "entries = \"package-json\"\n[workspace]\nentries = \"package-json\"\n",
+    );
+    let overridden = explain(
+        Some(NapiOptions {
+            cwd: Some(pkg_cwd),
+            workspace: Some(NapiWorkspaceOptions { entries: Some("config".to_owned()) }),
+            ..NapiOptions::default()
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(overridden.entries[0].output, "src/index.ts");
 }
