@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWE8TMDTBDNVYNQVGR2CXFX",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T19:05:10.799894Z",
+  "branch": "feat/firkin-napi-bindings",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin-napi/src/lib.rs",
+    "crates/firkin-napi/src/tests.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "533e471ea79c",
+  "previous_checkpoint_id": "01MAWE7CE71R8175Q4104M23AV",
+  "checkpoint_transcript_start": 1112,
+  "transcript_lines_at_start": 1112,
+  "token_usage": {
+    "input_tokens": 4993,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 962402,
+    "output_tokens": 2177,
+    "api_call_count": 2
+  },
+  "session_token_usage": {
+    "input_tokens": 4243573,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 103551015,
+    "output_tokens": 353564,
+    "api_call_count": 398
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 9
+  },
+  "summary": {
+    "intent": "Modify the firkin-napi crate (Node N-API bindings), changing its implementation in lib.rs and updating the corresponding tests.",
+    "outcome": "Two edits were made, to crates/firkin-napi/src/lib.rs and crates/firkin-napi/src/tests.rs, and a command was run. The transcript has no tool output, so whether the command (likely a build or test run) passed is unknown.",
+    "learnings": {
+      "repo": [
+        "firkin-napi is a Rust crate under crates/ with its tests in a separate src/tests.rs module next to lib.rs."
+      ],
+      "code": [],
+      "workflow": [
+        "Changes to lib.rs were paired with test changes in tests.rs and followed by a command run, probably to verify the change."
+      ]
+    },
+    "friction": [],
+    "open_items": [
+      "Confirm the command run after the edits succeeded; the transcript shows no results.",
+      "The specific nature of the change is not visible in the transcript, so review the diffs to verify intent."
+    ]
+  }
+}
