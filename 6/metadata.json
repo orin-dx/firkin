@@ -1,0 +1,102 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
+  "session_id": "c3e8c544-1235-4c8f-be64-a26d03cf1f88",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T01:01:00.370733Z",
+  "branch": "wip/v0.1-snapshot",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml",
+    ".github/workflows/ci.yml",
+    ".typos.toml",
+    "ARCHITECTURE.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "crates/firkin-napi/src/lib.rs",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/src/bin/frk.rs",
+    "crates/firkin/src/lib.rs",
+    "crates/firkin/src/session/mod.rs",
+    "crates/firkin/tests/oracles.rs",
+    "crates/firkin/tests/snapshots.rs",
+    "deny.toml",
+    "docs/adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md",
+    "docs/adr/0002-toml-config-and-no-script-config.md",
+    "docs/adr/0003-cycle-scope-is-barrel-induced-cycles.md",
+    "docs/adr/README.md",
+    "docs/spec/01-product-and-scope.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/11-research-and-decisions.md",
+    "packages/firkin/test/native-e2e.test.mjs",
+    "proto/firkin.toml"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "c32f35b0fda4",
+  "token_usage": {
+    "input_tokens": 145303,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1540806,
+    "output_tokens": 43527,
+    "api_call_count": 19
+  },
+  "session_token_usage": {
+    "input_tokens": 145303,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1540806,
+    "output_tokens": 43527,
+    "api_call_count": 19
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  },
+  "summary": {
+    "intent": "Create an oracle test suite (crates/firkin/tests/oracles.rs) for the firkin Rust project, as a sub-agent task delegated by a parent agent, after surveying the project's specs, ADRs, and existing code and tests.",
+    "outcome": "Wrote crates/firkin/tests/oracles.rs, verified it with rustfmt --check, and sent a summary to the parent agent. The transcript does not show the tests being compiled or run.",
+    "learnings": {
+      "repo": [
+        "firkin is a Rust workspace with crates/firkin (core, includes the frk binary and session module), crates/firkin-napi (Node bindings), and packages/firkin (JS package with native e2e tests).",
+        "Design is documented in docs/spec/01-11 and ADRs in docs/adr/ (tsconfig resolution via oxc-resolver, TOML config with no script config, cycle scope limited to barrel-induced cycles); these specs are the source of truth for expected behavior in tests.",
+        "Existing test layout includes crates/firkin/tests/snapshots.rs and packages/firkin/test/native-e2e.test.mjs; oracles.rs is a new sibling integration test file.",
+        "Repo has supporting config such as .typos.toml, deny.toml, and CI workflows (ci.yml, callisto-release.yml) that may constrain new files."
+      ],
+      "code": [],
+      "workflow": [
+        "As a sub-agent, the final deliverable is reported back to the parent via send_message in addition to the file written.",
+        "Use rustfmt --check as a lightweight verification step when a full build may be slow or unavailable."
+      ]
+    },
+    "friction": [
+      "The transcript lacks tool output, so it can't be confirmed whether the new tests compile or pass; only formatting was verified.",
+      "Many files were read up front (about 25 reads) before writing, indicating high context-gathering cost for a single test file."
+    ],
+    "open_items": [
+      "Run cargo test for crates/firkin/tests/oracles.rs to confirm the oracles compile and pass.",
+      "Check that the new test file passes typos and the other CI checks (clippy, deny).",
+      "The file list shows many modified docs, specs, and CI files, so confirm which changes belong to this task versus the parent agent's concurrent work."
+    ]
+  }
+}

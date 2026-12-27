@@ -3,7 +3,7 @@
   "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
   "strategy": "manual-commit",
   "branch": "wip/v0.1-snapshot",
-  "checkpoints_count": 11,
+  "checkpoints_count": 12,
   "files_touched": [
     ".github/workflows/callisto-release.yml",
     ".github/workflows/ci.yml",
@@ -65,7 +65,8 @@
     "packages/firkin/npm/linux-x64-gnu/package.json",
     "packages/firkin/package.json",
     "packages/firkin/test/native-e2e.test.mjs",
-    "pnpm-workspace.yaml"
+    "pnpm-workspace.yaml",
+    "proto/firkin.toml"
   ],
   "sessions": [
     {
@@ -103,14 +104,20 @@
       "transcript": "/5/full.jsonl",
       "content_hash": "/5/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/6/metadata.json",
+      "transcript": "/6/full.jsonl",
+      "content_hash": "/6/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 3199473,
+    "input_tokens": 3344776,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 64055578,
-    "output_tokens": 330219,
-    "api_call_count": 316
+    "cache_read_tokens": 65596384,
+    "output_tokens": 373746,
+    "api_call_count": 335
   },
   "redaction": {
     "replacements": 160,
