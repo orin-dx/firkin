@@ -1,0 +1,69 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAW8H92TAM6JSQFH4ZTHP8W6",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T17:24:57.840547Z",
+  "branch": "feat/cli-output-watch-init",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "Cargo.lock",
+    "crates/firkin/Cargo.toml"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "57885c9f2290",
+  "previous_checkpoint_id": "01MATS89A39B0CC2YZVQPBHB9X",
+  "checkpoint_transcript_start": 814,
+  "transcript_lines_at_start": 814,
+  "token_usage": {
+    "input_tokens": 25397,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1644282,
+    "output_tokens": 2907,
+    "api_call_count": 8
+  },
+  "session_token_usage": {
+    "input_tokens": 3306104,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 67068133,
+    "output_tokens": 270429,
+    "api_call_count": 291
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  },
+  "summary": {
+    "intent": "Unclear from the transcript; the tool calls have no visible commands or output. The session appears to involve a change to the firkin crate's dependencies in a Rust workspace.",
+    "outcome": "Cargo.lock and crates/firkin/Cargo.toml were modified, likely a dependency or manifest update. Whether it built or tested successfully cannot be determined.",
+    "learnings": {
+      "repo": [
+        "Rust workspace with a crate at crates/firkin; the workspace has a root Cargo.lock that changes along with the crate's Cargo.toml."
+      ],
+      "code": [],
+      "workflow": [
+        "The session ran several shell commands before and after a single file edit, a typical investigate, edit, verify loop. The transcript has no command content, so details are unknown."
+      ]
+    },
+    "friction": [
+      "The transcript contains only tool names without commands, arguments or outputs, so specific problems cannot be identified."
+    ],
+    "open_items": [
+      "Verify the Cargo.toml and Cargo.lock changes build and pass tests; the transcript does not show this."
+    ]
+  }
+}
