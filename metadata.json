@@ -3,7 +3,7 @@
   "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
   "strategy": "manual-commit",
   "branch": "wip/v0.1-snapshot",
-  "checkpoints_count": 9,
+  "checkpoints_count": 10,
   "files_touched": [
     ".github/workflows/callisto-release.yml",
     ".github/workflows/ci.yml",
@@ -22,6 +22,7 @@
     "crates/firkin/Cargo.toml",
     "crates/firkin/benches/pipeline.rs",
     "crates/firkin/src/analyzer/tests.rs",
+    "crates/firkin/src/bin/frk.rs",
     "crates/firkin/src/cli/init.rs",
     "crates/firkin/src/cli/mod.rs",
     "crates/firkin/src/cli/tests.rs",
@@ -41,6 +42,7 @@
     "crates/firkin/tests/oracles.rs",
     "crates/firkin/tests/pipeline.rs",
     "crates/firkin/tests/properties.rs",
+    "crates/firkin/tests/snapshots.rs",
     "deny.toml",
     "docs/adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md",
     "docs/adr/0002-toml-config-and-no-script-config.md",
@@ -62,6 +64,7 @@
     "packages/firkin/npm/linux-arm64-gnu/package.json",
     "packages/firkin/npm/linux-x64-gnu/package.json",
     "packages/firkin/package.json",
+    "packages/firkin/test/native-e2e.test.mjs",
     "pnpm-workspace.yaml"
   ],
   "sessions": [
@@ -88,14 +91,20 @@
       "transcript": "/3/full.jsonl",
       "content_hash": "/3/content_hash.txt",
       "prompt": "/3/prompt.txt"
+    },
+    {
+      "metadata": "/4/metadata.json",
+      "transcript": "/4/full.jsonl",
+      "content_hash": "/4/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 2945258,
+    "input_tokens": 3095690,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 61436321,
-    "output_tokens": 270463,
-    "api_call_count": 276
+    "cache_read_tokens": 62778170,
+    "output_tokens": 313167,
+    "api_call_count": 293
   },
   "redaction": {
     "replacements": 159,

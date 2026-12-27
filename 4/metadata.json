@@ -1,0 +1,101 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
+  "session_id": "7da4da1a-7457-4bac-b3ed-07c4bc5060ec",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T01:00:46.250858Z",
+  "branch": "wip/v0.1-snapshot",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml",
+    ".github/workflows/ci.yml",
+    ".typos.toml",
+    "ARCHITECTURE.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "crates/firkin-napi/src/lib.rs",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/src/bin/frk.rs",
+    "crates/firkin/src/lib.rs",
+    "crates/firkin/src/session/mod.rs",
+    "crates/firkin/tests/oracles.rs",
+    "crates/firkin/tests/snapshots.rs",
+    "deny.toml",
+    "docs/adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md",
+    "docs/adr/0002-toml-config-and-no-script-config.md",
+    "docs/adr/0003-cycle-scope-is-barrel-induced-cycles.md",
+    "docs/adr/README.md",
+    "docs/spec/01-product-and-scope.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/11-research-and-decisions.md",
+    "packages/firkin/test/native-e2e.test.mjs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "0417bf231448",
+  "token_usage": {
+    "input_tokens": 150432,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1341849,
+    "output_tokens": 42704,
+    "api_call_count": 17
+  },
+  "session_token_usage": {
+    "input_tokens": 150432,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1341849,
+    "output_tokens": 42704,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  },
+  "summary": {
+    "intent": "Add a snapshot test suite (crates/firkin/tests/snapshots.rs) to the firkin Rust project as a sub-agent task, in the context of a broader multi-file change touching specs, ADRs, CI, and the Rust/NAPI crates.",
+    "outcome": "Created crates/firkin/tests/snapshots.rs after reading the existing code and docs and running several commands, verified it with `rustfmt --check`, and sent a summary to the parent agent. The transcript does not show the new tests being compiled or run.",
+    "learnings": {
+      "repo": [
+        "firkin is a Rust workspace with crates/firkin (core and the `frk` CLI binary), crates/firkin-napi (Node bindings) and packages/firkin (JS package with native e2e tests).",
+        "Design decisions are recorded as ADRs in docs/adr/ and numbered specs in docs/spec/ (for example 03-tsconfig, 07-cli-and-output, 09-testing). Tests are expected to stay consistent with these docs.",
+        "Integration tests live in crates/firkin/tests/ (oracles.rs, snapshots.rs).",
+        "CI is in .github/workflows/ci.yml, with a separate callisto-release.yml. The repo also uses deny.toml (cargo-deny) and .typos.toml (typos checker), so new files and words may need to pass those checks."
+      ],
+      "code": [],
+      "workflow": [
+        "The work was delegated to a sub-agent that reports back to a parent agent through send_message.",
+        "The agent verified formatting with `rustfmt --check` on the new file only. A full cargo test or clippy run would be needed to confirm the tests work."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool output or arguments, so the exact commands run and any errors hit cannot be recovered.",
+      "The Files Modified list covers many files (docs, CI, Cargo manifests) beyond snapshots.rs, which makes it unclear which changes belong to this task and which came from the parent or other agents."
+    ],
+    "open_items": [
+      "Run the snapshot tests with cargo (and add or review snapshot files) to confirm they pass; only rustfmt was verified.",
+      "Check that CI, deny.toml and .typos.toml accept the new test file and any new dependencies in crates/firkin/Cargo.toml.",
+      "Review that the docs/spec and ADR updates match the behavior the snapshots lock in."
+    ]
+  }
+}
