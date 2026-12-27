@@ -425,6 +425,9 @@ pub(super) fn write_line<W: std::io::Write>(writer: &mut W, line: &str) -> crate
 }
 
 fn write_block<W: std::io::Write>(writer: &mut W, text: &str) -> crate::error::Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
     write!(writer, "{text}")
         .map_err(|e| crate::file_io::FileIoError::new(crate::file_io::FileIoOp::Write, "stdout", e))?;
     if !text.ends_with('\n') {
