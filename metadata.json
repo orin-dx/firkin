@@ -3,7 +3,7 @@
   "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
   "strategy": "manual-commit",
   "branch": "wip/v0.1-snapshot",
-  "checkpoints_count": 12,
+  "checkpoints_count": 13,
   "files_touched": [
     ".github/workflows/callisto-release.yml",
     ".github/workflows/ci.yml",
@@ -27,9 +27,11 @@
     "crates/firkin/src/cli/mod.rs",
     "crates/firkin/src/cli/tests.rs",
     "crates/firkin/src/config/tests.rs",
+    "crates/firkin/src/error/tests.rs",
     "crates/firkin/src/file_io/tests.rs",
     "crates/firkin/src/generator/tests.rs",
     "crates/firkin/src/lib.rs",
+    "crates/firkin/src/output/tests.rs",
     "crates/firkin/src/scanner/tests.rs",
     "crates/firkin/src/session/mod.rs",
     "crates/firkin/src/session/tests.rs",
@@ -110,14 +112,20 @@
       "transcript": "/6/full.jsonl",
       "content_hash": "/6/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/7/metadata.json",
+      "transcript": "/7/full.jsonl",
+      "content_hash": "/7/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 3344776,
+    "input_tokens": 3483978,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 65596384,
-    "output_tokens": 373746,
-    "api_call_count": 335
+    "cache_read_tokens": 67714163,
+    "output_tokens": 417698,
+    "api_call_count": 362
   },
   "redaction": {
     "replacements": 160,
