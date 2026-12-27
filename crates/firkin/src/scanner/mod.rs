@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use globset::{Glob, GlobMatcher};
+use globset::{GlobBuilder, GlobMatcher};
 use ignore::{DirEntry, WalkBuilder};
 use rustc_hash::FxHashSet;
 
@@ -321,7 +321,7 @@ struct EvalContext<'a> {
 fn compile_user_globs(patterns: &[String], diagnostics: &mut Vec<Diagnostic>) -> Vec<(String, GlobMatcher)> {
     let mut compiled = Vec::with_capacity(patterns.len());
     for pattern in patterns {
-        match Glob::new(pattern) {
+        match GlobBuilder::new(pattern).literal_separator(true).build() {
             Ok(glob) => compiled.push((pattern.clone(), glob.compile_matcher())),
             Err(err) => {
                 diagnostics.push(

@@ -214,6 +214,7 @@ struct StarWalkState<'a> {
     deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
     diagnostics: Vec<Diagnostic>,
     star_cycles: Vec<Vec<Utf8PathBuf>>,
+    has_missing_target: bool,
 }
 
 /// Analyzes TypeScript source files in parallel and returns deterministically ordered exports and diagnostics.
@@ -374,6 +375,7 @@ fn analyze_one_file(
             deps: FxHashMap::default(),
             diagnostics: Vec::new(),
             star_cycles: Vec::new(),
+            has_missing_target: false,
         };
         let (exports_map, imports) = walk.walk_loaded(&norm_path, &snap, true);
 
@@ -388,7 +390,9 @@ fn analyze_one_file(
             diagnostics: walk.diagnostics,
             star_cycles: walk.star_cycles,
         });
-        env.ctx.cache.insert(cache_key, Arc::clone(&analysis));
+        if !walk.has_missing_target {
+            env.ctx.cache.insert(cache_key, Arc::clone(&analysis));
+        }
         analysis
     };
 
@@ -501,6 +505,7 @@ impl StarWalkState<'_> {
     }
 
     fn push_missing_target_diag(&mut self, from_file: &Utf8Path, specifier: &str, tried: Option<&Utf8Path>) {
+        self.has_missing_target = true;
         let file_rel = format_rel_path(from_file, self.norm_root);
         let (message, tried_field) = match tried {
             Some(tried_path) => {

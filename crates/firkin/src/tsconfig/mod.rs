@@ -530,31 +530,59 @@ fn resolve_direct_bases(resolver: &Resolver, tsconfig: &TsConfig) -> Vec<Arc<TsC
         }
         Some(ExtendsField::Multiple(specs)) => {
             let mut bases = Vec::with_capacity(specs.len());
-            let mut covered: FxHashSet<PathBuf> = FxHashSet::default();
             let dir = tsconfig.directory();
 
             for spec in specs {
                 let matched_path = if spec.starts_with('.') || spec.starts_with('/') {
                     find_relative_extends_match(dir, spec, extended)
                 } else {
-                    extended.iter().find(|candidate| !covered.contains(candidate.as_path())).cloned()
+                    resolve_package_extends_match(dir, spec, extended)
                 };
                 let Some(base_path) = matched_path else {
                     continue;
                 };
                 if let Ok(base_ts) = resolver.resolve_tsconfig(&base_path) {
-                    covered.insert(base_ts.path().to_path_buf());
-                    for transitive in base_ts.extended_paths() {
-                        covered.insert(transitive.clone());
-                    }
                     bases.push(base_ts);
-                } else {
-                    covered.insert(base_path);
                 }
             }
             bases
         }
     }
+}
+
+fn resolve_package_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -> Option<PathBuf> {
+    let options = ResolveOptions {
+        extensions: vec![".json".to_owned()],
+        main_files: vec!["tsconfig".to_owned()],
+        condition_names: vec!["types".to_owned(), "import".to_owned(), "node".to_owned(), "default".to_owned()],
+        ..ResolveOptions::default()
+    };
+    let pkg_resolver = Resolver::new(options);
+    let mut candidates = Vec::new();
+    let mut queries = vec![spec.to_owned()];
+    if !Path::new(spec).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+        queries.push(format!("{spec}.json"));
+        queries.push(format!("{spec}/tsconfig.json"));
+    }
+    for query in queries {
+        if let Ok(res) = pkg_resolver.resolve(dir, &query)
+            && let Some(utf8) = Utf8Path::from_path(res.path())
+        {
+            let norm = normalize_lexical_path(utf8);
+            if !candidates.contains(&norm) {
+                candidates.push(norm);
+            }
+        }
+    }
+    for ext in extended {
+        if let Some(ext_utf8) = Utf8Path::from_path(ext) {
+            let ext_norm = normalize_lexical_path(ext_utf8);
+            if candidates.iter().any(|candidate| candidate == &ext_norm) {
+                return Some(ext.clone());
+            }
+        }
+    }
+    candidates.into_iter().next().map(Utf8PathBuf::into_std_path_buf)
 }
 
 fn find_relative_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -> Option<PathBuf> {

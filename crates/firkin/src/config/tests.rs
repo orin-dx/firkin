@@ -55,7 +55,9 @@ exclude = ["**/*.mock.ts"]
     assert_eq!(cfg.skip, Some(vec!["icons".to_owned()]));
     assert_eq!(cfg.enabled, Some(true));
 
-    let entries = cfg.entries.unwrap();
+    let Some(EntriesToml::Map(entries)) = cfg.entries else {
+        panic!("expected entries table");
+    };
     assert_eq!(entries.get("index").map(String::as_str), Some("src/index.ts"));
     assert_eq!(entries.get("icons/brands").map(String::as_str), Some("src/icons/brands/index.ts"));
 
@@ -339,6 +341,7 @@ fn resolve_project_settings_precedence_and_provenance() {
         cycles: Some("error".to_owned()),
         header: Some(false),
         exclude: Some(vec!["**/*.mock.ts".to_owned()]),
+        entries: None,
     };
     let with_ws =
         resolve_project_settings(root, None, Some((ws_path, &ws_defaults)), None, None, &CliOverrides::default())
@@ -419,7 +422,25 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
         side_effects_false: false,
     };
 
-    let from_pkg = resolve_project_settings(root, None, None, None, Some(&pkg), &CliOverrides::default()).unwrap();
+    // By default, package.json exports are ignored so handwritten subpath modules stay safe.
+    let default_entries =
+        resolve_project_settings(root, None, None, None, Some(&pkg), &CliOverrides::default()).unwrap();
+    assert_eq!(default_entries.entries.source, ValueSource::Default);
+    assert_eq!(default_entries.entries.value.len(), 1);
+    assert_eq!(default_entries.entries.value[0].output_path, root.join("src/index.ts"));
+
+    // Opting in via `entries = "package-json"` derives entries from package.json.
+    let pkg_opt_in =
+        FirkinToml { entries: Some(EntriesToml::Mode("package-json".to_owned())), ..FirkinToml::default() };
+    let from_pkg = resolve_project_settings(
+        root,
+        Some((proj_path, &pkg_opt_in)),
+        None,
+        None,
+        Some(&pkg),
+        &CliOverrides::default(),
+    )
+    .unwrap();
     assert_eq!(from_pkg.entries.source, ValueSource::PackageJson(root.join("package.json")));
     assert_eq!(from_pkg.entries.value.len(), 1);
 
@@ -435,7 +456,7 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
     );
 
     let proj_toml = FirkinToml {
-        entries: Some(toml_entries),
+        entries: Some(EntriesToml::Map(toml_entries)),
         entry: entry_overrides,
         skip: Some(vec!["icons".to_owned()]),
         ..FirkinToml::default()

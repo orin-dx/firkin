@@ -11,11 +11,12 @@ use rustc_hash::FxHashMap;
 
 use crate::analyzer::{AnalyzeContext, ParseCache, analyze_files, inspect_barrel_source};
 use crate::config::{
-    CliOverrides, DefaultsToml, FirkinToml, load_firkin_toml, read_package_json, resolve_project_settings,
+    CliOverrides, DefaultsToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
+    resolve_project_settings,
 };
 use crate::error::{FirkinError, Result};
 use crate::file_io::{self, canonicalize_utf8};
-use crate::generator::{GENERATED_HEADER, GenerateOptions, generate_barrel};
+use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
 use crate::types::{
@@ -88,8 +89,13 @@ impl Session {
         cli: &CliOverrides,
     ) -> Result<ProjectPlan> {
         let project_root = canonicalize_utf8(project_root).unwrap_or_else(|_| project_root.to_path_buf());
-        let config_path = explicit_config.map_or_else(|| project_root.join("firkin.toml"), Utf8Path::to_path_buf);
-        let project_toml: Option<FirkinToml> = load_firkin_toml(&config_path)?;
+        let (config_path, project_toml): (Utf8PathBuf, Option<FirkinToml>) = if let Some(path) = explicit_config {
+            (path.to_path_buf(), Some(load_explicit_firkin_toml(path)?))
+        } else {
+            let default_path = project_root.join("firkin.toml");
+            let loaded = load_firkin_toml(&default_path)?;
+            (default_path, loaded)
+        };
 
         let configured_tsconfig = cli
             .tsconfig
@@ -127,17 +133,28 @@ impl Session {
         if let Some(ts) = &loaded_tsconfig {
             project_diagnostics.extend(ts.0.diagnostics.iter().cloned());
         }
+        let opted_into_pkg_entries = matches!(settings.entries.source, crate::types::ValueSource::PackageJson(_))
+            || matches!(
+                project_toml.as_ref().and_then(|c| c.entries.as_ref()),
+                Some(crate::config::EntriesToml::Mode(m)) if m == "package-json"
+            )
+            || project_toml.as_ref().and_then(|c| c.workspace.as_ref()).and_then(|ws| ws.entries.as_deref())
+                == Some("package-json")
+            || workspace_defaults.and_then(|(_, d)| d.entries.as_deref()) == Some("package-json");
+
         if let Some(pkg) = &pkg_json {
-            for key in &pkg.unmapped_exports {
-                project_diagnostics.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Info,
-                        "entries.unmapped",
-                        format!("package.json export `{key}` could not be mapped unambiguously to a source file"),
-                        Some(pkg.path.clone()),
-                    )
-                    .with_field("export", key.clone()),
-                );
+            if opted_into_pkg_entries {
+                for key in &pkg.unmapped_exports {
+                    project_diagnostics.push(
+                        Diagnostic::new(
+                            DiagnosticLevel::Warn,
+                            "entries.unmapped",
+                            format!("package.json export `{key}` could not be mapped unambiguously to a source file"),
+                            Some(pkg.path.clone()),
+                        )
+                        .with_field("export", key.clone()),
+                    );
+                }
             }
             if !pkg.side_effects_false {
                 project_diagnostics.push(Diagnostic::new(
@@ -273,7 +290,7 @@ impl Session {
             let changed = match existing_text {
                 Some(ref text) if file_io::normalize_lf(text) == file_io::normalize_lf(&entry.content) => false,
                 Some(ref text) => {
-                    if !force && !text.starts_with(GENERATED_HEADER) {
+                    if !force {
                         let existing = inspect_barrel_source(text, &entry.output_path);
                         if !existing.is_pure_barrel {
                             return Err(FirkinError::NonBarrelTarget { path: entry.output_path.clone() });

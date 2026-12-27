@@ -226,8 +226,12 @@ fn is_reexport_chain(winning: &RelativePath, losing: &RelativePath) -> bool {
     }
 
     winning_parent != losing_parent
-        && ((!winning_parent.as_str().is_empty() && losing_parent.starts_with(winning_parent))
-            || (!losing_parent.as_str().is_empty() && winning_parent.starts_with(losing_parent)))
+        && ((!winning_parent.as_str().is_empty()
+            && winning_stem == "index"
+            && losing_parent.starts_with(winning_parent))
+            || (!losing_parent.as_str().is_empty()
+                && losing_stem == "index"
+                && winning_parent.starts_with(losing_parent)))
 }
 
 fn format_export_lines(symbols: &[(&str, ExportKind)], spec: &str, type_format: TypeFormat, out: &mut Vec<String>) {

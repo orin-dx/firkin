@@ -91,6 +91,4 @@ michi = { package = "michi-core", version = "0.10.0", features = ["serde"] }
 insta = { version = "1.49", features = ["yaml", "json", "redactions"] }
 pretty_assertions = "1"
 proptest = "1"
-rstest = "0.29"
-trycmd = "1.2"
 criterion = { version = "0.8", features = ["html_reports"] }
