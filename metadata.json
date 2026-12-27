@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MATS47AHCT4FNJXK7WR0RE9D",
+  "strategy": "manual-commit",
+  "branch": "feat/cli-output-watch-init",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "Cargo.lock",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/src/bin/frk.rs",
+    "crates/firkin/src/cli/init.rs",
+    "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/src/cli/tests.rs",
+    "crates/firkin/src/lib.rs",
+    "crates/firkin/src/main.rs",
+    "crates/firkin/src/output/mod.rs",
+    "crates/firkin/src/output/tests.rs",
+    "crates/firkin/src/watch/mod.rs",
+    "crates/firkin/src/watch/tests.rs",
+    "crates/firkin/tests/cli.rs",
+    "crates/firkin/tests/pipeline.rs",
+    "crates/firkin/tests/snapshots.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 199712,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1084812,
+    "output_tokens": 2452,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 158,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "c3a3de03f974bf37721b006d536bd8b313ca6232"
+  ]
+}
