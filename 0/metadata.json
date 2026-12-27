@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWC636A2VM0P0EW3MK097MF",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T18:28:44.178978Z",
+  "branch": "feat/firkin-napi-bindings",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin-napi/src/tests.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "e7761624d873",
+  "previous_checkpoint_id": "01MAWC3J0EMMY16MKWFC5DYSTG",
+  "checkpoint_transcript_start": 1024,
+  "transcript_lines_at_start": 1024,
+  "token_usage": {
+    "input_tokens": 9442,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1183560,
+    "output_tokens": 1613,
+    "api_call_count": 3
+  },
+  "session_token_usage": {
+    "input_tokens": 4127040,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 90258500,
+    "output_tokens": 326633,
+    "api_call_count": 368
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  },
+  "summary": {
+    "intent": "Modify or fix tests in the firkin-napi crate, likely verifying behavior by running commands before and after an edit.",
+    "outcome": "A single edit was made to crates/firkin-napi/src/tests.rs, bracketed by two command runs. The transcript has no command output, so whether the tests passed is unknown.",
+    "learnings": {
+      "repo": [
+        "The firkin-napi crate (a Rust N-API binding) keeps its unit tests in crates/firkin-napi/src/tests.rs."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed a run, edit, re-run loop to check the change."
+      ]
+    },
+    "friction": [
+      "The transcript has no command output, tool arguments or edit details, so the exact problem and its resolution cannot be determined."
+    ],
+    "open_items": [
+      "Confirm that the final command run passed after the edit to crates/firkin-napi/src/tests.rs."
+    ]
+  }
+}
