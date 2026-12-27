@@ -255,7 +255,18 @@ fn load_workspace_defaults(workspace_root: &Utf8Path) -> crate::error::Result<Op
     let Some(toml) = load_firkin_toml(&path)? else {
         return Ok(None);
     };
-    Ok(toml.defaults.map(|d| (path, d)))
+    let ws_entries = toml.workspace.and_then(|ws| ws.entries);
+    match (toml.defaults, ws_entries) {
+        (Some(mut defaults), Some(entries)) => {
+            if defaults.entries.is_none() {
+                defaults.entries = Some(entries);
+            }
+            Ok(Some((path, defaults)))
+        }
+        (Some(defaults), None) => Ok(Some((path, defaults))),
+        (None, Some(entries)) => Ok(Some((path, DefaultsToml { entries: Some(entries), ..DefaultsToml::default() }))),
+        (None, None) => Ok(None),
+    }
 }
 
 fn execute_inner<W1: std::io::Write, W2: std::io::Write>(
