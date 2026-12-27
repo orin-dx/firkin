@@ -3,7 +3,7 @@
   "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
   "strategy": "manual-commit",
   "branch": "wip/v0.1-snapshot",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     ".github/workflows/callisto-release.yml",
     ".github/workflows/ci.yml",
@@ -15,10 +15,19 @@
     "crates/firkin-napi/src/lib.rs",
     "crates/firkin-napi/src/tests.rs",
     "crates/firkin/Cargo.toml",
+    "crates/firkin/benches/pipeline.rs",
+    "crates/firkin/src/analyzer/tests.rs",
     "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/src/config/tests.rs",
+    "crates/firkin/src/generator/tests.rs",
     "crates/firkin/src/lib.rs",
+    "crates/firkin/src/scanner/tests.rs",
+    "crates/firkin/src/verify/tests.rs",
     "crates/firkin/src/watch/mod.rs",
     "crates/firkin/src/watch/tests.rs",
+    "crates/firkin/src/workspace/tests.rs",
+    "crates/firkin/tests/pipeline.rs",
+    "crates/firkin/tests/properties.rs",
     "docs/adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md",
     "docs/adr/0002-toml-config-and-no-script-config.md",
     "docs/adr/0003-cycle-scope-is-barrel-induced-cycles.md",
@@ -39,14 +48,20 @@
       "transcript": "/0/full.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 183556,
+    "input_tokens": 403282,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 3503280,
-    "output_tokens": 51188,
-    "api_call_count": 35
+    "cache_read_tokens": 4728946,
+    "output_tokens": 75876,
+    "api_call_count": 51
   },
   "redaction": {
     "replacements": 4,
