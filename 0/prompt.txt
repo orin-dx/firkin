@@ -1,0 +1,5 @@
+Are those are entire setting and hooks? Why get rid of them?
+
+---
+
+Commit them please
