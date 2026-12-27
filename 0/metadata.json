@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MATS4BWPQ254R82D7HDG6H71",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T03:36:26.496979Z",
+  "branch": "docs/user-guide-and-benchmarks",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/benchmarks.md",
+    "docs/guide.md"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "cb0d191e9889",
+  "previous_checkpoint_id": "01MATS47AHCT4FNJXK7WR0RE9D",
+  "checkpoint_transcript_start": 805,
+  "transcript_lines_at_start": 805,
+  "session_token_usage": {
+    "input_tokens": 3268073,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 64656236,
+    "output_tokens": 265763,
+    "api_call_count": 279
+  },
+  "redaction": {
+    "replacements": 158,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  }
+}
