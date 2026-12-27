@@ -21,6 +21,10 @@ cli = ["dep:miette"]
 name = "firkin"
 path = "src/lib.rs"
 
+[[bench]]
+name = "pipeline"
+harness = false
+
 [dependencies]
 blake3.workspace = true
 camino.workspace = true
@@ -46,6 +50,7 @@ toml.workspace = true
 miette = { workspace = true, optional = true }
 
 [dev-dependencies]
+criterion.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
 
