@@ -1,0 +1,72 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MATPG1ZWF5J0SGBHZQBD4PCY",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T02:50:27.964178Z",
+  "branch": "perf/core-benchmarks",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "Cargo.lock",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/benches/pipeline.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "cb0d191e9889",
+  "previous_checkpoint_id": "01MATPDZF1AFWVBVTJDCA5YP4C",
+  "checkpoint_transcript_start": 782,
+  "transcript_lines_at_start": 782,
+  "token_usage": {
+    "input_tokens": 6173,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 340632,
+    "output_tokens": 685,
+    "api_call_count": 2
+  },
+  "session_token_usage": {
+    "input_tokens": 3068361,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 63571424,
+    "output_tokens": 263311,
+    "api_call_count": 272
+  },
+  "redaction": {
+    "replacements": 155,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  },
+  "summary": {
+    "intent": "Modify the firkin crate's pipeline benchmark, apparently along with its dependency configuration (likely adding or adjusting a benchmark dependency or bench target).",
+    "outcome": "Edited crates/firkin/benches/pipeline.rs and crates/firkin/Cargo.toml, and Cargo.lock was updated. The transcript has no tool output, so whether the build or benchmark ran successfully is unknown.",
+    "learnings": {
+      "repo": [
+        "The firkin crate is in a Cargo workspace under crates/firkin and has a benchmark at benches/pipeline.rs.",
+        "Changes to crates/firkin/Cargo.toml (likely bench target or dev-dependency) also update the workspace Cargo.lock."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed a run_command, edit, edit, run_command sequence: probably inspect or build first, make changes, then verify with a build or bench run."
+      ]
+    },
+    "friction": [
+      "The transcript contains no tool inputs or outputs, so errors or blockers cannot be determined."
+    ],
+    "open_items": [
+      "Verify that the benchmark compiles and runs (e.g. cargo bench -p firkin) after the Cargo.toml and pipeline.rs changes.",
+      "Confirm the Cargo.lock changes are intended before committing."
+    ]
+  }
+}
