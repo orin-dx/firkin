@@ -105,6 +105,26 @@ pub struct FirkinToml {
     pub defaults: Option<DefaultsToml>,
 }
 
+impl FirkinToml {
+    /// Returns `true` when this config defines workspace-only settings (`[defaults]` or `[workspace]`)
+    /// without declaring entries or explicitly enabling the root directory as a project.
+    #[must_use]
+    pub const fn is_workspace_only(&self) -> bool {
+        (self.defaults.is_some() || self.workspace.is_some()) && self.entries.is_none() && self.enabled.is_none()
+    }
+
+    /// Returns `true` when this config declares project entries (either a non-empty `[entries]` map
+    /// or `entries = "package-json"`).
+    #[must_use]
+    pub fn has_project_entries(&self) -> bool {
+        match &self.entries {
+            Some(EntriesToml::Map(map)) => !map.is_empty(),
+            Some(EntriesToml::Mode(mode)) => mode == "package-json",
+            None => false,
+        }
+    }
+}
+
 /// Per-entry configuration under `[entry.<name>]` in `firkin.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct EntryOverrideToml {
@@ -239,6 +259,27 @@ pub fn load_firkin_toml(path: &Utf8Path) -> Result<Option<FirkinToml>> {
 pub fn load_explicit_firkin_toml(path: &Utf8Path) -> Result<FirkinToml> {
     let content = fs::read_to_string(path).map_err(|err| FileIoError::read(path, err))?;
     parse_firkin_toml(path, &content)
+}
+
+/// Loads effective workspace defaults from `<workspace_root>/firkin.toml`, merging `[workspace].entries`
+/// when `[defaults].entries` is unset.
+pub fn load_workspace_defaults(workspace_root: &Utf8Path) -> Result<Option<(Utf8PathBuf, DefaultsToml)>> {
+    let path = workspace_root.join("firkin.toml");
+    let Some(toml) = load_firkin_toml(&path)? else {
+        return Ok(None);
+    };
+    let ws_entries = toml.workspace.and_then(|ws| ws.entries);
+    match (toml.defaults, ws_entries) {
+        (Some(mut defaults), Some(entries)) => {
+            if defaults.entries.is_none() {
+                defaults.entries = Some(entries);
+            }
+            Ok(Some((path, defaults)))
+        }
+        (Some(defaults), None) => Ok(Some((path, defaults))),
+        (None, Some(entries)) => Ok(Some((path, DefaultsToml { entries: Some(entries), ..DefaultsToml::default() }))),
+        (None, None) => Ok(None),
+    }
 }
 
 /// Generates a pretty-printed Draft 2020-12 JSON Schema for [`FirkinToml`].

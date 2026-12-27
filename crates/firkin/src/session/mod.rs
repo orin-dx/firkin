@@ -109,11 +109,20 @@ impl Session {
 
     fn load_tsconfig_cached(&self, path: &Utf8Path) -> Result<CachedTsconfig> {
         let key = canonicalize_utf8(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut had_stale_entry = false;
         if let Ok(guard) = self.tsconfigs.read()
             && let Some(hit) = guard.get(&key)
-            && hit.is_fresh()
         {
-            return Ok(Arc::clone(&hit.value));
+            if hit.is_fresh() {
+                return Ok(Arc::clone(&hit.value));
+            }
+            had_stale_entry = true;
+        }
+
+        // A changed tsconfig (e.g. updated `paths` or `baseUrl`) can redirect star re-exports without
+        // modifying the re-exporting source file; clear the parse cache so resolution stays coherent.
+        if had_stale_entry {
+            self.cache.clear();
         }
 
         let loaded = Arc::new(load_tsconfig(&key)?);

@@ -201,6 +201,7 @@ struct StarExport {
 /// Classification of a star re-export target lookup.
 enum StarResolution {
     Resolved(Utf8PathBuf),
+    ExternalPackage,
     UnresolvedBare,
     MissingTarget { tried: Option<Utf8PathBuf> },
 }
@@ -453,20 +454,14 @@ impl StarWalkState<'_> {
     ) {
         let target = match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root) {
             StarResolution::Resolved(target) => target,
+            StarResolution::ExternalPackage => {
+                self.push_unresolved_bare_diag(from_file, &star.specifier);
+                return;
+            }
             StarResolution::UnresolvedBare => {
-                let file_rel = format_rel_path(from_file, self.norm_root);
-                self.diagnostics.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Warn,
-                        "star.unresolved",
-                        format!(
-                            "cannot enumerate exports from bare specifier `{}` in `export *`; replace with explicit named re-exports",
-                            star.specifier
-                        ),
-                        Some(file_rel),
-                    )
-                    .with_field("specifier", star.specifier.as_str()),
-                );
+                // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
+                self.has_missing_target = true;
+                self.push_unresolved_bare_diag(from_file, &star.specifier);
                 return;
             }
             StarResolution::MissingTarget { tried } => {
@@ -523,6 +518,21 @@ impl StarWalkState<'_> {
                 .and_modify(|existing| *existing = existing.merge(effective_kind))
                 .or_insert(effective_kind);
         }
+    }
+
+    fn push_unresolved_bare_diag(&mut self, from_file: &Utf8Path, specifier: &str) {
+        let file_rel = format_rel_path(from_file, self.norm_root);
+        self.diagnostics.push(
+            Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "star.unresolved",
+                format!(
+                    "cannot enumerate exports from bare specifier `{specifier}` in `export *`; replace with explicit named re-exports"
+                ),
+                Some(file_rel),
+            )
+            .with_field("specifier", specifier),
+        );
     }
 
     fn push_missing_target_diag(&mut self, from_file: &Utf8Path, specifier: &str, tried: Option<&Utf8Path>) {
@@ -863,17 +873,23 @@ fn resolve_star_target(
 ) -> StarResolution {
     let is_relative = is_relative_specifier(specifier);
 
-    if let Some(resolver) = resolver
-        && let Ok(res) = resolver.resolve_file(from_file.as_std_path(), specifier)
-    {
-        let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
-            return StarResolution::UnresolvedBare;
-        };
-        let norm = normalize_path(&utf8);
-        if !is_relative && is_in_node_modules(&norm, norm_root) {
-            return StarResolution::UnresolvedBare;
+    if let Some(resolver) = resolver {
+        let lookup = resolver.resolve_file(from_file.as_std_path(), specifier).or_else(|_| {
+            // In a persistent Session, `oxc_resolver`'s internal FsCache may hold a negative lookup
+            // from before the target file was created; clear and retry once on miss.
+            resolver.clear_cache();
+            resolver.resolve_file(from_file.as_std_path(), specifier)
+        });
+        if let Ok(res) = lookup {
+            let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
+                return StarResolution::UnresolvedBare;
+            };
+            let norm = normalize_path(&utf8);
+            if !is_relative && is_in_node_modules(&norm, norm_root) {
+                return StarResolution::ExternalPackage;
+            }
+            return StarResolution::Resolved(norm);
         }
-        return StarResolution::Resolved(norm);
     }
 
     if is_relative {

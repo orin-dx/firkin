@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand};
 
-use crate::config::{CliOverrides, DefaultsToml, json_schema_string, load_firkin_toml};
+use crate::config::{CliOverrides, json_schema_string, load_workspace_defaults};
 use crate::error::FirkinError;
 use crate::file_io::into_utf8_path;
 use crate::output::{DEFAULT_ROW_CAP, RenderFormat, RenderOptions, render_explain, render_generate, render_verify};
@@ -247,25 +247,6 @@ fn resolve_cwd(common: &CommonArgs) -> crate::error::Result<Utf8PathBuf> {
         let cur = std::env::current_dir()
             .map_err(|e| crate::file_io::FileIoError::new(crate::file_io::FileIoOp::Read, ".", e))?;
         into_utf8_path(cur)
-    }
-}
-
-fn load_workspace_defaults(workspace_root: &Utf8Path) -> crate::error::Result<Option<(Utf8PathBuf, DefaultsToml)>> {
-    let path = workspace_root.join("firkin.toml");
-    let Some(toml) = load_firkin_toml(&path)? else {
-        return Ok(None);
-    };
-    let ws_entries = toml.workspace.and_then(|ws| ws.entries);
-    match (toml.defaults, ws_entries) {
-        (Some(mut defaults), Some(entries)) => {
-            if defaults.entries.is_none() {
-                defaults.entries = Some(entries);
-            }
-            Ok(Some((path, defaults)))
-        }
-        (Some(defaults), None) => Ok(Some((path, defaults))),
-        (None, Some(entries)) => Ok(Some((path, DefaultsToml { entries: Some(entries), ..DefaultsToml::default() }))),
-        (None, None) => Ok(None),
     }
 }
 
