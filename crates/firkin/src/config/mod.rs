@@ -694,6 +694,25 @@ fn resolve_exclude(
     Provenanced::new(Vec::new(), ValueSource::Default)
 }
 
+/// Returns `true` when effective configuration precedence opts into `package.json` entry derivation.
+#[must_use]
+pub fn uses_package_json_entries(project_toml: Option<&FirkinToml>, workspace_defaults: Option<&DefaultsToml>) -> bool {
+    match project_toml.and_then(|cfg| cfg.entries.as_ref()) {
+        Some(EntriesToml::Map(_)) => false,
+        Some(EntriesToml::Mode(mode)) => mode == "package-json",
+        None => {
+            if let Some(mode) = project_toml.and_then(|cfg| cfg.workspace.as_ref()).and_then(|ws| ws.entries.as_deref())
+            {
+                mode == "package-json"
+            } else if let Some(mode) = workspace_defaults.and_then(|defaults| defaults.entries.as_deref()) {
+                mode == "package-json"
+            } else {
+                false
+            }
+        }
+    }
+}
+
 fn resolve_entries(
     project_root: &Utf8Path,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
@@ -701,23 +720,8 @@ fn resolve_entries(
     pkg_json: Option<&PackageJsonInfo>,
     cli: &CliOverrides,
 ) -> Result<Provenanced<Vec<ResolvedEntry>>> {
-    let use_package_json = match project_toml.and_then(|(_, cfg)| cfg.entries.as_ref()) {
-        Some(EntriesToml::Map(_)) => false,
-        Some(EntriesToml::Mode(mode)) => mode == "package-json",
-        None => {
-            if let Some((_, cfg)) = project_toml
-                && let Some(mode) = cfg.workspace.as_ref().and_then(|ws| ws.entries.as_deref())
-            {
-                mode == "package-json"
-            } else if let Some((_, defaults)) = workspace_defaults
-                && let Some(mode) = defaults.entries.as_deref()
-            {
-                mode == "package-json"
-            } else {
-                false
-            }
-        }
-    };
+    let use_package_json =
+        uses_package_json_entries(project_toml.map(|(_, cfg)| cfg), workspace_defaults.map(|(_, d)| d));
 
     let (mut raw_entries, mut source): (BTreeMap<String, String>, ValueSource) = if let Some((path, cfg)) = project_toml
         && let Some(EntriesToml::Map(entries)) = cfg.entries.as_ref()

@@ -12,10 +12,10 @@ use rustc_hash::FxHashMap;
 use crate::analyzer::{AnalyzeContext, ParseCache, analyze_files, inspect_barrel_source};
 use crate::config::{
     CliOverrides, DefaultsToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
-    resolve_project_settings,
+    resolve_project_settings, uses_package_json_entries,
 };
 use crate::error::{FirkinError, Result};
-use crate::file_io::{self, canonicalize_utf8};
+use crate::file_io::{self, ContentHash, FileStamp, canonicalize_utf8, read_snapshot, read_stamp};
 use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
@@ -28,13 +28,56 @@ use crate::workspace::check_output_collisions;
 
 type CachedTsconfig = Arc<(LoadedTsconfig, Arc<Resolver>)>;
 
+#[derive(Debug)]
+struct CachedTsconfigEntry {
+    value: CachedTsconfig,
+    deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)>,
+}
+
+impl CachedTsconfigEntry {
+    fn is_fresh(&self) -> bool {
+        for (path, cached_stamp, cached_hash) in &self.deps {
+            let Ok(current_stamp) = read_stamp(path) else {
+                return false;
+            };
+            if current_stamp == *cached_stamp {
+                continue;
+            }
+            let Ok(snap) = read_snapshot(path) else {
+                return false;
+            };
+            if snap.hash != *cached_hash {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn collect_tsconfig_deps(key: &Utf8Path, loaded: &LoadedTsconfig) -> Vec<(Utf8PathBuf, FileStamp, ContentHash)> {
+    let mut paths = Vec::with_capacity(1 + loaded.extended_paths.len());
+    paths.push(key.to_path_buf());
+    for ext in &loaded.extended_paths {
+        if !paths.contains(ext) {
+            paths.push(ext.clone());
+        }
+    }
+    let mut deps = Vec::with_capacity(paths.len());
+    for path in paths {
+        if let Ok(snap) = read_snapshot(&path) {
+            deps.push((path, snap.stamp, snap.hash));
+        }
+    }
+    deps
+}
+
 /// Stateful process-lifetime session holding the shared parse cache and per-tsconfig resolvers.
 ///
 /// Both single-project and multi-project workspace runs execute through the same session.
 #[derive(Debug, Default)]
 pub struct Session {
     cache: ParseCache,
-    tsconfigs: RwLock<FxHashMap<Utf8PathBuf, CachedTsconfig>>,
+    tsconfigs: RwLock<FxHashMap<Utf8PathBuf, CachedTsconfigEntry>>,
     files_scanned: AtomicUsize,
     resolvers_created: AtomicUsize,
 }
@@ -68,14 +111,16 @@ impl Session {
         let key = canonicalize_utf8(path).unwrap_or_else(|_| path.to_path_buf());
         if let Ok(guard) = self.tsconfigs.read()
             && let Some(hit) = guard.get(&key)
+            && hit.is_fresh()
         {
-            return Ok(Arc::clone(hit));
+            return Ok(Arc::clone(&hit.value));
         }
 
         let loaded = Arc::new(load_tsconfig(&key)?);
+        let deps = collect_tsconfig_deps(&key, &loaded.0);
         self.resolvers_created.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.tsconfigs.write() {
-            guard.insert(key, Arc::clone(&loaded));
+            guard.insert(key, CachedTsconfigEntry { value: Arc::clone(&loaded), deps });
         }
         Ok(loaded)
     }
@@ -133,14 +178,9 @@ impl Session {
         if let Some(ts) = &loaded_tsconfig {
             project_diagnostics.extend(ts.0.diagnostics.iter().cloned());
         }
-        let opted_into_pkg_entries = matches!(settings.entries.source, crate::types::ValueSource::PackageJson(_))
-            || matches!(
-                project_toml.as_ref().and_then(|c| c.entries.as_ref()),
-                Some(crate::config::EntriesToml::Mode(m)) if m == "package-json"
-            )
-            || project_toml.as_ref().and_then(|c| c.workspace.as_ref()).and_then(|ws| ws.entries.as_deref())
-                == Some("package-json")
-            || workspace_defaults.and_then(|(_, d)| d.entries.as_deref()) == Some("package-json");
+        let opted_into_pkg_entries =
+            uses_package_json_entries(project_toml.as_ref(), workspace_defaults.map(|(_, d)| d))
+                && cli.entries.is_empty();
 
         if let Some(pkg) = &pkg_json {
             if opted_into_pkg_entries {

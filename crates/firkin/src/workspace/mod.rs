@@ -122,8 +122,13 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
                 skipped_disabled += 1;
                 continue;
             }
-            // A workspace root `firkin.toml` that only defines `[defaults]` is not itself a project.
-            if is_root && !has_src && cfg.defaults.is_some() && cfg.entries.is_none() && cfg.enabled.is_none() {
+            // A workspace root `firkin.toml` that only defines `[defaults]` or `[workspace]` is not itself a project.
+            if is_root
+                && !has_src
+                && (cfg.defaults.is_some() || cfg.workspace.is_some())
+                && cfg.entries.is_none()
+                && cfg.enabled.is_none()
+            {
                 continue;
             }
             projects.push(dir);

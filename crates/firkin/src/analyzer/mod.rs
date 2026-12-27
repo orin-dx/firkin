@@ -482,11 +482,32 @@ impl StarWalkState<'_> {
             return;
         }
 
-        let target_snap = match read_snapshot(&target) {
-            Ok(snap) => snap,
+        let (target, target_snap) = match read_snapshot(&target) {
+            Ok(snap) => (target, snap),
             Err(_err) => {
-                self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
-                return;
+                // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
+                // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
+                if let Some(resolver) = self.ctx.resolver {
+                    resolver.clear_cache();
+                    if let StarResolution::Resolved(retried) =
+                        resolve_star_target(from_file, &star.specifier, Some(resolver), self.norm_root)
+                        && let Ok(snap) = read_snapshot(&retried)
+                    {
+                        if let Some(cycle_start) = self.stack.iter().position(|entry| entry == &retried) {
+                            let mut chain = self.stack[cycle_start..].to_vec();
+                            chain.push(retried);
+                            self.star_cycles.push(chain);
+                            return;
+                        }
+                        (retried, snap)
+                    } else {
+                        self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
+                        return;
+                    }
+                } else {
+                    self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
+                    return;
+                }
             }
         };
 
