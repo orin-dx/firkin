@@ -1,0 +1,65 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
+  "strategy": "manual-commit",
+  "branch": "wip/v0.1-snapshot",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml",
+    ".github/workflows/ci.yml",
+    "ARCHITECTURE.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/firkin-napi/Cargo.toml",
+    "crates/firkin-napi/build.rs",
+    "crates/firkin-napi/src/lib.rs",
+    "crates/firkin-napi/src/tests.rs",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/src/lib.rs",
+    "crates/firkin/src/watch/mod.rs",
+    "crates/firkin/src/watch/tests.rs",
+    "docs/adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md",
+    "docs/adr/0002-toml-config-and-no-script-config.md",
+    "docs/adr/0003-cycle-scope-is-barrel-induced-cycles.md",
+    "docs/adr/README.md",
+    "docs/spec/01-product-and-scope.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/11-research-and-decisions.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 183556,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3503280,
+    "output_tokens": 51188,
+    "api_call_count": 35
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
