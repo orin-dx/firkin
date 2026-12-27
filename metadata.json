@@ -3,7 +3,7 @@
   "checkpoint_id": "01MATG631DSWSB45TM2DDFQFPE",
   "strategy": "manual-commit",
   "branch": "wip/v0.1-snapshot",
-  "checkpoints_count": 10,
+  "checkpoints_count": 11,
   "files_touched": [
     ".github/workflows/callisto-release.yml",
     ".github/workflows/ci.yml",
@@ -97,22 +97,28 @@
       "transcript": "/4/full.jsonl",
       "content_hash": "/4/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/5/metadata.json",
+      "transcript": "/5/full.jsonl",
+      "content_hash": "/5/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 3095690,
+    "input_tokens": 3199473,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 62778170,
-    "output_tokens": 313167,
-    "api_call_count": 293
+    "cache_read_tokens": 64055578,
+    "output_tokens": 330219,
+    "api_call_count": 316
   },
   "redaction": {
-    "replacements": 159,
+    "replacements": 160,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 0,
+      "credential_value": 1,
       "credentialed_uri": 0,
       "entropy": 159,
       "key_context": 0,
