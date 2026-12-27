@@ -1,0 +1,67 @@
+Let's take a very thorough look at our repo and understand what we want to build here please. Understand the competition and how we want to be different and better
+
+---
+
+Let's take a very thorough look at our repo and understand what we want to build here please. Understand the competition and how we want to be different and better
+
+---
+
+Let's take a very thorough look at our repo and understand what we want to build here please. Understand the competition and how we want to be different and better
+
+---
+
+Can we do an analysis of the space and the best practices for rust and oxc (latest) along with anything in the latest ts 7.1 that might be benefitial to us?
+
+---
+
+Shouls we consider any changes to our architecture? How do we measure performance and accuray? How do we setup for minimal configuration out of the box, auto-discovery and an amazing CLI experience that can walk through a quick, minimal question setup but allow for customization easily?
+We can be opinionated but lean on simple, elegant and not over-engineered ALWAYS
+
+---
+
+This looks great, we can forgoe any human ceremony and bureaucracy in doign this work and leverage everything agentic workflows have to offer. We can deliver things very very quickly and move fast. Can we have a working version by year-end?
+
+---
+
+Kick off as much of the work in parallel as possible, let's work swiftly but maintain a high bar for quality and performance.
+
+---
+
+Check for any crates we can also leverage
+
+---
+
+We have entire and entire CLI setup and we should leverage trails for tracking our work
+
+---
+
+Are we planning on leveraging entire trails to track our work? We split trails fr semantic work and include relevant PRs in the same trail. No trails that are too long but no single PR trails if we can avoid them
+FYI we should build macos-arm on intel to avoid capacity issues please
+
+---
+
+How do we compare to the other barrel tools like berrelsby and newer entrants?
+
+---
+
+Can we do representative runs for the different setups of repos + monorepo of each? We want to be able to present a nice checklist and perf numbers as comparison
+
+---
+
+Can we do representative runs for the different setups of repos + monorepo of each? We want to be able to present a nice checklist and perf numbers as comparison
+
+---
+
+what about performance?
+
+---
+
+We should make our readme more user-forward and getting started, details in another doc. We should include this comparison in the readme right?
+
+---
+
+What's next for feature work? Keep going switfly, with high quality, simple and elegant.
+
+---
+
+Keep going
