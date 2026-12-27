@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWEBVRZVHF28T4EP17K0ZGC",
+  "strategy": "manual-commit",
+  "branch": "feat/npm-plugins-and-release",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/guide.md",
+    "packages/firkin/src/rolldown-plugin.ts",
+    "packages/firkin/src/territory.ts",
+    "packages/firkin/src/vite-plugin.ts",
+    "packages/firkin/test/plugins.test.mjs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16426,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1947192,
+    "output_tokens": 6716,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ceff1da217b2c3e0a82448b9daaeba0e0ca45f1c"
+  ]
+}
