@@ -481,3 +481,48 @@ fn explain_outside_territory_and_clear_cache_and_non_barrel_error() {
     let err = generate(Some(base_options(&dir))).unwrap_err();
     assert!(err.reason.contains("refusing to overwrite non-barrel file"));
 }
+
+#[test]
+fn explicit_missing_config_and_workspace_root_entries_mode_propagate() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write_file(dir.path(), "firkin.toml", "[workspace]\nentries = \"package-json\"\n");
+    write_file(
+        dir.path(),
+        "packages/sdk/package.json",
+        r#"{ "name": "@acme/sdk", "sideEffects": false, "exports": { ".": "./src/public.ts" } }"#,
+    );
+    write_file(dir.path(), "packages/sdk/tsconfig.json", "{}\n");
+    write_file(dir.path(), "packages/sdk/src/client.ts", "export const Client = 1;\n");
+
+    let pkg_cwd = dir.path().join("packages/sdk").to_string_lossy().into_owned();
+
+    // Missing explicit config fails both with and without config overlay options.
+    let missing_direct = generate(Some(NapiOptions {
+        cwd: Some(pkg_cwd.clone()),
+        config: Some("missing.toml".to_owned()),
+        ..NapiOptions::default()
+    }));
+    assert!(missing_direct.is_err());
+
+    let missing_overlay = generate(Some(NapiOptions {
+        cwd: Some(pkg_cwd.clone()),
+        config: Some("missing.toml".to_owned()),
+        exclude: Some(vec!["**/*.mock.ts".to_owned()]),
+        ..NapiOptions::default()
+    }));
+    assert!(missing_overlay.is_err());
+
+    // Workspace root `[workspace] entries = "package-json"` propagates to member packages.
+    let explained = explain(Some(NapiOptions { cwd: Some(pkg_cwd.clone()), ..NapiOptions::default() }), None).unwrap();
+    assert_eq!(explained.entries[0].output, "src/public.ts");
+
+    // Combined `[defaults]` + `[workspace] entries = "package-json"` propagates both.
+    write_file(dir.path(), "firkin.toml", "[defaults]\nheader = false\n\n[workspace]\nentries = \"package-json\"\n");
+    let generated = generate(Some(NapiOptions { cwd: Some(pkg_cwd), ..NapiOptions::default() })).unwrap();
+    assert_eq!(generated.entries[0].file, "src/public.ts");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("packages/sdk/src/public.ts")).unwrap(),
+        "export { Client } from \"./client\";\n"
+    );
+}
