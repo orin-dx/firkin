@@ -1,0 +1,297 @@
+use std::fs;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind};
+use tempfile::TempDir;
+
+use super::*;
+
+fn tempdir_utf8() -> (TempDir, Utf8PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let raw = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let canon = canonicalize_utf8(&raw).unwrap();
+    (dir, canon)
+}
+
+fn write_file(path: &Utf8Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, content).unwrap();
+}
+
+#[test]
+fn watch_options_default_debounce_and_force() {
+    let opts = WatchOptions::default();
+    assert_eq!(opts.debounce, Duration::from_millis(75));
+    assert!(!opts.force);
+}
+
+#[test]
+fn is_relevant_change_blocks_self_barrel_outputs() {
+    let territories = vec![Utf8PathBuf::from("/proj/src")];
+    let barrels = vec![Utf8PathBuf::from("/proj/src/index.ts"), Utf8PathBuf::from("/proj/src/server.ts")];
+
+    assert!(!is_relevant_change(Utf8Path::new("/proj/src/index.ts"), &territories, &barrels));
+    assert!(!is_relevant_change(Utf8Path::new("/proj/src/./index.ts"), &territories, &barrels));
+    assert!(!is_relevant_change(Utf8Path::new("/proj/src/server.ts"), &territories, &barrels));
+    assert!(is_relevant_change(Utf8Path::new("/proj/src/button.ts"), &territories, &barrels));
+}
+
+#[test]
+fn is_relevant_change_uses_path_component_territory_boundaries() {
+    let territories = vec![Utf8PathBuf::from("/proj/src/foo")];
+    let barrels = vec![Utf8PathBuf::from("/proj/src/foo/index.ts")];
+
+    assert!(is_relevant_change(Utf8Path::new("/proj/src/foo/a.ts"), &territories, &barrels));
+    assert!(is_relevant_change(Utf8Path::new("/proj/src/foo/nested/b.tsx"), &territories, &barrels));
+    // Must not match sibling directory sharing a string prefix.
+    assert!(!is_relevant_change(Utf8Path::new("/proj/src/foobar/a.ts"), &territories, &barrels));
+    assert!(!is_relevant_change(Utf8Path::new("/proj/src/foo.ts"), &territories, &barrels));
+    assert!(!is_relevant_change(Utf8Path::new("/proj/src/foo"), &territories, &barrels));
+}
+
+#[test]
+fn is_relevant_change_filters_default_deny_dirs() {
+    let territories = vec![Utf8PathBuf::from("/proj/src")];
+    let barrels = Vec::new();
+
+    for deny_dir in DEFAULT_DENY_DIRS {
+        let ts_path = Utf8PathBuf::from(format!("/proj/src/{deny_dir}/mod.ts"));
+        assert!(!is_relevant_change(&ts_path, &territories, &barrels), "expected {ts_path} to be ignored");
+
+        let nested_ts = Utf8PathBuf::from(format!("/proj/src/sub/{deny_dir}/deep/mod.tsx"));
+        assert!(!is_relevant_change(&nested_ts, &territories, &barrels), "expected {nested_ts} to be ignored");
+
+        let pkg_path = Utf8PathBuf::from(format!("/proj/src/{deny_dir}/pkg/package.json"));
+        assert!(!is_relevant_change(&pkg_path, &territories, &barrels), "expected {pkg_path} to be ignored");
+    }
+
+    // A denied directory name above the territory root must not suppress files inside the territory.
+    let build_parent_territories = vec![Utf8PathBuf::from("/tmp/build/myproj/src")];
+    assert!(is_relevant_change(Utf8Path::new("/tmp/build/myproj/src/button.ts"), &build_parent_territories, &barrels));
+}
+
+#[test]
+fn is_relevant_change_triggers_on_project_and_workspace_configs() {
+    let territories = vec![Utf8PathBuf::from("/ws/packages/app/src")];
+    let barrels = Vec::new();
+
+    for path in [
+        "/ws/packages/app/firkin.toml",
+        "/ws/packages/app/package.json",
+        "/ws/packages/app/tsconfig.json",
+        "/ws/packages/app/tsconfig.build.json",
+        "/ws/tsconfig.base.json",
+        "/ws/firkin.toml",
+    ] {
+        assert!(is_relevant_change(Utf8Path::new(path), &territories, &barrels), "expected {path} to be relevant");
+    }
+
+    for path in [
+        "/ws/packages/other/tsconfig.json",
+        "/ws/packages/app2/firkin.toml",
+        "/other/package.json",
+        "/tsconfig.json",
+        "/ws/packages/app/tsconfig.toml",
+        "/ws/packages/app/tsconfig.json.bak",
+        "/ws/packages/app/my-tsconfig.json",
+    ] {
+        assert!(!is_relevant_change(Utf8Path::new(path), &territories, &barrels), "expected {path} to be ignored");
+    }
+}
+
+#[test]
+fn is_relevant_change_ignores_non_ts_files() {
+    let territories = vec![Utf8PathBuf::from("/proj/src")];
+    let barrels = Vec::new();
+
+    for path in [
+        "/proj/src/styles.css",
+        "/proj/src/README.md",
+        "/proj/src/script.js",
+        "/proj/src/component.jsx",
+        "/proj/src/data.json",
+        "/proj/src/.tmpAbCdEf",
+        "/proj/src/Makefile",
+    ] {
+        assert!(!is_relevant_change(Utf8Path::new(path), &territories, &barrels), "expected {path} to be ignored");
+    }
+}
+
+#[test]
+fn prune_recursive_dirs_removes_nested_paths_without_string_prefix_bugs() {
+    let pruned = prune_recursive_dirs(vec![
+        Utf8PathBuf::from("/proj/src/hooks"),
+        Utf8PathBuf::from("/proj/src"),
+        Utf8PathBuf::from("/proj"),
+        Utf8PathBuf::from("/proj2/src"),
+        Utf8PathBuf::from("/proj/src/hooks"),
+    ]);
+
+    assert_eq!(pruned, vec![Utf8PathBuf::from("/proj"), Utf8PathBuf::from("/proj2/src")]);
+}
+
+#[test]
+fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
+    let targets = WatchTargets {
+        project_roots: vec![Utf8PathBuf::from("/proj")],
+        territories: vec![Utf8PathBuf::from("/proj/src")],
+        barrel_outputs: vec![Utf8PathBuf::from("/proj/src/index.ts")],
+        config_files: Vec::new(),
+        tsconfig_files: vec![Utf8PathBuf::from("/proj/tsconfig.json")],
+    };
+
+    let access_event = Event::new(EventKind::Access(AccessKind::Open(AccessMode::Read)))
+        .add_path(std::path::PathBuf::from("/proj/src/button.ts"));
+    assert_eq!(classify_event(&access_event, &targets), None);
+
+    let barrel_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
+        .add_path(std::path::PathBuf::from("/proj/src/index.ts"));
+    assert_eq!(classify_event(&barrel_event, &targets), None);
+
+    let ts_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
+        .add_path(std::path::PathBuf::from("/proj/src/button.ts"));
+    assert_eq!(classify_event(&ts_event, &targets), Some(EventImpact { tsconfig_changed: false }));
+
+    let tsconfig_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
+        .add_path(std::path::PathBuf::from("/proj/tsconfig.json"));
+    assert_eq!(classify_event(&tsconfig_event, &targets), Some(EventImpact { tsconfig_changed: true }));
+
+    let mut rescan_event = Event::new(EventKind::Other);
+    rescan_event.attrs.set_flag(Flag::Rescan);
+    assert_eq!(classify_event(&rescan_event, &targets), Some(EventImpact { tsconfig_changed: true }));
+}
+
+#[test]
+fn watch_projects_regenerates_barrel_on_source_change_and_stops_cleanly() {
+    let (_dir, root) = tempdir_utf8();
+    write_file(&root.join("tsconfig.json"), r#"{"compilerOptions":{"moduleResolution":"bundler"}}"#);
+    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
+    let root_worker = root.clone();
+
+    let (cycle_tx, cycle_rx) = mpsc::channel::<Vec<(String, bool, String)>>();
+
+    let handle = thread::spawn(move || {
+        let session = Session::new();
+        let projects = vec![root_worker];
+        let opts = WatchOptions { debounce: Duration::from_millis(40), force: false };
+        watch_projects(
+            &session,
+            &projects,
+            None,
+            None,
+            &CliOverrides::default(),
+            opts,
+            &stop_worker,
+            |results, _diagnostics| {
+                let summary: Vec<(String, bool, String)> =
+                    results.iter().map(|r| (r.name.clone(), r.changed, r.content.clone())).collect();
+                cycle_tx.send(summary).expect("send watch cycle");
+            },
+        )
+    });
+
+    // Wait for initial generation pass (watcher is already registered before initial on_cycle fires).
+    let initial = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("initial watch cycle");
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].0, "index");
+    assert!(initial[0].1);
+    assert_eq!(
+        fs::read_to_string(root.join("src/index.ts")).unwrap(),
+        concat!("// Generated by firkin. Do not edit.\n", "export { alpha } from \"./alpha\";\n")
+    );
+
+    // Give the OS watcher backend a short settle window, then add a new source file.
+    thread::sleep(Duration::from_millis(100));
+    write_file(&root.join("src/beta.ts"), "export const beta = 2;\n");
+
+    let updated = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("regenerated watch cycle");
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].0, "index");
+    assert!(updated[0].1);
+    assert_eq!(
+        fs::read_to_string(root.join("src/index.ts")).unwrap(),
+        concat!(
+            "// Generated by firkin. Do not edit.\n",
+            "export { alpha } from \"./alpha\";\n",
+            "export { beta } from \"./beta\";\n"
+        )
+    );
+
+    // Modify an existing source file and confirm the barrel reflects the added export.
+    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\nexport const alphaTwo = 2;\n");
+
+    let modified = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("modified watch cycle");
+    assert_eq!(modified.len(), 1);
+    assert!(modified[0].1);
+    assert_eq!(
+        fs::read_to_string(root.join("src/index.ts")).unwrap(),
+        concat!(
+            "// Generated by firkin. Do not edit.\n",
+            "export { alpha, alphaTwo } from \"./alpha\";\n",
+            "export { beta } from \"./beta\";\n"
+        )
+    );
+
+    // Confirm writing the barrel itself does not trigger an extra feedback cycle.
+    assert!(cycle_rx.recv_timeout(Duration::from_millis(200)).is_err());
+
+    // Editing tsconfig.json clears cached tsconfig/parse state and triggers a rebuild.
+    write_file(&root.join("tsconfig.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n/** @internal */\nexport const alphaTwo = 2;\n");
+    let rebuilt = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("tsconfig rebuild cycle");
+    assert_eq!(rebuilt.len(), 1);
+    assert!(rebuilt[0].1);
+
+    stop.store(true, Ordering::Relaxed);
+    let result = handle.join().expect("watch thread join");
+    assert!(result.is_ok(), "watch_projects returned error: {result:?}");
+}
+
+#[test]
+fn watch_projects_handles_multi_project_workspace_and_empty_projects() {
+    let session = Session::new();
+    let stop = AtomicBool::new(true);
+    let mut called = 0usize;
+    watch_projects(&session, &[], None, None, &CliOverrides::default(), WatchOptions::default(), &stop, |_, _| {
+        called += 1;
+    })
+    .unwrap();
+    assert_eq!(called, 1);
+
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let p1 = root.join("packages/a");
+    let p2 = root.join("packages/b");
+    write_file(&p1.join("tsconfig.json"), "{}");
+    write_file(&p1.join("src/one.ts"), "export const One = 1;\n");
+    write_file(&p2.join("tsconfig.json"), "{}");
+    write_file(&p2.join("src/two.ts"), "export const Two = 2;\n");
+
+    let mut total_entries = 0usize;
+    watch_projects(
+        &session,
+        &[p1.clone(), p2.clone()],
+        None,
+        None,
+        &CliOverrides::default(),
+        WatchOptions { debounce: Duration::from_millis(10), force: false },
+        &stop,
+        |entries, _| {
+            total_entries += entries.len();
+        },
+    )
+    .unwrap();
+    assert_eq!(total_entries, 2);
+    assert!(p1.join("src/index.ts").exists());
+    assert!(p2.join("src/index.ts").exists());
+}

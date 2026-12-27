@@ -1,0 +1,317 @@
+//! Minimal-question interactive `firkin init` flow.
+
+use std::collections::BTreeMap;
+use std::io::IsTerminal;
+use std::process::ExitCode;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use dialoguer::{Confirm, MultiSelect, Select};
+use ignore::WalkBuilder;
+
+use super::write_line;
+use crate::config::{CliOverrides, read_package_json};
+use crate::error::{FirkinError, Result};
+use crate::file_io::atomic_write;
+use crate::scanner::DEFAULT_DENY_DIRS;
+use crate::session::Session;
+use crate::tsconfig::{find_nearest_tsconfig, load_tsconfig};
+use crate::types::{CyclePolicy, DepthMode};
+
+pub(super) trait InitPrompter {
+    fn select(&mut self, prompt: &str, items: &[String], default: usize) -> std::result::Result<usize, String>;
+    fn multi_select(
+        &mut self,
+        prompt: &str,
+        items: &[String],
+        defaults: &[bool],
+    ) -> std::result::Result<Vec<usize>, String>;
+    fn confirm(&mut self, prompt: &str, default: bool) -> std::result::Result<bool, String>;
+}
+
+struct DialoguerPrompter;
+
+impl InitPrompter for DialoguerPrompter {
+    fn select(&mut self, prompt: &str, items: &[String], default: usize) -> std::result::Result<usize, String> {
+        Select::new().with_prompt(prompt).items(items).default(default).interact().map_err(|e| e.to_string())
+    }
+
+    fn multi_select(
+        &mut self,
+        prompt: &str,
+        items: &[String],
+        defaults: &[bool],
+    ) -> std::result::Result<Vec<usize>, String> {
+        MultiSelect::new().with_prompt(prompt).items(items).defaults(defaults).interact().map_err(|e| e.to_string())
+    }
+
+    fn confirm(&mut self, prompt: &str, default: bool) -> std::result::Result<bool, String> {
+        Confirm::new().with_prompt(prompt).default(default).interact().map_err(|e| e.to_string())
+    }
+}
+
+/// Runs `firkin init`, detecting project settings first and asking only judgment calls.
+pub(super) fn run_init<W1: std::io::Write, W2: std::io::Write>(
+    cwd: &Utf8Path,
+    yes: bool,
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<ExitCode> {
+    let interactive = !yes && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if !yes && !interactive {
+        write_line(stderr, "error: non-interactive terminal; pass `firkin init --yes` to accept detected defaults")?;
+        return Ok(ExitCode::from(2));
+    }
+    let mut prompter = DialoguerPrompter;
+    run_init_with_prompter(cwd, interactive, &mut prompter, stdout)
+}
+
+pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
+    cwd: &Utf8Path,
+    interactive: bool,
+    prompter: &mut P,
+    stdout: &mut W,
+) -> Result<ExitCode> {
+    let tsconfigs = find_candidate_tsconfigs(cwd);
+    let default_tsconfig = tsconfigs
+        .iter()
+        .find(|p| p.file_name() == Some("tsconfig.build.json"))
+        .or_else(|| tsconfigs.first())
+        .cloned()
+        .or_else(|| find_nearest_tsconfig(cwd));
+
+    let chosen_tsconfig = if interactive && tsconfigs.len() > 1 {
+        let labels: Vec<String> = tsconfigs.iter().map(|p| rel_str(p, cwd)).collect();
+        let default_idx = default_tsconfig.as_ref().and_then(|d| tsconfigs.iter().position(|p| p == d)).unwrap_or(0);
+        let idx = prompter
+            .select("Which tsconfig defines your published files?", &labels, default_idx)
+            .map_err(|detail| FirkinError::InvalidConfig { path: cwd.join("firkin.toml"), detail })?;
+        tsconfigs.get(idx).cloned()
+    } else {
+        default_tsconfig
+    };
+
+    let loaded_ts = match chosen_tsconfig.as_deref() {
+        Some(p) => Some(load_tsconfig(p)?.0),
+        None => None,
+    };
+
+    let pkg = read_package_json(
+        cwd,
+        loaded_ts.as_ref().and_then(|t| t.out_dir.as_deref()),
+        loaded_ts.as_ref().and_then(|t| t.root_dir.as_deref()),
+    )?;
+
+    let (spec_ext, spec_reason) = loaded_ts.as_ref().map_or_else(
+        || (crate::types::ResolvedExtension::None, "default".to_owned()),
+        |t| t.resolve_specifier_extension(pkg.as_ref().and_then(|p| p.module_type.as_deref())),
+    );
+    let strip_internal = loaded_ts.as_ref().and_then(|t| t.strip_internal).unwrap_or(false);
+
+    let mut discovered_entries: BTreeMap<String, Utf8PathBuf> =
+        pkg.as_ref().map_or_default(|p| p.exports_entries.clone());
+    if discovered_entries.is_empty() {
+        discovered_entries.insert("index".to_owned(), cwd.join("src/index.ts"));
+    }
+
+    let nested_indices = count_nested_index_files(&cwd.join("src"));
+
+    write_line(stdout, "Detected from project:")?;
+    if let Some(ts) = &loaded_ts {
+        write_line(stdout, &format!("  tsconfig       {}", rel_str(&ts.path, cwd)))?;
+    } else {
+        write_line(stdout, "  tsconfig       none")?;
+    }
+    write_line(stdout, &format!("  specifiers     {spec_ext} ({spec_reason})"))?;
+    write_line(stdout, &format!("  stripInternal  {strip_internal}"))?;
+    for (name, path) in &discovered_entries {
+        write_line(stdout, &format!("  entry          {name} -> {}", rel_str(path, cwd)))?;
+    }
+    if nested_indices > 0 {
+        write_line(stdout, &format!("  nested index   {nested_indices} nested index.ts(x) files under src/"))?;
+    }
+
+    let entry_list: Vec<(String, Utf8PathBuf)> = discovered_entries.into_iter().collect();
+    let (active_entries, skipped_entries) = if interactive && entry_list.len() > 1 {
+        let labels: Vec<String> = entry_list.iter().map(|(n, p)| format!("{n} -> {}", rel_str(p, cwd))).collect();
+        let defaults = vec![true; labels.len()];
+        let chosen = prompter
+            .multi_select("Confirm barrel entries (uncheck entries managed by another tool)", &labels, &defaults)
+            .map_err(|detail| FirkinError::InvalidConfig { path: cwd.join("firkin.toml"), detail })?;
+        let mut active = BTreeMap::new();
+        let mut skipped = Vec::new();
+        for (idx, (name, path)) in entry_list.into_iter().enumerate() {
+            active.insert(name.clone(), path);
+            if !chosen.contains(&idx) {
+                skipped.push(name);
+            }
+        }
+        (active, skipped)
+    } else {
+        (entry_list.into_iter().collect(), Vec::new())
+    };
+
+    let depth = if interactive && nested_indices > 0 {
+        let items = vec!["directory-modules (recommended)".to_owned(), "recursive".to_owned()];
+        let idx = prompter
+            .select("Nested index files detected. Stop at module boundaries?", &items, 0)
+            .map_err(|detail| FirkinError::InvalidConfig { path: cwd.join("firkin.toml"), detail })?;
+        if idx == 0 { DepthMode::DirectoryModules } else { DepthMode::Recursive }
+    } else if nested_indices > 0 {
+        DepthMode::DirectoryModules
+    } else {
+        DepthMode::Recursive
+    };
+
+    let cycles = if interactive {
+        let items = vec!["warn (default)".to_owned(), "error (strict CI)".to_owned(), "off".to_owned()];
+        let idx = prompter
+            .select("How should barrel self-imports and export * cycles be handled?", &items, 0)
+            .map_err(|detail| FirkinError::InvalidConfig { path: cwd.join("firkin.toml"), detail })?;
+        match idx {
+            1 => CyclePolicy::Error,
+            2 => CyclePolicy::Off,
+            _ => CyclePolicy::Warn,
+        }
+    } else {
+        CyclePolicy::Warn
+    };
+
+    let toml = render_init_toml(
+        cwd,
+        chosen_tsconfig.as_deref(),
+        spec_ext,
+        strip_internal,
+        cycles,
+        &skipped_entries,
+        &active_entries,
+        depth,
+    );
+
+    let target_toml = cwd.join("firkin.toml");
+    atomic_write(&target_toml, toml.as_bytes())?;
+    let line_count = toml.lines().count();
+    write_line(stdout, &format!("wrote firkin.toml ({line_count} lines)"))?;
+
+    let should_generate = if interactive {
+        prompter
+            .confirm("Generate barrels now?", true)
+            .map_err(|detail| FirkinError::InvalidConfig { path: target_toml.clone(), detail })?
+    } else {
+        false
+    };
+
+    if should_generate {
+        let session = Session::new();
+        let plan = session.plan_project(cwd, None, Some(&target_toml), &CliOverrides::default())?;
+        let results = session.generate_project(&plan, false)?;
+        for r in &results {
+            let verb = if r.changed { "wrote" } else { "unchanged" };
+            write_line(
+                stdout,
+                &format!("{verb} {} ({} exports)", rel_str(&r.file, &plan.project_root), r.export_count),
+            )?;
+        }
+    }
+
+    write_line(stdout, "help: add `firkin verify` to CI, or run `firkin explain` anytime")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_init_toml(
+    cwd: &Utf8Path,
+    chosen_tsconfig: Option<&Utf8Path>,
+    spec_ext: crate::types::ResolvedExtension,
+    strip_internal: bool,
+    cycles: CyclePolicy,
+    skipped_entries: &[String],
+    active_entries: &BTreeMap<String, Utf8PathBuf>,
+    depth: DepthMode,
+) -> String {
+    let mut lines = vec![
+        format!("# Derived from tsconfig.json: specifier_extension={spec_ext}, strip_internal={strip_internal}"),
+        "# Run `firkin explain` to inspect all effective settings.".to_owned(),
+        String::new(),
+    ];
+
+    if let Some(ts) = chosen_tsconfig
+        && ts.file_name() != Some("tsconfig.json")
+    {
+        lines.push(format!("tsconfig = \"{}\"", rel_str(ts, cwd)));
+    }
+    if cycles != CyclePolicy::Warn {
+        lines.push(format!("cycles = \"{cycles}\""));
+    }
+    if !skipped_entries.is_empty() {
+        let quoted: Vec<String> = skipped_entries.iter().map(|s| format!("\"{s}\"")).collect();
+        lines.push(format!("skip = [{}]", quoted.join(", ")));
+    }
+
+    let is_default_single_entry =
+        active_entries.len() == 1 && active_entries.get("index").is_some_and(|p| rel_str(p, cwd) == "src/index.ts");
+    if !is_default_single_entry {
+        lines.push(String::new());
+        lines.push("[entries]".to_owned());
+        for (name, path) in active_entries {
+            let key = if name.contains('/') || name.contains('.') { format!("\"{name}\"") } else { name.clone() };
+            lines.push(format!("{key} = \"{}\"", rel_str(path, cwd)));
+        }
+    }
+
+    if depth == DepthMode::DirectoryModules {
+        lines.push(String::new());
+        lines.push("[entry.index]".to_owned());
+        lines.push("depth = \"directory-modules\"".to_owned());
+    }
+
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+fn rel_str(path: &Utf8Path, base: &Utf8Path) -> String {
+    path.strip_prefix(base).map_or_else(|_| path.as_str().to_owned(), |p| p.as_str().to_owned())
+}
+
+fn find_candidate_tsconfigs(cwd: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(cwd) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let candidate = cwd.join(name);
+        if name.starts_with("tsconfig") && candidate.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+            found.push(candidate);
+        }
+    }
+    found.sort();
+    found
+}
+
+fn count_nested_index_files(src_dir: &Utf8Path) -> usize {
+    if !src_dir.is_dir() {
+        return 0;
+    }
+    let mut count = 0;
+    for entry in WalkBuilder::new(src_dir)
+        .hidden(false)
+        .git_ignore(false)
+        .filter_entry(|e| e.depth() == 0 || e.file_name().to_str().is_none_or(|n| !DEFAULT_DENY_DIRS.contains(&n)))
+        .build()
+        .flatten()
+    {
+        if entry.depth() <= 1 || !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str()
+            && (name == "index.ts" || name == "index.tsx")
+        {
+            count += 1;
+        }
+    }
+    count
+}
