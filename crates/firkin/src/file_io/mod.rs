@@ -202,5 +202,44 @@ pub fn canonicalize_utf8(path: &Utf8Path) -> Result<Utf8PathBuf, crate::error::F
     into_utf8_path(canon)
 }
 
+/// Resolves `path` to an absolute canonical path when possible, joining relative paths
+/// against the current working directory and falling back to lexical normalization.
+pub fn resolve_path(path: &Utf8Path) -> Result<Utf8PathBuf, crate::error::FirkinError> {
+    let abs = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        let cur = std::env::current_dir().map_err(|e| FileIoError::new(FileIoOp::Read, ".", e))?;
+        into_utf8_path(cur)?.join(path)
+    };
+    match canonicalize_utf8(&abs) {
+        Ok(canon) => Ok(canon),
+        Err(_) => Ok(crate::config::normalize_lexical(&abs)),
+    }
+}
+
+/// Normalizes a user-supplied file query relative to `project_root`.
+///
+/// Resolves `.` and `..` segments and canonicalizes symlinked prefixes (such as `/var` vs
+/// `/private/var` on macOS) so queries match canonicalized project file decisions.
+#[must_use]
+pub fn normalize_project_relative(project_root: &Utf8Path, query: &Utf8Path) -> Utf8PathBuf {
+    let root = canonicalize_utf8(project_root).unwrap_or_else(|_| crate::config::normalize_lexical(project_root));
+    let candidate = if query.is_absolute() { query.to_owned() } else { root.join(query) };
+    let resolved = canonicalize_utf8(&candidate).unwrap_or_else(|_| {
+        if let Some(parent) = candidate.parent().filter(|p| !p.as_str().is_empty())
+            && let Some(file_name) = candidate.file_name()
+            && let Ok(canon_parent) = canonicalize_utf8(parent)
+        {
+            return canon_parent.join(file_name);
+        }
+        crate::config::normalize_lexical(&candidate)
+    });
+
+    if let Ok(rel) = resolved.strip_prefix(&root) {
+        return rel.to_owned();
+    }
+    crate::config::normalize_lexical(query)
+}
+
 #[cfg(test)]
 mod tests;

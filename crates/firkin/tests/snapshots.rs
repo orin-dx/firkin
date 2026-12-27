@@ -342,11 +342,11 @@ fn assert_verify_parity(text: &str, json: &str, toon: &str) {
     for rendered in [text, json, toon] {
         assert!(rendered.contains("src/index.ts"));
         assert!(rendered.contains("src/ui/index.ts"));
+        assert!(rendered.contains("component imports its own barrel"));
     }
     assert!(text.contains("ok src/index.ts") && toon.contains("src/index.ts,ok,0,0"));
     assert!(text.contains("stale src/ui/index.ts") && toon.contains("src/ui/index.ts,stale,1,1"));
     assert!(text.contains("+ Tooltip") && text.contains("- OldThing"));
-    assert!(text.contains("component imports its own barrel"));
     assert!(text.contains("firkin generate to update") && toon.contains("firkin generate to update"));
 }
 
@@ -377,6 +377,8 @@ fn verify_stale_formats_snapshot_and_differential_parity() {
     verify[2]{file,status,missing,extra}:
       src/index.ts,ok,0,0
       src/ui/index.ts,stale,1,1
+    diagnostics[1]{level,code,file,message}:
+      warn,cycle.barrel-self-import,src/ui/tooltip.ts,component imports its own barrel
     help[1]: firkin generate to update
     "
     );

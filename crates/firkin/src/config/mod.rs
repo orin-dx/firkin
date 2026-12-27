@@ -201,6 +201,9 @@ pub struct CliOverrides {
     pub header: Option<bool>,
     /// Entry definitions supplied via `--entry`, adding to or overriding configured entries.
     pub entries: BTreeMap<String, String>,
+    /// Low-precedence fallback entries (for example from a bundler plugin) used only when neither
+    /// `entries`, `firkin.toml` `[entries]`, nor opted-in `package.json` exports declare entries.
+    pub fallback_entries: BTreeMap<String, String>,
     /// Entry names skipped via `--skip`.
     pub skip: Vec<String>,
 }
@@ -781,6 +784,11 @@ fn resolve_entries(
             raw_entries.insert(name.clone(), path.clone());
         }
         source = ValueSource::CliFlag;
+    }
+
+    if raw_entries.is_empty() && !cli.fallback_entries.is_empty() {
+        raw_entries = cli.fallback_entries.clone();
+        source = ValueSource::Default;
     }
 
     if raw_entries.is_empty() {

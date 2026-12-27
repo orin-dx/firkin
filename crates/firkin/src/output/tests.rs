@@ -1,3 +1,5 @@
+use camino::Utf8PathBuf;
+
 use super::*;
 use crate::error::FirkinError;
 use crate::types::{
@@ -471,8 +473,26 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
     );
     assert!(stale_toon.contains("verify[1]{file,status,missing,extra}:"));
     assert!(stale_toon.contains("src/index.ts,stale,1,1"));
+    assert!(stale_toon.contains("diagnostics[1]{level,code,file,message}:"));
+    assert!(stale_toon.contains("warn,cycle.barrel-self-import,src/a.ts,self import"));
     assert!(stale_toon.contains("pass --limit 2"));
     assert!(stale_toon.contains("firkin generate to update"));
+
+    // Text verify honors opts.limit while prioritizing stale entries so failures are not hidden.
+    let ok_1 = sample_verify_entry("alpha", base.join("src/alpha.ts"), true, Vec::new(), Vec::new());
+    let ok_2 = sample_verify_entry("beta", base.join("src/beta.ts"), true, Vec::new(), Vec::new());
+    let stale_3 = sample_verify_entry("gamma", base.join("src/gamma.ts"), false, vec!["G".to_owned()], Vec::new());
+    let limited_text = render_verify(
+        &base,
+        &[ok_1, ok_2, stale_3],
+        &[],
+        &RunStats::default(),
+        RenderOptions { format: RenderFormat::Text, verbose: false, quiet: false, limit: 2 },
+    );
+    assert!(limited_text.contains("stale src/gamma.ts"));
+    assert!(limited_text.contains("ok src/alpha.ts"));
+    assert!(!limited_text.contains("ok src/beta.ts"));
+    assert!(limited_text.contains("help: showing 2 of 3 barrels; pass --limit 3"));
 }
 
 #[test]
@@ -524,7 +544,12 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
 fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
     let plan = sample_plan(Some(("tsconfig.json", &[])), true);
 
-    for query in [Utf8Path::new("src/a.ts"), Utf8Path::new("./src/a.ts"), Utf8Path::new("/proj/src/a.ts")] {
+    for query in [
+        Utf8Path::new("src/a.ts"),
+        Utf8Path::new("./src/a.ts"),
+        Utf8Path::new("src/sub/../a.ts"),
+        Utf8Path::new("/proj/src/a.ts"),
+    ] {
         let text = render_explain(&plan, Some(query), RenderOptions::default());
         assert_eq!(text, "file: src/a.ts\nstatus: included in entry `index` -> src/index.ts\n");
     }

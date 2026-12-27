@@ -277,7 +277,7 @@ fn init_yes_detects_build_tsconfig_nested_index_and_multiple_package_exports() {
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(stderr, "");
     assert!(stdout.contains("tsconfig       tsconfig.build.json"));
-    assert!(stdout.contains("nested index   2 nested index.ts(x) files under src/"));
+    assert!(stdout.contains("nested index   2 nested index.ts(x) files under entry dirs"));
 
     let toml = std::fs::read_to_string(root.join("firkin.toml")).unwrap();
     assert!(toml.contains("tsconfig = \"tsconfig.build.json\""));
@@ -737,4 +737,116 @@ fn bin_blackbox_entries_mode_validation_toon_quiet_and_verbose_flags() {
     let (q_code, q_out, q_err) = run_bin(&["--cwd", root.as_str(), "--quiet"], None);
     assert_eq!(q_code, 0, "stderr: {q_err}");
     assert_eq!(q_out, "");
+}
+
+#[test]
+fn bin_blackbox_relative_cwd_and_explicit_root_inherit_workspace_defaults() {
+    let (_dir, ws_root) = temp_root();
+    write(&ws_root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(&ws_root, "firkin.toml", "[defaults]\nheader = false\n");
+    write(&ws_root, "packages/alpha/package.json", r#"{ "name": "@acme/alpha" }"#);
+    write(&ws_root, "packages/alpha/tsconfig.json", "{}\n");
+    write(&ws_root, "packages/alpha/src/a.ts", "export const Alpha = 1;\n");
+
+    // Passing relative `--cwd .` inside a workspace package still resolves ancestors to find workspace defaults.
+    let pkg_dir = ws_root.join("packages/alpha");
+    let (code, stdout, stderr) = run_bin(&["--cwd", "."], Some(&pkg_dir));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("wrote src/index.ts"));
+    assert_eq!(std::fs::read_to_string(pkg_dir.join("src/index.ts")).unwrap(), "export { Alpha } from \"./a\";\n");
+
+    // Passing relative `--cwd packages/alpha` from workspace root also inherits workspace defaults.
+    let (exp_code, exp_out, exp_err) = run_bin(&["explain", "--cwd", "packages/alpha"], Some(&ws_root));
+    assert_eq!(exp_code, 0, "stderr: {exp_err}");
+    assert!(exp_out.contains("header: false (workspace defaults"), "stdout: {exp_out}");
+
+    // Explicit `--root` overrides workspace defaults even for single-project generate, verify, and explain.
+    let (_other_dir, other_ws) = temp_root();
+    write(&other_ws, "firkin.toml", "[defaults]\ntype_format = \"modifier\"\nheader = false\n");
+    write(&pkg_dir, "src/types.ts", "export type Kind = 'a';\n");
+
+    let (root_code, _, root_err) = run_bin(&["--cwd", pkg_dir.as_str(), "--root", other_ws.as_str()], None);
+    assert_eq!(root_code, 0, "stderr: {root_err}");
+    let barrel = std::fs::read_to_string(pkg_dir.join("src/index.ts")).unwrap();
+    assert!(barrel.contains("export { type Kind } from \"./types\";"), "barrel: {barrel}");
+
+    let (exp_root_code, exp_root_out, _) =
+        run_bin(&["explain", "--cwd", pkg_dir.as_str(), "--root", other_ws.as_str()], None);
+    assert_eq!(exp_root_code, 0);
+    assert!(exp_root_out.contains("type_format: modifier (workspace defaults"), "stdout: {exp_root_out}");
+}
+
+#[test]
+fn bin_blackbox_explain_normalizes_dotdot_and_verify_toon_emits_diagnostics() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export const A = 1;\n");
+    write(&root, "src/b.ts", "import { A } from \"./index\";\nexport const B = A;\n");
+
+    let (gen_code, _, _) = run_bin(&["--cwd", root.as_str()], None);
+    assert_eq!(gen_code, 0);
+
+    // Explain normalizes `src/sub/../a.ts` against project_root.
+    let (exp_code, exp_out, exp_err) = run_bin(&["explain", "src/sub/../a.ts", "--cwd", root.as_str()], None);
+    assert_eq!(exp_code, 0, "stderr: {exp_err}");
+    assert_eq!(exp_out, "file: src/a.ts\nstatus: included in entry `index` -> src/index.ts\n");
+
+    // Verify in TOON format emits diagnostics and fails on error diagnostics even when barrel is in sync.
+    let (ver_code, ver_out, _) =
+        run_bin(&["verify", "--cwd", root.as_str(), "--format", "toon", "--cycles", "error"], None);
+    assert_eq!(ver_code, 1);
+    assert!(ver_out.contains("diagnostics[1]{level,code,file,message}:"), "toon: {ver_out}");
+    assert!(ver_out.contains("error,cycle.barrel-self-import,src/b.ts"), "toon: {ver_out}");
+}
+
+#[test]
+fn bin_blackbox_init_prefers_tsconfig_json_over_app_and_targets_non_index_entry() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.app.json", r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    write(&root, "tsconfig.json", r#"{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }"#);
+    write(&root, "package.json", r#"{ "name": "@acme/client", "exports": { "./client": "./dist/client/index.js" } }"#);
+    write(&root, "src/client/index.ts", "");
+    write(&root, "src/client/nested/index.ts", "export const Nested = 1;\n");
+
+    let (code, stdout, stderr) = run_bin(&["init", "--yes", "--cwd", root.as_str()], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("tsconfig       tsconfig.json"), "stdout: {stdout}");
+
+    let toml = std::fs::read_to_string(root.join("firkin.toml")).unwrap();
+    assert!(!toml.contains("tsconfig.app.json"), "toml: {toml}");
+    assert!(!toml.contains("[entry.index]"), "toml: {toml}");
+    assert!(toml.contains("[entry.client]\ndepth = \"directory-modules\""), "toml: {toml}");
+    assert!(firkin::config::load_firkin_toml(&root.join("firkin.toml")).unwrap().is_some());
+}
+
+#[test]
+fn fallback_entries_yield_to_firkin_toml_and_package_json() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", r#"{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }"#);
+    write(&root, "src/lib.ts", "export const Lib = 1;\n");
+    write(&root, "src/alt/a.ts", "export const Alt = 1;\n");
+    write(&root, "src/pkg/p.ts", "export const Pkg = 1;\n");
+
+    let session = firkin::Session::new();
+    let mut cli = firkin::config::CliOverrides::default();
+    cli.fallback_entries.insert("alt".to_owned(), "src/alt/index.ts".to_owned());
+
+    // Without firkin.toml or package-json opt-in, fallback_entries beats built-in src/index.ts.
+    let plan1 = session.plan_project(&root, None, None, &cli).unwrap();
+    assert_eq!(plan1.entries.len(), 1);
+    assert_eq!(plan1.entries[0].name, "alt");
+
+    // With firkin.toml [entries], project config beats fallback_entries.
+    write(&root, "firkin.toml", "[entries]\nmain = \"src/index.ts\"\n");
+    let plan2 = session.plan_project(&root, None, None, &cli).unwrap();
+    assert_eq!(plan2.entries.len(), 1);
+    assert_eq!(plan2.entries[0].name, "main");
+
+    // With entries = "package-json" and package.json exports, package.json beats fallback_entries.
+    write(&root, "firkin.toml", "entries = \"package-json\"\n");
+    write(&root, "package.json", r#"{ "name": "pkg", "exports": { "./pkg": "./dist/pkg/index.js" } }"#);
+    write(&root, "src/pkg/index.ts", "");
+    let plan3 = session.plan_project(&root, None, None, &cli).unwrap();
+    assert_eq!(plan3.entries.len(), 1);
+    assert_eq!(plan3.entries[0].name, "pkg");
 }

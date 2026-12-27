@@ -75,6 +75,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
     let default_tsconfig = tsconfigs
         .iter()
         .find(|p| p.file_name() == Some("tsconfig.build.json"))
+        .or_else(|| tsconfigs.iter().find(|p| p.file_name() == Some("tsconfig.json")))
         .or_else(|| tsconfigs.first())
         .cloned()
         .or_else(|| find_nearest_tsconfig(cwd));
@@ -113,7 +114,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
         discovered_entries.insert("index".to_owned(), cwd.join("src/index.ts"));
     }
 
-    let nested_indices = count_nested_index_files(&cwd.join("src"));
+    let nested_indices = count_nested_index_files_for_entries(cwd, &discovered_entries, &[]);
 
     write_line(stdout, "Detected from project:")?;
     if let Some(ts) = &loaded_ts {
@@ -127,7 +128,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
         write_line(stdout, &format!("  entry          {name} -> {}", rel_str(path, cwd)))?;
     }
     if nested_indices > 0 {
-        write_line(stdout, &format!("  nested index   {nested_indices} nested index.ts(x) files under src/"))?;
+        write_line(stdout, &format!("  nested index   {nested_indices} nested index.ts(x) files under entry dirs"))?;
     }
 
     let entry_list: Vec<(String, Utf8PathBuf)> = discovered_entries.into_iter().collect();
@@ -150,13 +151,15 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
         (entry_list.into_iter().collect(), Vec::new())
     };
 
-    let depth = if interactive && nested_indices > 0 {
+    let directory_module_entries = entries_with_nested_indices(cwd, &active_entries, &skipped_entries);
+
+    let depth = if interactive && !directory_module_entries.is_empty() {
         let items = vec!["directory-modules (recommended)".to_owned(), "recursive".to_owned()];
         let idx = prompter
             .select("Nested index files detected. Stop at module boundaries?", &items, 0)
             .map_err(|detail| FirkinError::InvalidConfig { path: cwd.join("firkin.toml"), detail })?;
         if idx == 0 { DepthMode::DirectoryModules } else { DepthMode::Recursive }
-    } else if nested_indices > 0 {
+    } else if !directory_module_entries.is_empty() {
         DepthMode::DirectoryModules
     } else {
         DepthMode::Recursive
@@ -185,6 +188,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
         &skipped_entries,
         &active_entries,
         depth,
+        &directory_module_entries,
     );
 
     let target_toml = cwd.join("firkin.toml");
@@ -227,6 +231,7 @@ pub(super) fn render_init_toml(
     skipped_entries: &[String],
     active_entries: &BTreeMap<String, Utf8PathBuf>,
     depth: DepthMode,
+    directory_module_entries: &[String],
 ) -> String {
     let mut lines = vec![
         format!("# Derived from tsconfig.json: specifier_extension={spec_ext}, strip_internal={strip_internal}"),
@@ -253,20 +258,58 @@ pub(super) fn render_init_toml(
         lines.push(String::new());
         lines.push("[entries]".to_owned());
         for (name, path) in active_entries {
-            let key = if name.contains('/') || name.contains('.') { format!("\"{name}\"") } else { name.clone() };
+            let key = toml_key(name);
             lines.push(format!("{key} = \"{}\"", rel_str(path, cwd)));
         }
     }
 
     if depth == DepthMode::DirectoryModules {
-        lines.push(String::new());
-        lines.push("[entry.index]".to_owned());
-        lines.push("depth = \"directory-modules\"".to_owned());
+        for name in directory_module_entries {
+            lines.push(String::new());
+            lines.push(format!("[entry.{}]", toml_key(name)));
+            lines.push("depth = \"directory-modules\"".to_owned());
+        }
     }
 
     let mut out = lines.join("\n");
     out.push('\n');
     out
+}
+
+fn toml_key(name: &str) -> String {
+    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !name.is_empty() {
+        name.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
+}
+
+fn entries_with_nested_indices(
+    cwd: &Utf8Path,
+    active_entries: &BTreeMap<String, Utf8PathBuf>,
+    skipped_entries: &[String],
+) -> Vec<String> {
+    active_entries
+        .iter()
+        .filter(|(name, _)| !skipped_entries.contains(name))
+        .filter(|(_, path)| count_nested_index_files(path.parent().unwrap_or(cwd)) > 0)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+fn count_nested_index_files_for_entries(
+    cwd: &Utf8Path,
+    entries: &BTreeMap<String, Utf8PathBuf>,
+    skipped_entries: &[String],
+) -> usize {
+    let mut dirs: Vec<&Utf8Path> = entries
+        .iter()
+        .filter(|(name, _)| !skipped_entries.contains(name))
+        .map(|(_, path)| path.parent().unwrap_or(cwd))
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs.into_iter().map(count_nested_index_files).sum()
 }
 
 fn rel_str(path: &Utf8Path, base: &Utf8Path) -> String {

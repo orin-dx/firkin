@@ -8,7 +8,7 @@ use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use notify::{Config, Event, EventKind, EventKindMask, PathOp, RecommendedWatcher, Watcher};
 use rustc_hash::FxHashSet;
 
-use crate::config::{CliOverrides, DefaultsToml, normalize_lexical};
+use crate::config::{CliOverrides, load_workspace_defaults, normalize_lexical};
 use crate::error::{FirkinError, Result};
 use crate::file_io::{FileIoError, FileIoOp, canonicalize_utf8};
 use crate::scanner::DEFAULT_DENY_DIRS;
@@ -120,7 +120,7 @@ pub fn is_relevant_change(path: &Utf8Path, territories: &[Utf8PathBuf], barrel_o
 pub fn watch_projects<F>(
     session: &Session,
     projects: &[Utf8PathBuf],
-    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    workspace_root: Option<&Utf8Path>,
     explicit_config: Option<&Utf8Path>,
     cli: &CliOverrides,
     opts: WatchOptions,
@@ -130,8 +130,8 @@ pub fn watch_projects<F>(
 where
     F: FnMut(&[EntryGenerateResult], &[Diagnostic]),
 {
-    let initial = execute_cycle(session, projects, workspace_defaults, explicit_config, cli, opts.force)?;
-    let mut targets = WatchTargets::from_plans(&initial.plans, explicit_config, workspace_defaults);
+    let initial = execute_cycle(session, projects, workspace_root, explicit_config, cli, opts.force)?;
+    let mut targets = WatchTargets::from_plans(&initial.plans, explicit_config, workspace_root);
 
     let fallback_path = projects.first().map_or_else(|| Utf8Path::new("."), Utf8PathBuf::as_path);
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
@@ -176,9 +176,9 @@ where
                 pending.tsconfig_changed = false;
             }
 
-            match execute_cycle(session, projects, workspace_defaults, explicit_config, cli, opts.force) {
+            match execute_cycle(session, projects, workspace_root, explicit_config, cli, opts.force) {
                 Ok(cycle) => {
-                    targets = WatchTargets::from_plans(&cycle.plans, explicit_config, workspace_defaults);
+                    targets = WatchTargets::from_plans(&cycle.plans, explicit_config, workspace_root);
                     let delta_ops = watch_state.plan_additions(&targets);
                     if !delta_ops.is_empty()
                         && let Err(err) = watcher.update_paths(delta_ops)
@@ -211,11 +211,14 @@ struct CycleOutput {
 fn execute_cycle(
     session: &Session,
     projects: &[Utf8PathBuf],
-    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    workspace_root: Option<&Utf8Path>,
     explicit_config: Option<&Utf8Path>,
     cli: &CliOverrides,
     force: bool,
 ) -> Result<CycleOutput> {
+    let loaded_ws_defaults = workspace_root.map(load_workspace_defaults).transpose()?.flatten();
+    let workspace_defaults = loaded_ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
+
     let plans = match projects {
         [] => Vec::new(),
         [single] => vec![session.plan_project(single, workspace_defaults, explicit_config, cli)?],
@@ -246,7 +249,7 @@ impl WatchTargets {
     fn from_plans(
         plans: &[ProjectPlan],
         explicit_config: Option<&Utf8Path>,
-        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        workspace_root: Option<&Utf8Path>,
     ) -> Self {
         let mut project_roots = Vec::new();
         let mut territories = Vec::new();
@@ -276,8 +279,8 @@ impl WatchTargets {
         if let Some(cfg) = explicit_config {
             config_files.push(canonicalize_or_normalize(cfg));
         }
-        if let Some((ws_cfg, _)) = workspace_defaults {
-            config_files.push(canonicalize_or_normalize(ws_cfg));
+        if let Some(ws_root) = workspace_root {
+            config_files.push(canonicalize_or_normalize(&ws_root.join("firkin.toml")));
         }
 
         sort_dedup(&mut project_roots);

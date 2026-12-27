@@ -182,11 +182,29 @@ fn render_init_toml_emits_overrides_skips_and_quoted_entries() {
         &["icons/brands".to_owned()],
         &entries,
         DepthMode::DirectoryModules,
+        &["index".to_owned()],
     );
     assert!(rendered.contains("tsconfig = \"tsconfig.build.json\""));
     assert!(rendered.contains("cycles = \"error\""));
     assert!(rendered.contains("skip = [\"icons/brands\"]"));
     assert!(rendered.contains("\"icons/brands\" = \"src/icons/brands/index.ts\""));
-    assert!(rendered.contains("depth = \"directory-modules\""));
+    assert!(rendered.contains("[entry.index]\ndepth = \"directory-modules\""));
     assert!(crate::config::parse_firkin_toml(Utf8Path::new("firkin.toml"), &rendered).is_ok());
+
+    // Non-index entry with nested modules emits `[entry.<name>]` instead of hardcoding `[entry.index]`.
+    let non_index = BTreeMap::from([("client/ui".to_owned(), cwd.join("src/client/index.ts"))]);
+    let rendered_non_index = render_init_toml(
+        &cwd,
+        Some(&cwd.join("tsconfig.json")),
+        ResolvedExtension::None,
+        false,
+        CyclePolicy::Warn,
+        &[],
+        &non_index,
+        DepthMode::DirectoryModules,
+        &["client/ui".to_owned()],
+    );
+    assert!(!rendered_non_index.contains("[entry.index]"));
+    assert!(rendered_non_index.contains("[entry.\"client/ui\"]\ndepth = \"directory-modules\""));
+    assert!(crate::config::parse_firkin_toml(Utf8Path::new("firkin.toml"), &rendered_non_index).is_ok());
 }

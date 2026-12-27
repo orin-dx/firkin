@@ -61,8 +61,16 @@ pub struct DiscoveredProjects {
 ///
 /// Within each directory, markers are checked in priority order: `.moon/workspace.yml`,
 /// `pnpm-workspace.yaml`, and `package.json` containing a `workspaces` field.
+/// Relative `start_dir` paths are resolved against the current working directory first.
 pub fn find_workspace_root(start_dir: &Utf8Path) -> Option<WorkspaceRoot> {
-    for dir in start_dir.ancestors() {
+    let owned;
+    let start = if start_dir.is_absolute() {
+        start_dir
+    } else {
+        owned = crate::file_io::resolve_path(start_dir).ok()?;
+        owned.as_path()
+    };
+    for dir in start.ancestors() {
         if let Some(ws) = detect_workspace_at(dir) {
             return Some(ws);
         }

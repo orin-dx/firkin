@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use michi::kv::{KvItem, KvValue};
 use michi::toon::Value as ToonValue;
 use michi::{AgentResponse, OutputFormat as MichiFormat, Section, truncate_by_count};
@@ -290,28 +290,7 @@ pub fn render_generate(
                 ));
 
             if !visible_diags.is_empty() {
-                let diag_outcome = truncate_by_count(visible_diags, opts.limit);
-                let diag_rows = diag_outcome
-                    .kept
-                    .iter()
-                    .map(|d| {
-                        vec![
-                            ToonValue::from(d.level.to_string()),
-                            ToonValue::from(d.code.as_str()),
-                            ToonValue::from(d.file.as_deref().map_or_else(String::new, |p| rel_display(p, base_dir))),
-                            ToonValue::from(d.message.as_str()),
-                        ]
-                    })
-                    .collect();
-                resp = resp.truncated_section(
-                    Section::toon(
-                        "diagnostics",
-                        vec!["level".to_owned(), "code".to_owned(), "file".to_owned(), "message".to_owned()],
-                        diag_rows,
-                    ),
-                    &diag_outcome,
-                    format!("pass --limit {}", diag_outcome.total_before),
-                );
+                resp = append_toon_diagnostics(resp, base_dir, visible_diags, opts.limit);
             }
 
             if all_diags.iter().any(|d| d.level == DiagnosticLevel::Error) {
@@ -462,18 +441,29 @@ pub fn render_verify(
                 &outcome,
                 format!("pass --limit {}", outcome.total_before),
             );
+            if !visible_diags.is_empty() {
+                resp = append_toon_diagnostics(resp, base_dir, visible_diags, opts.limit);
+            }
+            let has_error_diag = all_diags.iter().any(|d| d.level == DiagnosticLevel::Error);
+            if stale > 0 || has_error_diag {
+                resp = resp.as_error();
+            }
             if stale > 0 {
-                resp = resp.as_error().hint("firkin generate to update");
+                resp = resp.hint("firkin generate to update");
             }
             resp.render(MichiFormat::Text)
         }
         RenderFormat::Text => {
             let mut out = String::new();
-            for entry in entries {
+            let mut displayed: Vec<&EntryVerifyResult> =
+                entries.iter().filter(|entry| !entry.in_sync || !opts.quiet).collect();
+            if displayed.len() > opts.limit {
+                displayed.sort_by_key(|entry| entry.in_sync);
+            }
+            let outcome = truncate_by_count(displayed, opts.limit);
+            for entry in &outcome.kept {
                 if entry.in_sync {
-                    if !opts.quiet {
-                        push_line(&mut out, &format!("ok {}", rel_display(&entry.file, base_dir)));
-                    }
+                    push_line(&mut out, &format!("ok {}", rel_display(&entry.file, base_dir)));
                 } else {
                     push_line(&mut out, &format!("stale {}", rel_display(&entry.file, base_dir)));
                     for missing in &entry.missing_exports {
@@ -488,6 +478,17 @@ pub fn render_verify(
                         }
                     }
                 }
+            }
+            if outcome.truncated() && !opts.quiet {
+                push_line(
+                    &mut out,
+                    &format!(
+                        "help: showing {} of {} barrels; pass --limit {}",
+                        outcome.kept.len(),
+                        outcome.total_before,
+                        outcome.total_before
+                    ),
+                );
             }
             for diag in &visible_diags {
                 if opts.quiet && diag.level != DiagnosticLevel::Error {
@@ -605,6 +606,36 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
     }
 }
 
+fn append_toon_diagnostics(
+    resp: AgentResponse,
+    base_dir: &Utf8Path,
+    visible_diags: Vec<&Diagnostic>,
+    limit: usize,
+) -> AgentResponse {
+    let diag_outcome = truncate_by_count(visible_diags, limit);
+    let diag_rows = diag_outcome
+        .kept
+        .iter()
+        .map(|d| {
+            vec![
+                ToonValue::from(d.level.to_string()),
+                ToonValue::from(d.code.as_str()),
+                ToonValue::from(d.file.as_deref().map_or_else(String::new, |p| rel_display(p, base_dir))),
+                ToonValue::from(d.message.as_str()),
+            ]
+        })
+        .collect();
+    resp.truncated_section(
+        Section::toon(
+            "diagnostics",
+            vec!["level".to_owned(), "code".to_owned(), "file".to_owned(), "message".to_owned()],
+            diag_rows,
+        ),
+        &diag_outcome,
+        format!("pass --limit {}", diag_outcome.total_before),
+    )
+}
+
 fn push_line(out: &mut String, line: &str) {
     out.push_str(line);
     out.push('\n');
@@ -675,11 +706,7 @@ fn render_explain_text(report: &WireExplainReport, entries_source: &crate::types
 }
 
 fn explain_single_file(plan: &ProjectPlan, query: &Utf8Path) -> WireFileExplain {
-    let rel = if query.is_absolute() {
-        query.strip_prefix(&plan.project_root).map_or_else(|_| query.to_path_buf(), Utf8Path::to_path_buf)
-    } else {
-        Utf8PathBuf::from(query.as_str().trim_start_matches("./"))
-    };
+    let rel = crate::file_io::normalize_project_relative(&plan.project_root, query);
 
     for entry in &plan.entries {
         if let Some(dec) = entry.file_decisions.iter().find(|d| d.path == rel) {

@@ -10,7 +10,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::config::{CliOverrides, json_schema_string, load_workspace_defaults};
 use crate::error::FirkinError;
-use crate::file_io::into_utf8_path;
+use crate::file_io::resolve_path;
 use crate::output::{DEFAULT_ROW_CAP, RenderFormat, RenderOptions, render_explain, render_generate, render_verify};
 use crate::session::Session;
 use crate::types::{CyclePolicy, DiagnosticLevel, SpecifierExtension, TypeFormat};
@@ -236,18 +236,24 @@ fn build_overrides(common: &CommonArgs) -> crate::error::Result<CliOverrides> {
         cycles: common.cycles.as_deref().map(CyclePolicy::parse).transpose()?,
         header,
         entries,
+        fallback_entries: BTreeMap::new(),
         skip: common.skip.clone(),
     })
 }
 
 fn resolve_cwd(common: &CommonArgs) -> crate::error::Result<Utf8PathBuf> {
-    if let Some(dir) = &common.cwd {
-        Ok(dir.clone())
-    } else {
-        let cur = std::env::current_dir()
-            .map_err(|e| crate::file_io::FileIoError::new(crate::file_io::FileIoOp::Read, ".", e))?;
-        into_utf8_path(cur)
+    let dir = common.cwd.as_deref().unwrap_or_else(|| Utf8Path::new("."));
+    resolve_path(dir)
+}
+
+fn resolve_workspace_root(
+    cwd: &Utf8Path,
+    explicit_root: Option<&Utf8Path>,
+) -> crate::error::Result<Option<Utf8PathBuf>> {
+    if let Some(root) = explicit_root {
+        return Ok(Some(resolve_path(root)?));
     }
+    Ok(find_workspace_root(cwd).map(|ws| ws.root))
 }
 
 fn execute_inner<W1: std::io::Write, W2: std::io::Write>(
@@ -290,8 +296,8 @@ fn execute_inner<W1: std::io::Write, W2: std::io::Write>(
             let overrides = build_overrides(&cli.common)?;
             let cwd = resolve_cwd(&cli.common)?;
             let session = Session::new();
-            let ws_defaults =
-                find_workspace_root(&cwd).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
+            let ws_root = resolve_workspace_root(&cwd, cli.common.root.as_deref())?;
+            let ws_defaults = ws_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
             let plan = session.plan_project(
                 &cwd,
                 ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
@@ -325,7 +331,7 @@ fn run_pipeline<W: std::io::Write>(
 
     if use_workspace {
         let ws_root = match (&common.root, auto_ws) {
-            (Some(r), _) => r.clone(),
+            (Some(r), _) => resolve_path(r)?,
             (None, Some(ws)) => {
                 if render_opts.format == RenderFormat::Text && !render_opts.quiet {
                     write_line(stdout, &format!("workspace mode (detected {})", ws.marker_path))?;
@@ -373,7 +379,8 @@ fn run_pipeline<W: std::io::Write>(
         return Ok(if has_err { ExitCode::from(1) } else { ExitCode::SUCCESS });
     }
 
-    let ws_defaults = find_workspace_root(cwd).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
+    let ws_root = resolve_workspace_root(cwd, common.root.as_deref())?;
+    let ws_defaults = ws_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
     let plan = session.plan_project(
         cwd,
         ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
@@ -448,25 +455,25 @@ fn run_watch_with_stop<W: std::io::Write>(
     };
     let use_workspace = common.workspace || auto_ws.is_some();
 
-    let (base_dir, projects, ws_defaults) = if use_workspace {
+    let (base_dir, projects, ws_root) = if use_workspace {
         let ws_root = match (&common.root, auto_ws) {
-            (Some(r), _) => r.clone(),
+            (Some(r), _) => resolve_path(r)?,
             (None, Some(ws)) => ws.root,
             (None, None) => find_workspace_root(cwd).map_or_else(|| cwd.to_path_buf(), |ws| ws.root),
         };
         let defaults = load_workspace_defaults(&ws_root)?;
         let discovered = discover_projects(&ws_root, defaults.is_some())?;
-        (ws_root, discovered.projects, defaults)
+        (ws_root.clone(), discovered.projects, Some(ws_root))
     } else {
-        let defaults = find_workspace_root(cwd).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
-        (cwd.to_path_buf(), vec![cwd.to_path_buf()], defaults)
+        let ws_root = resolve_workspace_root(cwd, common.root.as_deref())?;
+        (cwd.to_path_buf(), vec![cwd.to_path_buf()], ws_root)
     };
 
     let base_dir = crate::file_io::canonicalize_utf8(&base_dir).unwrap_or(base_dir);
     watch_projects(
         &session,
         &projects,
-        ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+        ws_root.as_deref(),
         common.config.as_deref(),
         overrides,
         opts,
