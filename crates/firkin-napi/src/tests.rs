@@ -47,6 +47,7 @@ fn try_from_maps_every_option_field_faithfully() {
         exclude: Some(vec!["**/*.stories.ts".to_owned()]),
         skip: Some(vec!["icons".to_owned()]),
         entries: Some(HashMap::from([("index".to_owned(), "src/index.ts".to_owned())])),
+        default_entries: Some(HashMap::from([("fallback".to_owned(), "src/fallback.ts".to_owned())])),
         entry: Some(HashMap::from([(
             "index".to_owned(),
             NapiEntryOverride {
@@ -74,6 +75,7 @@ fn try_from_maps_every_option_field_faithfully() {
     assert_eq!(parsed.exclude, Some(vec!["**/*.stories.ts".to_owned()]));
     assert_eq!(parsed.cli.skip, vec!["icons".to_owned()]);
     assert_eq!(parsed.cli.entries.get("index").map(String::as_str), Some("src/index.ts"));
+    assert_eq!(parsed.cli.fallback_entries.get("fallback").map(String::as_str), Some("src/fallback.ts"));
     assert_eq!(
         parsed.entry.get("index"),
         Some(&ParsedEntryOverride {
@@ -526,6 +528,18 @@ fn explicit_missing_config_and_workspace_root_entries_mode_propagate() {
         "export { Client } from \"./client\";\n"
     );
 
+    // Passing workspace.entries = "config" overrides workspace root `package-json` even without project firkin.toml.
+    let overridden_ws_only = explain(
+        Some(NapiOptions {
+            cwd: Some(pkg_cwd.clone()),
+            workspace: Some(NapiWorkspaceOptions { entries: Some("config".to_owned()) }),
+            ..NapiOptions::default()
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(overridden_ws_only.entries[0].output, "src/index.ts");
+
     // Passing workspace.entries = "config" overrides a project firkin.toml that opted into "package-json".
     write_file(
         dir.path(),
@@ -542,4 +556,35 @@ fn explicit_missing_config_and_workspace_root_entries_mode_propagate() {
     )
     .unwrap();
     assert_eq!(overridden.entries[0].output, "src/index.ts");
+}
+
+#[test]
+fn default_entries_yield_to_firkin_toml_and_explain_normalizes_dotdot() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "tsconfig.json", "{}\n");
+    write_file(dir.path(), "src/a.ts", "export const A = 1;\n");
+    write_file(dir.path(), "src/alt/b.ts", "export const B = 2;\n");
+
+    let fallback = HashMap::from([("alt".to_owned(), "src/alt/index.ts".to_owned())]);
+    // Without firkin.toml, default_entries wins over built-in src/index.ts.
+    let res1 =
+        explain(Some(NapiOptions { default_entries: Some(fallback.clone()), ..base_options(&dir) }), None).unwrap();
+    assert_eq!(res1.entries[0].output, "src/alt/index.ts");
+
+    // With firkin.toml [entries], firkin.toml beats default_entries.
+    write_file(dir.path(), "firkin.toml", "[entries]\nindex = \"src/index.ts\"\n");
+    let res2 = explain(
+        Some(NapiOptions { default_entries: Some(fallback), ..base_options(&dir) }),
+        Some("./src/sub/../a.ts".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(res2.entries[0].output, "src/index.ts");
+    let fq = res2.file_query.unwrap();
+    assert_eq!(fq.path, "src/a.ts");
+    assert!(fq.included);
+
+    // Relative cwd resolves cleanly to an absolute path in ParsedOptions.
+    let rel_parsed =
+        ParsedOptions::try_from(&NapiOptions { cwd: Some(".".to_owned()), ..NapiOptions::default() }).unwrap();
+    assert!(rel_parsed.cwd.is_absolute());
 }

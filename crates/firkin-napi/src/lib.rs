@@ -14,7 +14,9 @@ use firkin::config::{
     CliOverrides, EntriesToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml, load_workspace_defaults,
 };
 use firkin::error::FirkinError;
-use firkin::file_io::{FileIoError, FileIoOp, canonicalize_utf8, into_utf8_path};
+use firkin::file_io::{
+    FileIoError, FileIoOp, canonicalize_utf8, into_utf8_path, normalize_project_relative, resolve_path,
+};
 use firkin::session::aggregate_excluded_counts;
 use firkin::types::{
     CyclePolicy, DepthMode, Diagnostic, EntryGenerateResult, EntryVerifyResult, ProjectPlan, Provenanced, RunStats,
@@ -84,6 +86,9 @@ mod ffi {
         pub skip: Option<Vec<String>>,
         /// Mapping of logical entry names to project-relative barrel output paths.
         pub entries: Option<HashMap<String, String>>,
+        /// Low-precedence fallback entries (for example from a bundler plugin) used only when neither
+        /// `entries`, `firkin.toml` `[entries]`, nor opted-in `package.json` exports declare entries.
+        pub default_entries: Option<HashMap<String, String>>,
         /// Per-entry scanning overrides keyed by entry name.
         pub entry: Option<HashMap<String, NapiEntryOverride>>,
         /// Workspace entry discovery options.
@@ -400,7 +405,8 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
                 expected: "non-empty directory path",
             });
         }
-        Utf8PathBuf::from(raw)
+        let path = Utf8Path::new(raw);
+        if path.is_absolute() { path.to_path_buf() } else { resolve_path(path)? }
     } else {
         let current = std::env::current_dir().map_err(|err| FileIoError::new(FileIoOp::Read, ".", err))?;
         into_utf8_path(current)?
@@ -425,7 +431,8 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
     let specifier_extension = options.specifier_extension.as_deref().map(SpecifierExtension::parse).transpose()?;
     let cycles = options.cycles.as_deref().map(CyclePolicy::parse).transpose()?;
 
-    let entries = parse_entries_map(options.entries.as_ref())?;
+    let entries = parse_entries_map("entries", options.entries.as_ref())?;
+    let fallback_entries = parse_entries_map("defaultEntries", options.default_entries.as_ref())?;
     let entry = parse_entry_overrides(options.entry.as_ref())?;
 
     let workspace_entries = match options.workspace.as_ref().and_then(|ws| ws.entries.as_deref()) {
@@ -441,6 +448,7 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
         cycles,
         header: options.header,
         entries,
+        fallback_entries,
         skip: options.skip.clone().unwrap_or_default(),
     };
 
@@ -456,7 +464,10 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
     })
 }
 
-fn parse_entries_map(raw: Option<&HashMap<String, String>>) -> Result<BTreeMap<String, String>, FirkinError> {
+fn parse_entries_map(
+    key_prefix: &str,
+    raw: Option<&HashMap<String, String>>,
+) -> Result<BTreeMap<String, String>, FirkinError> {
     let Some(map) = raw else {
         return Ok(BTreeMap::new());
     };
@@ -465,14 +476,14 @@ fn parse_entries_map(raw: Option<&HashMap<String, String>>) -> Result<BTreeMap<S
     for (name, path) in sorted {
         if name.trim().is_empty() {
             return Err(FirkinError::InvalidConfigValue {
-                key: "entries".to_owned(),
+                key: key_prefix.to_owned(),
                 value: name.clone(),
                 expected: "non-empty entry name",
             });
         }
         if path.trim().is_empty() {
             return Err(FirkinError::InvalidConfigValue {
-                key: format!("entries.{name}"),
+                key: format!("{key_prefix}.{name}"),
                 value: path.clone(),
                 expected: "non-empty barrel output path",
             });
@@ -564,18 +575,18 @@ pub(crate) fn explain_with_session(
 }
 
 fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<ProjectPlan, FirkinError> {
+    let project_root = canonicalize_utf8(&parsed.cwd).unwrap_or_else(|_| parsed.cwd.clone());
     let ws_defaults =
-        find_workspace_root(&parsed.cwd).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
+        find_workspace_root(&project_root).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
     let ws_defaults_ref = ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
 
     let needs_config_overlay =
         parsed.exclude.is_some() || !parsed.entry.is_empty() || parsed.workspace_entries.is_some();
 
     if !needs_config_overlay {
-        return session.plan_project(&parsed.cwd, ws_defaults_ref, parsed.explicit_config.as_deref(), &parsed.cli);
+        return session.plan_project(&project_root, ws_defaults_ref, parsed.explicit_config.as_deref(), &parsed.cli);
     }
 
-    let project_root = canonicalize_utf8(&parsed.cwd).unwrap_or_else(|_| parsed.cwd.clone());
     let (original_config_path, existing) = if let Some(explicit) = &parsed.explicit_config {
         (explicit.clone(), Some(load_explicit_firkin_toml(explicit)?))
     } else {
@@ -604,7 +615,7 @@ fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<Projec
             merged.entries = Some(EntriesToml::Mode("package-json".to_owned()));
         }
         Some(WorkspaceEntriesMode::Config) => {
-            if matches!(merged.entries, Some(EntriesToml::Mode(_))) {
+            if !matches!(merged.entries, Some(EntriesToml::Map(_))) {
                 merged.entries = Some(EntriesToml::Mode("config".to_owned()));
             }
             if let Some(ws) = &mut merged.workspace {
@@ -791,12 +802,7 @@ fn build_explain_result(plan: &ProjectPlan, query_path: Option<&Utf8Path>) -> Na
 }
 
 fn explain_single_file(plan: &ProjectPlan, query: &Utf8Path) -> NapiFileExplain {
-    let rel = if query.is_absolute() {
-        let canonical = canonicalize_utf8(query).unwrap_or_else(|_| query.to_path_buf());
-        canonical.strip_prefix(&plan.project_root).map_or_else(|_| canonical.clone(), Utf8Path::to_path_buf)
-    } else {
-        Utf8PathBuf::from(query.as_str().trim_start_matches("./"))
-    };
+    let rel = normalize_project_relative(&plan.project_root, query);
 
     for entry in &plan.entries {
         if let Some(decision) = entry.file_decisions.iter().find(|decision| decision.path == rel) {
