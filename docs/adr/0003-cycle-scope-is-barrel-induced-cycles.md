@@ -1,6 +1,6 @@
 # 3. Cycle detection covers barrel-induced cycles only
 
-**Status:** Proposed **Date:** 2026-12-25
+**Status:** Accepted **Date:** 2026-12-25
 
 ## Context
 

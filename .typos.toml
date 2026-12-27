@@ -2,4 +2,7 @@
 # The spec corpus quotes third-party source and research verbatim.
 extend-exclude = ["docs/research/"]
 
+[default.extend-identifiers]
+PnP = "PnP"
+
 [default.extend-words]

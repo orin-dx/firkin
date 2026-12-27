@@ -71,12 +71,12 @@ Path strategies exclude reserved names (`node_modules`, `dist`, `target`, `index
 
 | Oracle | Used for |
 | --- | --- |
-| `tsc --listFilesOnly` | File-set computation |
-| `tsc --showConfig` | Merged config fields |
-| `tsc --noEmit` on generated output | Specifier correctness, type-only export correctness |
+| `tsgo` (TS 7.1) / `tsc` `--listFilesOnly` | File-set computation |
+| `tsgo` (TS 7.1) / `tsc` `--showConfig` | Merged config fields |
+| `tsgo` (TS 7.1) / `tsc` `--noEmit` on generated output | Specifier correctness, type-only export correctness |
 | `oxlint` with `import/no-cycle` | Cycle diagnostics agree on the cycle fixtures |
 
-Oracles are dev-only, pinned by version in the test harness, and skipped with a printed message when the tool is absent. In CI they are required (a skip in CI is a failure), mirroring the predecessor's `REQUIRE_NATIVE` gate.
+TS 7.1 (`tsgo`) is the fast local dev oracle for TypeScript checks, cutting fixture verification latency compared to JS `tsc`. Oracles are dev-only, pinned by version in the test harness, and skipped with a printed message when the tool is absent. In CI they are required (a skip in CI is a failure), mirroring the predecessor's `REQUIRE_NATIVE` gate.
 
 ## Boundary tests (NAPI and plugins)
 

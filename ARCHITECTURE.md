@@ -4,7 +4,7 @@
 
 ---
 
-Nothing here is built yet. Each part says which milestone builds it ([roadmap](README.md#roadmap)), and the behavior is specified in [`docs/spec/`](docs/spec/README.md). Where a decision is expensive to reverse it has an ADR in [`docs/adr/`](docs/adr/README.md), currently all Proposed.
+Nothing here is built yet. Each part says which milestone builds it ([roadmap](README.md#roadmap)), and the behavior is specified in [`docs/spec/`](docs/spec/README.md). Where a decision is expensive to reverse it has an ADR in [`docs/adr/`](docs/adr/README.md), all Accepted.
 
 ## Invariants
 
@@ -43,19 +43,23 @@ flowchart TD
         C --> R
     end
 
-    subgraph P2 [" PHASE 2: PER PROJECT, PER ENTRY "]
+    subgraph P2 [" PHASE 2: PLAN (PURE, VIA SESSION) "]
         S["<b>Scan</b><br/>tsconfig file set, entry territory, default floor, peer boundaries"]:::engine
-        A["<b>Analyze</b><br/>OXC module record, rayon, owned export lists"]:::engine
-        PC[("<b>Parse cache</b><br/>path + strip_internal, validated by mtime")]:::cache
-        G["<b>Generate</b><br/>sort, dedupe, format, specifier style"]:::engine
+        A["<b>Analyze</b><br/>OXC module record, rayon map_init allocator reuse, owned exports"]:::engine
+        SES[("<b>Session</b><br/>ParseCache (mtime+len + BLAKE3) + ResolverCache")]:::cache
+        G["<b>Generate</b><br/>sort, dedupe, header, format, specifier style"]:::engine
+        PL["<b>ProjectPlan</b><br/>config provenance, file decisions, expected barrels, diagnostics"]:::config
         S --> A
-        A <--> PC
+        A <--> SES
         A --> G
+        S --> PL
+        G --> PL
     end
 
-    subgraph P3 [" PHASE 3: APPLY "]
-        W["<b>Write</b><br/>atomic, only when content differs"]:::output
-        V["<b>Verify</b><br/>parse existing barrel with OXC, diff"]:::output
+    subgraph P3 [" PHASE 3: CONSUME PLAN "]
+        W["<b>Generate (write)</b><br/>overwrite guard, atomic write on change"]:::output
+        V["<b>Verify</b><br/>parse existing barrel with OXC, diff against plan"]:::output
+        E["<b>Explain</b><br/>print provenance and file decisions from plan"]:::output
     end
 
     subgraph P4 [" PHASE 4: REPORT "]
@@ -65,13 +69,13 @@ flowchart TD
     end
 
     R --> S
-    G --> W
-    G --> V
-    S -.-> D
-    A -.-> D
-    G -.-> D
+    PL --> W
+    PL --> V
+    PL --> E
+    PL -.-> D
     W --> O
     V --> O
+    E --> O
 
     style P1 fill:#fafafa,stroke:#cbd5e1,stroke-width:1.5px,stroke-dasharray: 4 4,rx:10px,ry:10px
     style P2 fill:#fafafa,stroke:#cbd5e1,stroke-width:1.5px,stroke-dasharray: 4 4,rx:10px,ry:10px
@@ -83,18 +87,27 @@ Every stage returns diagnostics instead of aborting. A failure in one entry is a
 
 | Stage | Behavior | Spec | Milestone |
 | --- | --- | --- | --- |
-| Settings | Precedence: flag, project `firkin.toml`, workspace `[defaults]`, tsconfig, built-in default. Lists replace, they do not merge. `extends` chains up to 5 deep, cycles are errors | [06](docs/spec/06-config.md) | M1, M2 |
-| tsconfig | File set per TypeScript's rules (`extends` arrays, `${configDir}`, inherited paths resolve against the declaring config, `exclude` filters only `include`), `stripInternal`, `paths`, module resolution | [03](docs/spec/03-tsconfig.md) | M2 |
+| Settings | Precedence: flag, project `firkin.toml`, workspace `[defaults]`, tsconfig, built-in default. Lists replace, they do not merge. `firkin.toml` `extends` is deferred past v0.1 | [06](docs/spec/06-config.md) | M1, M2 |
+| tsconfig | `oxc_resolver` owns `extends` (`extended_paths()`), `paths`, and module resolution; firkin's single Rust loader reads additional compiler/file-set fields along that chain with TypeScript rules and TS 7.0/7.1 defaults | [03](docs/spec/03-tsconfig.md) | M2 |
 | Scanner | `.ts` and `.tsx` under the entry's source directory, intersected with the tsconfig set, then the default floor (tests, stories, specs, `.d.ts`) and a fixed deny list. Output sorted by relative path | [02](docs/spec/02-baseline-behavior.md#scanner) | M1 |
-| Analyzer | Classifies exports from OXC's module record: type versus value, declaration-merging upgrade, overloads, destructuring, aliases, `default` never through a star. Follows `export *` with a visited set and a call stack | [02](docs/spec/02-baseline-behavior.md#analyzer) | M1 |
-| Generator | Relative-path specifiers, `/index` stripped, first-file-wins dedupe, `declaration` or `modifier` lines, case-insensitive name sort. Specifier extension follows `moduleResolution` | [02](docs/spec/02-baseline-behavior.md#generator), [03](docs/spec/03-tsconfig.md#specifier-extensions) | M1, M3 |
-| Writer and verify | Atomic write on change. Verify parses the existing barrel with OXC (not a regex) and reports `missing_exports` and `extra_exports` with the scanner and generator diagnostics | [02](docs/spec/02-baseline-behavior.md#writer) | M1 |
+| Analyzer | Classifies exports from OXC's module record using per-thread `Allocator::reset()` via `rayon` `map_init`: type versus value, declaration-merging upgrade, overloads, destructuring, aliases, `default` never through a star. Follows `export *` with a visited set and a call stack | [02](docs/spec/02-baseline-behavior.md#analyzer) | M1 |
+| Generator | Relative-path specifiers, `/index` stripped, first-file-wins dedupe, 1-line generated header (`header = true` default), `declaration` or `modifier` lines, case-insensitive name sort. Specifier extension follows `moduleResolution` | [02](docs/spec/02-baseline-behavior.md#generator), [03](docs/spec/03-tsconfig.md#specifier-extensions) | M1, M3 |
+| Plan consumers | `plan` computes a pure `ProjectPlan` (config provenance, file decisions, expected barrel content, diagnostics). `generate` checks the non-barrel overwrite guard (`--force` overrides) and writes atomically on change; `verify` parses the existing barrel with OXC and diffs; `explain` prints provenance and file decisions | [02](docs/spec/02-baseline-behavior.md#writer), [07](docs/spec/07-cli-and-output.md) | M1 |
 
-### The parse cache
+### Unified `Session` and pure `ProjectPlan`
 
-Process-lifetime, never written to disk. The key is the canonical path plus the `strip_internal` flag, since the flag changes the output. The value is the export list plus every file visited while following star re-exports, each with its modification time. A lookup validates each dependency's mtime, and any mismatch is a miss, so editing `helpers.ts` invalidates a facade that does `export * from "./helpers"`. The lookup clones a reference-counted entry under a read lock and releases the lock before it touches the file system.
+Every execution mode — single-project CLI, `--workspace`, `watch`, and NAPI — runs through one `Session` holding two process-lifetime caches:
 
-Known gap: a file that changes between the read and the stat records a new mtime with old content. The planned fix makes a content hash the authority and keeps mtime and size as the fast path ([open question 5](docs/spec/11-research-and-decisions.md#open-questions)).
+- **`ParseCache`**: keyed by canonical path plus `strip_internal`. Stores owned export lists and every transitively visited star re-export dependency with `(mtime, len)` and a BLAKE3 content hash captured at read time. Lookups clone a reference-counted entry under a read lock and release the lock before touching the file system. A matching `(mtime, len)` takes the fast path; a mismatch re-reads and checks the BLAKE3 hash, closing the read-then-stat race and avoiding re-parsing on touch-only edits.
+- **`ResolverCache`**: one `oxc_resolver` instance per tsconfig path, shared across entries and workspace projects.
+
+Within a `Session`, `plan(project)` is pure with respect to the workspace on disk: it resolves settings with provenance, records why each scanned file was included or excluded, computes the expected barrel content for every entry, and collects diagnostics into a `ProjectPlan`. The commands are thin consumers of that plan:
+
+- `generate` applies the safe overwrite guard (refusing to overwrite an existing file with hand-written non-export statements unless `--force` is set) and writes changed barrels atomically.
+- `verify` parses each existing barrel with OXC and diffs it against the plan's expected exports.
+- `explain` prints the plan's config provenance and per-file decisions directly.
+
+Because `generate`, `verify`, and `explain` share one `ProjectPlan`, they cannot drift on file selection, specifier style, or diagnostics.
 
 ### Peer entries
 
@@ -114,12 +127,12 @@ flowchart TD
     classDef ext fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#1e1b4b,rx:8px,ry:8px;
 
     subgraph JS [" NODE SURFACE "]
-        PKG["<b>@orin-dx/firkin</b><br/>Vite and Rolldown plugins, loader, bin shim"]:::node
-        PLAT["<b>Platform packages</b><br/>@orin-dx/firkin-&lt;os&gt;-&lt;arch&gt;, four targets"]:::node
+        PKG["<b>@orin-dx/firkin</b><br/>Vite and Rolldown plugins, loader, native bin launcher"]:::node
+        PLAT["<b>Platform packages</b><br/>@orin-dx/firkin-&lt;os&gt;-&lt;arch&gt;, .node addon + native firkin bin"]:::node
     end
 
     subgraph RS [" RUST "]
-        NAPI["<b>crates/firkin-napi</b><br/>cdylib, panic-contained entry points"]:::rust
+        NAPI["<b>crates/firkin-napi</b><br/>cdylib, panic-contained entry points (no CLI deps)"]:::rust
         LIB["<b>crates/firkin</b><br/>library, and the CLI behind feature <code>cli</code>"]:::rust
     end
 
@@ -144,15 +157,15 @@ flowchart TD
 | Part | Purpose | Milestone |
 | --- | --- | --- |
 | `crates/firkin` | The library: scanner, analyzer, generator, writer, verify, config, tsconfig, diagnostics. With feature `cli`, the `firkin` and `frk` binaries and the output layer | M0 scaffold, M1 |
-| `crates/firkin-napi` | The only crate allowed `unsafe` (FFI glue). Separate from the library so the library never depends on napi, as in `caliper` | M4 |
-| `packages/firkin` | `@orin-dx/firkin`: types, a `defineConfig` helper, `./vite-plugin`, `./rolldown-plugin`, and a `firkin` bin that calls the same Rust code | M4 |
-| `packages/platform/*` | Generated platform packages holding the `.node` addon, installed as optional dependencies | M5 |
+| `crates/firkin-napi` | The only crate allowed `unsafe` (FFI glue). Separate from the library so the library never depends on napi, and free of CLI deps (`clap`, terminal formatting) | M4 |
+| `packages/firkin` | `@orin-dx/firkin`: types, a `defineConfig` helper, `./vite-plugin`, `./rolldown-plugin`, and a `firkin` bin launcher that execs the platform native binary | M4 |
+| `packages/platform/*` | Generated platform packages holding the `.node` addon and the native `firkin` binary, installed as optional dependencies | M5 |
 
 It is one library crate with a `cli` feature, not a core crate plus an agent crate, following monokl. The line between core (plumbing, no serde on result types) and the agent layer (michi, budgets, wire types) is enforced by a test, not by a crate split.
 
 ## Node surface
 
-The addon exports `generate`, `verify`, `explain` and `run(argv)`. Each call is stateless, and the process-lifetime parse cache makes repeated calls from a dev server cheap. The `firkin` bin in the npm package is a thin shim over `run`, so flags, exit codes and output have one implementation.
+The addon exports `generate`, `verify` and `explain`. Each call is stateless from the caller's view, backed by the process-lifetime `Session` so repeated calls from a dev server stay cheap. The `firkin` bin in `@orin-dx/firkin` launches the native `firkin` binary shipped in `@orin-dx/firkin-<platform>` alongside the `.node` addon, eliminating Node startup overhead and keeping `crates/firkin-napi` free of CLI dependencies.
 
 Options cross the boundary as a flat object of primitives, strings, string lists and maps of those, converted once. An unrecognized enum string is an error naming the value. This rule exists because the predecessor's worst regression was a rename in the JavaScript-to-Rust mapping that hard-coded per-entry configuration to `None`, so plugin users' depth and excluded-directory settings were silently ignored until the output diverged.
 
@@ -179,7 +192,7 @@ flowchart LR
         P2["<b>project b</b><br/>pipeline"]:::engine
         P3["<b>project c</b><br/>pipeline"]:::engine
     end
-    SH[("<b>Shared</b><br/>one parse cache, one oxc_resolver per tsconfig")]:::cache
+    SH[("<b>Session</b><br/>shared ParseCache + ResolverCache")]:::cache
     REP["<b>Report</b><br/>grouped per project, sorted path order, exit 1 if any is stale"]:::output
 
     ROOT --> DISC --> P1
@@ -195,9 +208,9 @@ flowchart LR
     style PAR fill:#fafafa,stroke:#cbd5e1,stroke-width:1.5px,stroke-dasharray: 4 4,rx:10px,ry:10px
 ```
 
-Same model as Callisto's [ADR 0006](https://github.com/orin-dx/callisto): one native binary and no moon WASM extension. A WASM extension would duplicate the command surface, force moon-only seams into the core, add a second release artifact and pull wasmtime into the dependency tree. moon calls `firkin` as a task, and the only moon awareness is treating `.moon/` as a root marker and skipping it during discovery. Discovery walks the tree rather than reading moon's `projects` globs, so it works for pnpm and npm workspaces with no moon.
+Same model as Callisto's [ADR 0006](https://github.com/orin-dx/callisto): one native binary and no moon WASM extension. A WASM extension would duplicate the command surface, force moon-only seams into the core, add a second release artifact and pull wasmtime into the dependency tree. moon calls `firkin` as a task, and the only moon awareness is treating `.moon/` as a root marker and skipping it during discovery. Discovery walks the tree rather than reading moon's `projects` globs, so it works for pnpm and npm workspaces with no moon. Running `firkin` at a workspace root with no `src/` directory auto-enables `--workspace`.
 
-A project's scan never enters a nested project's directory, and two projects writing the same output path is `workspace.output-collision`, detected before anything runs. The default for a star re-export from another workspace package is `star.unresolved`, because following another package's source makes this barrel stale whenever that one changes. Workspace discovery sits behind a small trait so a second provider is additive. Planned for M6.
+A project's scan never enters a nested project's directory, and two projects writing the same output path is `workspace.output-collision`, detected before anything runs. Cross-package star re-exports emit `star.unresolved` (`follow = "never"`); `follow = "workspace"` is deferred past v0.1 because following another package's source makes this barrel stale whenever that one changes. Workspace discovery sits behind a small trait so a second provider is additive. Planned for M6.
 
 ## Testing and oracles
 
@@ -212,14 +225,13 @@ Details: [`docs/spec/09-testing.md`](docs/spec/09-testing.md).
 
 | Item | Status |
 | --- | --- |
-| How much of tsconfig `oxc_resolver` merges through `extends` | Spike 0.1 decides between three outcomes ([03](docs/spec/03-tsconfig.md#using-oxc_resolver)) |
+| Exact `oxc_resolver` `TsConfig` API exposure at the pinned version | Spike 0.1 verifies ([03](docs/spec/03-tsconfig.md#using-oxc_resolver)) |
 | Exact OXC module-record field names and how `import type` is marked | Spike 0.2 |
 | Panic containment and error flattening from `michi-core` | Spike 0.3 |
 | `ignore` crate glob semantics against TypeScript's | Spike 0.4 |
-| Specifier table confirmed against `tsc` | M3 fixtures |
-| Content-hash cache validation | Open question 5 |
-| `follow = "workspace"` and `entries = "package-json"` | Spike 6.1, M6 |
-| `exclude_regex` kept or dropped after one release | Open question 4 |
+| Specifier table confirmed against `tsc`/`tsgo` | M3 fixtures |
+| `entries = "package-json"` | Spike 6.1, M6 |
+| `follow = "workspace"` and `firkin.toml` `extends` | Deferred past v0.1 |
 
 ## Out of scope
 

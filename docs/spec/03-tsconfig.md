@@ -9,12 +9,13 @@ Architecture decision: Rust reads tsconfig, through `oxc_resolver`. See [ADR 000
 | firkin setting | Derived from | Notes |
 | --- | --- | --- |
 | Scan file set | `files`, `include`, `exclude` | [File set](#file-set) |
-| Output directory exclusion | `outDir`, `declarationDir` | Excluded by TypeScript's own defaults; firkin follows |
+| Output and root directories | `outDir`, `declarationDir`, `rootDir` | `outDir` and `declarationDir` are excluded by TypeScript's defaults; `rootDir` defaults to the tsconfig directory in TS 7.0/7.1 |
 | `strip_internal` default | `compilerOptions.stripInternal` | [stripInternal](#stripinternal) |
 | Specifier style | `moduleResolution`, `module`, `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`, nearest `package.json` `type` | [Specifier extensions](#specifier-extensions) |
-| Alias resolution for star re-exports | `paths`, `baseUrl` | Through `oxc_resolver` |
+| Alias resolution for star re-exports | `paths`, `baseUrl` (TS 5.x/6.x; removed in TS 7.0) | Through `oxc_resolver` |
 | Workspace package graph | `references` | [05](05-monorepo.md) |
 | Extension set | `allowJs`, `jsx` | `.js` and `.jsx` are out of scope until demanded; `allowJs` projects get an info diagnostic saying so |
+| Asset mapping | `contentMappers` (TS 7.1) | Emits an info diagnostic when present |
 
 Every derived value is reported with its source by `firkin explain`.
 
@@ -44,6 +45,15 @@ firkin intersects that set with the entry's source directory, then applies the s
 
 Which tsconfig applies to a directory: the nearest `tsconfig.json` at or above the entry source directory, or the one named by `tsconfig` in `firkin.toml`. A project with several configs (`tsconfig.build.json`) sets `tsconfig` explicitly.
 
+### TypeScript 7.0 and 7.1 defaults
+
+firkin applies TS 7.0/7.1 defaults when fields are unset while still accepting older configs:
+
+- `module` defaults to `esnext`.
+- `rootDir` defaults to the tsconfig directory.
+- `baseUrl`, `moduleResolution: "node10"` (and `"node"`), and `moduleResolution: "classic"` were removed in TS 7.0; firkin still handles them when present in TS 5.x/6.x configs.
+- `contentMappers` (TS 7.1) emits an info diagnostic when present, since firkin does not transform mapped non-TypeScript assets.
+
 ## stripInternal
 
 `compilerOptions.stripInternal` strips `@internal` JSDoc declarations from emitted `.d.ts` files. A barrel that exports an `@internal` symbol makes the built declaration file reference a name that no longer exists, so the barrel should follow the same flag.
@@ -57,7 +67,7 @@ The predecessor wrote extensionless relative specifiers (`export * from "./butto
 | `moduleResolution` | Relative specifier in an ESM file | firkin writes |
 | --- | --- | --- |
 | `bundler` | Extensionless allowed | `./button` |
-| `node`, `node10`, `classic` | Extensionless | `./button` |
+| `node`, `node10`, `classic` (legacy; removed in TS 7.0) | Extensionless | `./button` |
 | `node16`, `nodenext` and the file is ESM (`type: module`, or `.mts`) | Extension required, written as the output extension | `./button.js` |
 | `node16`, `nodenext` and the file is CJS | Extensionless allowed | `./button` |
 
@@ -77,21 +87,16 @@ Overrides:
 
 ## Using `oxc_resolver`
 
-The crate exposes `TsconfigDiscovery`, `TsconfigOptions`, `TsconfigReferences` and a `TsConfig` struct with `files`, `include`, `exclude`, `extends`, `compiler_options`, `references` and `references_resolved`, plus `extended_paths()`, `diagnostics()` and `resolve_path_alias_or_base_url()`. The docs page researched does not show whether `include`, `exclude` and `files` are merged through `extends`, or which `compiler_options` fields are exposed.
+Responsibility is split cleanly behind one Rust tsconfig loader function in `crates/firkin` ([ADR 0001](../adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md)):
 
-**Spike 0.1 decides this.** Outcomes:
+- **`oxc_resolver`** owns `extends` chain resolution (`extended_paths()`), `paths`, and module resolution (including package-style `extends` from `node_modules` and `${configDir}`).
+- **firkin's single Rust tsconfig loader** walks that resolved chain to read and merge the additional compiler and file-set fields (`include`, `exclude`, `files`, `outDir`, `declarationDir`, `rootDir`, `stripInternal`, `module`, `moduleResolution`, `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`, `allowJs`, `contentMappers`) using TypeScript's inheritance rules and TS 7.0/7.1 defaults.
 
-| Spike result | Plan |
-| --- | --- |
-| `oxc_resolver` merges `include`, `exclude` and `files` through `extends` correctly | Use it as the only tsconfig reader |
-| It exposes the extends chain (`extended_paths`) but not merged file-set fields | Use it for `extends` resolution and `paths`; merge `include`, `exclude`, `files` in firkin with the rules above, reading each config in the chain |
-| It exposes too little | Parse tsconfig JSONC with `serde` plus a JSONC reader, and use `oxc_resolver` only for resolving `extends` specifiers and module paths |
-
-Whichever applies, there is one tsconfig walker, in `crates/firkin`, behind one function. Record the result as an amendment to ADR 0001.
+Spike 0.1 confirms the exact `oxc_resolver` field exposure at the pinned version so firkin does not duplicate fields `oxc_resolver` already surfaces.
 
 ## Oracles
 
-`tsc` is the oracle. Dev-only, never a runtime dependency.
+`tsc` and TS 7.1 `tsgo` are the oracles ([09](09-testing.md#oracles)). Dev-only, never a runtime dependency.
 
 - `tsc --showConfig -p <dir>` gives the merged config. Compare the fields firkin reads.
 - `tsc --listFilesOnly -p <dir>` gives the file set. Compare it with firkin's set before the `.d.ts` and test floor.

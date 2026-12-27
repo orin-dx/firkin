@@ -15,6 +15,12 @@ target/
 # Test coverage
 lcov.info
 
+# Node / npm package artifacts
+node_modules/
+packages/firkin/dist/
+packages/firkin/npm/*/bin/
+*.node
+
 # Editors and OS
 .idea/
 .vscode/
