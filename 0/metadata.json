@@ -1,0 +1,70 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWC3J0EMMY16MKWFC5DYSTG",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T18:27:21.527992Z",
+  "branch": "feat/cli-output-watch-init",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/tests/cli.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "2bd405832c1f",
+  "previous_checkpoint_id": "01MAWBV3A8K3FDRT0BQVYK5E9T",
+  "checkpoint_transcript_start": 993,
+  "transcript_lines_at_start": 993,
+  "token_usage": {
+    "input_tokens": 96128,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4830273,
+    "output_tokens": 5588,
+    "api_call_count": 13
+  },
+  "session_token_usage": {
+    "input_tokens": 4117598,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 89074940,
+    "output_tokens": 325020,
+    "api_call_count": 365
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  },
+  "summary": {
+    "intent": "Unknown in detail; the transcript contains only tool call placeholders with no content, but the work touched the CLI module and CLI tests of the firkin crate.",
+    "outcome": "Edits were made to crates/firkin/src/cli/mod.rs and crates/firkin/tests/cli.rs, interleaved with several command runs (likely builds/tests). The transcript does not show results, so success cannot be confirmed.",
+    "learnings": {
+      "repo": [
+        "The firkin crate is a Rust workspace member under crates/firkin, with CLI code in src/cli/mod.rs and integration tests in tests/cli.rs."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed an edit-then-run loop: repeated edit_file calls followed by run_command, consistent with iterating against build/test output."
+      ]
+    },
+    "friction": [
+      "Transcript lacks tool inputs and outputs, so errors or blockers encountered cannot be determined.",
+      "Multiple edit/run cycles on the same files suggest some iteration or failures, but specifics are unknown."
+    ],
+    "open_items": [
+      "Final test/build status is not visible in the transcript and should be verified."
+    ]
+  }
+}
