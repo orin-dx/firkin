@@ -21,6 +21,7 @@ export interface WorkspaceOptions {
 
 export interface FirkinOptions {
   cwd?: string;
+  config?: string;
   tsconfig?: string;
   typeFormat?: TypeFormat;
   stripInternal?: boolean;
@@ -32,6 +33,7 @@ export interface FirkinOptions {
   enabled?: boolean;
   force?: boolean;
   entries?: Record<string, string>;
+  defaultEntries?: Record<string, string>;
   entry?: Record<string, EntryOverride>;
   workspace?: WorkspaceOptions;
 }
@@ -110,7 +112,7 @@ export interface FileExplain {
 
 export interface ExplainResult {
   projectRoot: string;
-  tsconfig: string | null;
+  tsconfig?: string;
   tsconfigExtends: string[];
   settings: ExplainSetting[];
   entries: ExplainEntry[];

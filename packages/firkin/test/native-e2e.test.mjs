@@ -350,4 +350,55 @@ describe("native firkin-napi addon end-to-end", () => {
       },
     );
   });
+
+  it("Vite and Rolldown plugins respect firkin.toml precedence over bundler entries and watch resolved territories", (t) => {
+    const binding = loadBindingOrSkip(t);
+    if (binding === null) {
+      return;
+    }
+
+    withTempProject(
+      {
+        "firkin.toml": 'header = false\n\n[entries]\npublic = "src/public/index.ts"\n',
+        "src/public/a.ts": "export const PubA = 1;\n",
+        "src/fallback/b.ts": "export const FallB = 2;\n",
+      },
+      (cwd) => {
+        const publicBarrel = path.join(cwd, "src/public/index.ts");
+        const fallbackBarrel = path.join(cwd, "src/fallback/index.ts");
+        const fakeServer = { moduleGraph: { getModulesByFile: () => undefined, invalidateModule: () => {} } };
+
+        // Vite: build.lib.entry acts as fallback only; firkin.toml [entries] wins and HMR watches src/public/.
+        const vite = firkinPlugin({ cwd }, { binding, stdout: () => {}, stderr: () => {} });
+        vite.config({ root: cwd, build: { lib: { entry: "src/fallback/index.ts" } } });
+        vite.buildStart();
+        assert.equal(readFileSync(publicBarrel, "utf8"), 'export { PubA } from "./a";\n');
+        assert.equal(existsSync(fallbackBarrel), false);
+
+        writeFileSync(path.join(cwd, "src/public/c.ts"), "export const PubC = 3;\n", "utf8");
+        vite.handleHotUpdate({ file: path.join(cwd, "src/public/c.ts"), server: fakeServer });
+        assert.equal(
+          readFileSync(publicBarrel, "utf8"),
+          'export { PubA } from "./a";\nexport { PubC } from "./c";\n',
+        );
+
+        // Rolldown: input acts as fallback only; firkin.toml [entries] wins and watchChange watches src/public/.
+        const rolldown = firkinRolldownPlugin({ cwd }, { binding, stdout: () => {}, stderr: () => {} });
+        rolldown.buildStart.handler({ input: "src/fallback/index.ts" });
+        assert.equal(existsSync(fallbackBarrel), false);
+
+        writeFileSync(path.join(cwd, "src/public/d.ts"), "export const PubD = 4;\n", "utf8");
+        rolldown.watchChange(path.join(cwd, "src/public/d.ts"));
+        rolldown.buildStart.handler({ input: "src/fallback/index.ts" });
+        assert.equal(
+          readFileSync(publicBarrel, "utf8"),
+          'export { PubA } from "./a";\nexport { PubC } from "./c";\nexport { PubD } from "./d";\n',
+        );
+
+        // Without tsconfig.json, explain returns tsconfig === undefined (matching ExplainResult.tsconfig?: string).
+        const explained = binding.explain({ cwd });
+        assert.equal(explained.tsconfig, undefined);
+      },
+    );
+  });
 });

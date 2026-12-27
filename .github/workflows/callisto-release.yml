@@ -247,6 +247,10 @@ jobs:
           pattern: asset-*
           merge-multiple: true
           path: ${{ runner.temp }}/release-assets
+      - if: needs.plan.outputs.has_napi == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
       - name: Place napi artifacts
         if: needs.plan.outputs.has_napi == 'true'
         env:
@@ -272,6 +276,17 @@ jobs:
               fi
             done
           fi
+      - name: Build JS package
+        if: needs.plan.outputs.has_napi == 'true'
+        run: |
+          set -euo pipefail
+          cd packages/firkin
+          npm install --no-package-lock --no-audit --no-fund
+          npm run build
+          for file in dist/index.js dist/index.d.ts dist/vite-plugin.js dist/vite-plugin.d.ts dist/rolldown-plugin.js dist/rolldown-plugin.d.ts; do
+            test -f "$file" || { echo "::error::missing built JS artifact packages/firkin/$file"; exit 1; }
+          done
+          rm -rf node_modules
       - if: needs.plan.outputs.has_python == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

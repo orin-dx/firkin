@@ -58,6 +58,24 @@ export function computeEntryScope(
   return { territories: Array.from(territories), barrelOutputs };
 }
 
+export function scopeFromGenerateResult(
+  rootDir: string,
+  result: GenerateResult,
+  fallbackScope: EntryScope,
+): EntryScope {
+  if (result.entries.length === 0) {
+    return fallbackScope;
+  }
+  const territories = new Set<string>();
+  const barrelOutputs = new Set<string>();
+  for (const entry of result.entries) {
+    const absEntry = path.resolve(rootDir, entry.file);
+    barrelOutputs.add(absEntry);
+    territories.add(path.dirname(absEntry));
+  }
+  return { territories: Array.from(territories), barrelOutputs };
+}
+
 function isConfigFilename(baseName: string): boolean {
   if (baseName === "firkin.toml" || baseName === "package.json") {
     return true;

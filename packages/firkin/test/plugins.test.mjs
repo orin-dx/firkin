@@ -183,14 +183,15 @@ describe("firkinPlugin (Vite)", () => {
     assert.equal(typeof plugin.handleHotUpdate, "function");
   });
 
-  it("normalizes string, array, record, and absent build.lib.entry", () => {
+  it("normalizes string, array, record, and absent build.lib.entry as fallback defaultEntries", () => {
     // string
     {
       const { binding, calls } = createMockBinding();
       const plugin = firkinPlugin({}, { binding });
       plugin.config({ build: { lib: { entry: "src/index.ts" } } });
       plugin.buildStart();
-      assert.deepEqual(calls[0]?.entries, { index: "src/index.ts" });
+      assert.equal(calls[0]?.entries, undefined);
+      assert.deepEqual(calls[0]?.defaultEntries, { index: "src/index.ts" });
     }
 
     // array
@@ -201,7 +202,8 @@ describe("firkinPlugin (Vite)", () => {
         build: { lib: { entry: ["src/index.ts", "src/server.ts", "src/client.ts"] } },
       });
       plugin.buildStart();
-      assert.deepEqual(calls[0]?.entries, {
+      assert.equal(calls[0]?.entries, undefined);
+      assert.deepEqual(calls[0]?.defaultEntries, {
         index: "src/index.ts",
         entry1: "src/server.ts",
         entry2: "src/client.ts",
@@ -216,7 +218,8 @@ describe("firkinPlugin (Vite)", () => {
         build: { lib: { entry: { index: "src/index.ts", icons: "src/icons/index.ts" } } },
       });
       plugin.buildStart();
-      assert.deepEqual(calls[0]?.entries, {
+      assert.equal(calls[0]?.entries, undefined);
+      assert.deepEqual(calls[0]?.defaultEntries, {
         index: "src/index.ts",
         icons: "src/icons/index.ts",
       });
@@ -229,6 +232,7 @@ describe("firkinPlugin (Vite)", () => {
       plugin.config({});
       plugin.buildStart();
       assert.equal(calls[0]?.entries, undefined);
+      assert.equal(calls[0]?.defaultEntries, undefined);
     }
   });
 
@@ -430,30 +434,34 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
     assert.equal(typeof plugin.watchChange, "function");
   });
 
-  it("normalizes string, array, record, and absent input", () => {
+  it("normalizes string, array, record, and absent input as fallback defaultEntries", () => {
     {
       const { binding, calls } = createMockBinding();
       const plugin = firkinRolldownPlugin({}, { binding });
       plugin.buildStart.handler({ input: "src/index.ts" });
-      assert.deepEqual(calls[0]?.entries, { index: "src/index.ts" });
+      assert.equal(calls[0]?.entries, undefined);
+      assert.deepEqual(calls[0]?.defaultEntries, { index: "src/index.ts" });
     }
     {
       const { binding, calls } = createMockBinding();
       const plugin = firkinRolldownPlugin({}, { binding });
       plugin.buildStart.handler({ input: ["src/index.ts", "src/extra.ts"] });
-      assert.deepEqual(calls[0]?.entries, { index: "src/index.ts", entry1: "src/extra.ts" });
+      assert.equal(calls[0]?.entries, undefined);
+      assert.deepEqual(calls[0]?.defaultEntries, { index: "src/index.ts", entry1: "src/extra.ts" });
     }
     {
       const { binding, calls } = createMockBinding();
       const plugin = firkinRolldownPlugin({}, { binding });
       plugin.buildStart.handler({ input: { main: "src/main.ts", cli: "src/cli.ts" } });
-      assert.deepEqual(calls[0]?.entries, { main: "src/main.ts", cli: "src/cli.ts" });
+      assert.equal(calls[0]?.entries, undefined);
+      assert.deepEqual(calls[0]?.defaultEntries, { main: "src/main.ts", cli: "src/cli.ts" });
     }
     {
       const { binding, calls } = createMockBinding();
       const plugin = firkinRolldownPlugin({}, { binding });
       plugin.buildStart.handler({});
       assert.equal(calls[0]?.entries, undefined);
+      assert.equal(calls[0]?.defaultEntries, undefined);
     }
   });
 
@@ -637,5 +645,58 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
     rolldown.watchChange(path.join(root, "tsconfig.json"));
     rolldown.buildStart.handler({ input: "src/index.ts" });
     assert.equal(rolldownCalls.length, 2);
+  });
+
+  it("populates watched territories from generate() results when bundler entry is omitted", () => {
+    const root = "/workspace/from-toml";
+    const { binding, calls } = createMockBinding(() =>
+      makeGenerateResult({
+        entries: [
+          { name: "api", file: "src/api/index.ts", changed: true, exportCount: 1, diagnostics: [] },
+        ],
+        written: 1,
+      }),
+    );
+
+    const fakeServer = { moduleGraph: { getModulesByFile: () => undefined, invalidateModule: () => {} } };
+    const vite = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
+    vite.config({ root });
+    vite.buildStart();
+    assert.equal(calls.length, 1);
+
+    // Barrel output itself is ignored, while source files in the resolved territory trigger HMR.
+    vite.handleHotUpdate({ file: path.join(root, "src/api/index.ts"), server: fakeServer });
+    assert.equal(calls.length, 1);
+    vite.handleHotUpdate({ file: path.join(root, "src/api/client.ts"), server: fakeServer });
+    assert.equal(calls.length, 2);
+
+    const rdCalls = [];
+    const rolldown = firkinRolldownPlugin(
+      { cwd: root },
+      {
+        binding: {
+          ...binding,
+          generate(opts) {
+            rdCalls.push(opts);
+            return makeGenerateResult({
+              entries: [
+                { name: "api", file: "src/api/index.ts", changed: true, exportCount: 1, diagnostics: [] },
+              ],
+              written: 1,
+            });
+          },
+        },
+        stdout: () => {},
+        stderr: () => {},
+      },
+    );
+    rolldown.buildStart.handler({});
+    assert.equal(rdCalls.length, 1);
+    rolldown.watchChange(path.join(root, "src/api/index.ts"));
+    rolldown.buildStart.handler({});
+    assert.equal(rdCalls.length, 1);
+    rolldown.watchChange(path.join(root, "src/api/client.ts"));
+    rolldown.buildStart.handler({});
+    assert.equal(rdCalls.length, 2);
   });
 });

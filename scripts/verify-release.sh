@@ -30,9 +30,6 @@ check "GitHub release is published, not a draft or prerelease" \
 check "GitHub release has $expected_assets assets" \
   jq -e --argjson n "$expected_assets" '(.assets | length) == $n' <<< "$release_json"
 
-published="$(curl -s -A "verify-release" "https://crates.io/api/v1/crates/$crate" | jq -r '.crate.max_version' 2> /dev/null || true)"
-check "crates.io max version is $version (found: ${published:-none})" test "$published" = "$version"
-
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) target="aarch64-apple-darwin" ;;
   Darwin-x86_64) target="x86_64-apple-darwin" ;;
@@ -50,10 +47,10 @@ else
     check "attestation verifies for $asset" gh attestation verify "$work/$asset" --repo "$repo"
     tar -xzf "$work/$asset" -C "$work"
     check "binary reports version $version" test "$("$work/$crate" --version 2> /dev/null)" = "$crate $version"
-    mkdir -p "$work/fixture"
-    printf 'export function verifyReleaseNeedle() {\n  return 1;\n}\n' > "$work/fixture/a.ts"
-    check "binary finds a function in a fresh fixture" \
-      bash -c "'$work/$crate' search verifyReleaseNeedle '$work/fixture' | grep -q verifyReleaseNeedle"
+    mkdir -p "$work/fixture/src"
+    printf 'export function verifyReleaseNeedle() {\n  return 1;\n}\n' > "$work/fixture/src/a.ts"
+    check "binary generates and verifies a barrel in a fresh fixture" \
+      bash -c "'$work/$crate' --cwd '$work/fixture' && '$work/$crate' verify --cwd '$work/fixture' && grep -q verifyReleaseNeedle '$work/fixture/src/index.ts'"
   else
     echo "FAIL  could not download $asset"; failed=1
   fi

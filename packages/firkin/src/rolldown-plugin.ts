@@ -5,6 +5,7 @@ import {
   isRelevantPluginChange,
   logGenerateResult,
   normalizeEntryMap,
+  scopeFromGenerateResult,
   type BundlerEntryInput,
 } from "./territory.ts";
 import type { FirkinOptions, NativeBinding } from "./types.ts";
@@ -49,8 +50,8 @@ export function firkinRolldownPlugin(
 
   let resolvedBinding: NativeBinding | undefined = hooks?.binding;
   const rootDir = path.resolve(options.cwd ?? process.cwd());
-  let normalizedEntries: Record<string, string> | undefined = options.entries;
-  let scope = computeEntryScope(rootDir, normalizedEntries);
+  let fallbackEntries: Record<string, string> | undefined;
+  let scope = computeEntryScope(rootDir, options.entries);
   let pending = true;
 
   function getBinding(): NativeBinding {
@@ -66,8 +67,10 @@ export function firkinRolldownPlugin(
     buildStart: {
       order: "pre",
       handler(inputOptions?: RolldownInputOptions): void {
-        normalizedEntries = options.entries ?? normalizeEntryMap(inputOptions?.input);
-        scope = computeEntryScope(rootDir, normalizedEntries);
+        fallbackEntries = options.entries === undefined ? normalizeEntryMap(inputOptions?.input) : undefined;
+        if (scope.territories.length === 0) {
+          scope = computeEntryScope(rootDir, options.entries ?? fallbackEntries);
+        }
 
         if (!pending) {
           return;
@@ -78,10 +81,19 @@ export function firkinRolldownPlugin(
 
         try {
           const callOptions: FirkinOptions = { ...options };
-          if (callOptions.entries === undefined && normalizedEntries !== undefined) {
-            callOptions.entries = normalizedEntries;
+          if (
+            callOptions.entries === undefined &&
+            callOptions.defaultEntries === undefined &&
+            fallbackEntries !== undefined
+          ) {
+            callOptions.defaultEntries = fallbackEntries;
           }
           const result = getBinding().generate(callOptions);
+          scope = scopeFromGenerateResult(
+            rootDir,
+            result,
+            computeEntryScope(rootDir, options.entries ?? fallbackEntries),
+          );
           logGenerateResult(result, writeStdout, writeStderr);
         } catch (error) {
           pending = snapshot;
@@ -91,9 +103,6 @@ export function firkinRolldownPlugin(
     },
 
     watchChange(id: string): void {
-      if (scope.territories.length === 0) {
-        return;
-      }
       if (isRelevantPluginChange(id, scope, rootDir)) {
         pending = true;
       }

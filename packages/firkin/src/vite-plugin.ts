@@ -5,6 +5,7 @@ import {
   isRelevantPluginChange,
   logGenerateResult,
   normalizeEntryMap,
+  scopeFromGenerateResult,
   type BundlerEntryInput,
 } from "./territory.ts";
 import type { FirkinOptions, GenerateResult, NativeBinding } from "./types.ts";
@@ -74,8 +75,8 @@ export function firkinPlugin(
   let resolvedBinding: NativeBinding | undefined = hooks?.binding;
   let configRoot: string | undefined;
   let rootDir = path.resolve(options.cwd ?? process.cwd());
-  let normalizedEntries: Record<string, string> | undefined = options.entries;
-  let scope = computeEntryScope(rootDir, normalizedEntries);
+  let fallbackEntries: Record<string, string> | undefined;
+  let scope = computeEntryScope(rootDir, options.entries);
   let server: ViteDevServer | undefined;
 
   function getBinding(): NativeBinding {
@@ -111,11 +112,16 @@ export function firkinPlugin(
     if (callOptions.cwd === undefined && configRoot !== undefined) {
       callOptions.cwd = configRoot;
     }
-    if (callOptions.entries === undefined && normalizedEntries !== undefined) {
-      callOptions.entries = normalizedEntries;
+    if (
+      callOptions.entries === undefined &&
+      callOptions.defaultEntries === undefined &&
+      fallbackEntries !== undefined
+    ) {
+      callOptions.defaultEntries = fallbackEntries;
     }
 
     const result = getBinding().generate(callOptions);
+    scope = scopeFromGenerateResult(rootDir, result, scope);
     logGenerateResult(result, writeStdout, writeStderr);
     invalidateChangedBarrels(result);
   }
@@ -134,8 +140,8 @@ export function firkinPlugin(
 
       const libConfig = userConfig.build?.lib;
       const libEntry = libConfig && typeof libConfig === "object" ? libConfig.entry : undefined;
-      normalizedEntries = options.entries ?? normalizeEntryMap(libEntry);
-      scope = computeEntryScope(rootDir, normalizedEntries);
+      fallbackEntries = options.entries === undefined ? normalizeEntryMap(libEntry) : undefined;
+      scope = computeEntryScope(rootDir, options.entries ?? fallbackEntries);
     },
 
     configureServer(devServer: ViteDevServer): void {
@@ -149,7 +155,7 @@ export function firkinPlugin(
     handleHotUpdate(ctx: ViteHmrContext): void {
       // Refresh server reference because some hosts invoke HMR without calling configureServer.
       server = ctx.server;
-      if (scope.territories.length === 0 || !isRelevantPluginChange(ctx.file, scope, rootDir)) {
+      if (!isRelevantPluginChange(ctx.file, scope, rootDir)) {
         return;
       }
       runGenerate();
