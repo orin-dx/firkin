@@ -77,7 +77,7 @@ jobs:
               // error("callisto matrix has no entry for artifact slot \($slot.assetName)"))
             | {kind: "cargo"} + .]' "$RUNNER_TEMP/release-intent/release-intent.json")
           {
-            echo "matrix=$(jq -cn --argjson napi "$napi" --argjson slots "$slots" '$napi + $slots')"
+            echo "matrix=$(jq -cn --argjson napi "$napi" --argjson slots "$slots" '($napi + $slots) | map(if .hostRunner == "macos-latest" then .hostRunner = "macos-15-intel" else . end)')"
             echo "has_napi=$(jq 'length > 0' <<< "$napi")"
             echo "napi_dirs=$(jq -c '[.[].packageDir] | unique' <<< "$napi")"
             echo "has_artifacts=$(jq 'length > 0' <<< "$slots")"
@@ -241,6 +241,12 @@ jobs:
           pattern: napi-*
           merge-multiple: true
           path: ${{ runner.temp }}/napi-artifacts
+      - if: needs.plan.outputs.has_artifacts == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: asset-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
       - name: Place napi artifacts
         if: needs.plan.outputs.has_napi == 'true'
         env:
@@ -250,12 +256,22 @@ jobs:
           jq -r '.[]' <<< "$NAPI_DIRS" | while IFS= read -r dir; do
             npx --yes --package @napi-rs/cli@3.10.4 napi artifacts --cwd "${dir:-.}" --output-dir "$RUNNER_TEMP/napi-artifacts"
           done
-      - if: needs.plan.outputs.has_artifacts == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: asset-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/release-assets
+          if [[ -d "$RUNNER_TEMP/release-assets" ]]; then
+            for pair in \
+              "aarch64-apple-darwin:darwin-arm64" \
+              "x86_64-apple-darwin:darwin-x64" \
+              "aarch64-unknown-linux-gnu:linux-arm64-gnu" \
+              "x86_64-unknown-linux-gnu:linux-x64-gnu"; do
+              triple="${pair%%:*}"
+              plat="${pair##*:}"
+              archive="$RUNNER_TEMP/release-assets/firkin-$triple.tar.gz"
+              if [[ -f "$archive" && -d "packages/firkin/npm/$plat" ]]; then
+                mkdir -p "packages/firkin/npm/$plat/bin"
+                tar -xzf "$archive" -C "packages/firkin/npm/$plat/bin" ./firkin
+                chmod +x "packages/firkin/npm/$plat/bin/firkin"
+              fi
+            done
+          fi
       - if: needs.plan.outputs.has_python == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

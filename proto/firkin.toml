@@ -1,0 +1,31 @@
+# proto plugin for firkin (GitHub Releases)
+# Install: proto plugin add firkin "https://raw.githubusercontent.com/orin-dx/firkin/main/proto/firkin.toml"
+#          proto install firkin
+
+name = "firkin"
+type = "cli"
+
+[platform.macos]
+download-file = "firkin-{arch}-apple-darwin.tar.gz"
+checksum-file = "firkin-{arch}-apple-darwin.tar.gz.sha256"
+
+[platform.linux]
+download-file = "firkin-{arch}-unknown-linux-gnu.tar.gz"
+checksum-file = "firkin-{arch}-unknown-linux-gnu.tar.gz.sha256"
+
+[platform.macos.arch]
+aarch64 = "aarch64"
+x86_64 = "x86_64"
+
+[platform.linux.arch]
+aarch64 = "aarch64"
+x86_64 = "x86_64"
+
+[install]
+download-url = "https://github.com/orin-dx/firkin/releases/download/firkin@{version}/{download_file}"
+checksum-url = "https://github.com/orin-dx/firkin/releases/download/firkin@{version}/{checksum_file}"
+exes = ["firkin", "frk"]
+
+[resolve]
+git-url = "https://github.com/orin-dx/firkin"
+git-tag-pattern = "^firkin@(?<version>.+)$"

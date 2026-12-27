@@ -1,0 +1,75 @@
+{
+  "name": "@orin-dx/firkin",
+  "version": "0.0.0",
+  "description": "tsconfig-aware, monorepo-aware TypeScript barrel file generator",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://orin-dx.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orin-dx/firkin.git",
+    "directory": "packages/firkin"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "bin": {
+    "firkin": "./bin/firkin.mjs",
+    "frk": "./bin/firkin.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./vite-plugin": {
+      "types": "./dist/vite-plugin.d.ts",
+      "import": "./dist/vite-plugin.js"
+    },
+    "./rolldown-plugin": {
+      "types": "./dist/rolldown-plugin.d.ts",
+      "import": "./dist/rolldown-plugin.js"
+    }
+  },
+  "optionalDependencies": {
+    "@orin-dx/firkin-darwin-arm64": "0.0.0",
+    "@orin-dx/firkin-darwin-x64": "0.0.0",
+    "@orin-dx/firkin-linux-arm64-gnu": "0.0.0",
+    "@orin-dx/firkin-linux-x64-gnu": "0.0.0"
+  },
+  "napi": {
+    "binaryName": "firkin_napi",
+    "packageName": "@orin-dx/firkin",
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "peerDependencies": {
+    "vite": ">=5",
+    "rolldown": ">=1.0.0-beta.1"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    },
+    "rolldown": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsdown": "^0.12.0",
+    "typescript": "^5.8.0"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "node --test test/*.test.mjs"
+  }
+}
