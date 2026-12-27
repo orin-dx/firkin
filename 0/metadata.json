@@ -1,0 +1,75 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWBV3A8K3FDRT0BQVYK5E9T",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T18:22:44.460928Z",
+  "branch": "feat/core-engine",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin/src/analyzer/mod.rs",
+    "crates/firkin/src/config/mod.rs",
+    "crates/firkin/src/session/mod.rs",
+    "crates/firkin/src/workspace/mod.rs",
+    "crates/firkin/tests/blackbox.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "2bd405832c1f",
+  "previous_checkpoint_id": "01MAWB95ZD0JA579JV3V3V25YK",
+  "checkpoint_transcript_start": 968,
+  "transcript_lines_at_start": 968,
+  "token_usage": {
+    "input_tokens": 30906,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3137730,
+    "output_tokens": 7691,
+    "api_call_count": 9
+  },
+  "session_token_usage": {
+    "input_tokens": 4021470,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 84244667,
+    "output_tokens": 319432,
+    "api_call_count": 352
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  },
+  "summary": {
+    "intent": "Unclear from the transcript; the tool calls have no visible arguments or outputs. The user appears to have been modifying the firkin crate across its analyzer, config, session and workspace modules, plus the blackbox tests.",
+    "outcome": "Five files were edited (analyzer, config, session and workspace modules, and tests/blackbox.rs), and a final command was run, probably to build or test. The result of that command is not shown, so success cannot be confirmed.",
+    "learnings": {
+      "repo": [
+        "The Rust crate lives at crates/firkin with modules analyzer, config, session and workspace.",
+        "Blackbox integration tests are in crates/firkin/tests/blackbox.rs.",
+        "The edits touched four modules and the blackbox tests together, which suggests a cross-cutting change such as a shared type or API signature."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed a read-then-edit-then-verify pattern: several commands and file reads, then five edits, then a final command."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool arguments, outputs or line numbers, so the specific changes and whether the final command passed cannot be determined."
+    ],
+    "open_items": [
+      "Confirm that the final command (likely build or test) passed.",
+      "Review the five modified files to record what changed, since the transcript does not show it."
+    ]
+  }
+}
