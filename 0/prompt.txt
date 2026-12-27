@@ -1,0 +1,3 @@
+Please address the findings in our trails. Look for systemic issues, patterns that should be fixes elsewhere or that indicate we need to improve our semantic models and architecture please. Be very thorough in this understanding of the findings.
+Also note that we have failed CI in almost all PRs, please address this similarly.
+What patterns did you find with the findings? Any changes you made?
