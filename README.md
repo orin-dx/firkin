@@ -20,32 +20,6 @@ firkin --workspace        # run every package in a moon/pnpm monorepo in one pro
 
 `firkin` refuses to overwrite an existing file containing hand-written non-barrel code unless you pass `--force`.
 
-### Bundler plugins (Vite and Rolldown)
-
-```ts
-// vite.config.ts
-import { defineConfig } from "vite";
-import { firkinPlugin } from "@orin-dx/firkin/vite-plugin";
-
-export default defineConfig({
-  plugins: [firkinPlugin()],
-  build: { lib: { entry: "src/index.ts" } },
-});
-```
-
-```ts
-// rolldown.config.ts
-import { defineConfig } from "rolldown";
-import { firkinRolldownPlugin } from "@orin-dx/firkin/rolldown-plugin";
-
-export default defineConfig({
-  input: "src/index.ts",
-  plugins: [firkinRolldownPlugin()],
-});
-```
-
-Plugins inherit entries from `build.lib.entry` / `input` automatically and reuse a process-lifetime parse cache during dev and HMR.
-
 ## Performance
 
 Real subprocess wall-clock medians (release-LTO binary, 4.26 MB, macOS arm64, zero Node or TypeScript runtime dependency):
@@ -58,7 +32,7 @@ Real subprocess wall-clock medians (release-LTO binary, 4.26 MB, macOS arm64, ze
 | 50-package monorepo (1,000 files) | **18.4 ms** | ~2.9 s (est.) | ~4.0 s (est.) | ~22.3 s (est.) | **~155x – 1,200x** |
 | 100-package monorepo (5,000 files) | **49.7 ms** | ~5.7 s (est.) | ~8.1 s (est.) | ~44.6 s (est.) | **~115x – 900x** |
 
-In-process warm `Session` (Vite/Rolldown plugins and `firkin watch`): **2.17 ms** on 235 files and **3.99 ms** across a 50-package monorepo. Full methodology, peak memory, and TypeScript 7.1.2 verification details are in [docs/benchmarks.md](docs/benchmarks.md).
+In-process warm `Session` (`firkin watch` and library API): **2.17 ms** on 235 files and **3.99 ms** across a 50-package monorepo. Full methodology, peak memory, and TypeScript 7.1.2 verification details are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## How firkin compares
 
@@ -73,7 +47,7 @@ In-process warm `Session` (Vite/Rolldown plugins and `firkin watch`): **2.17 ms*
 | Path-rooted multi-entry peer boundaries & `directory-modules` | Yes | No | No | No |
 | Catches `export *` loops and barrel self-imports at generation time | Yes | No | No | No |
 | First-class CI `verify` diff + `explain [PATH]` provenance | Yes | No | `--check` only | No |
-| Single-process monorepo (`--workspace`) + Vite & Rolldown plugins | Yes | No | No | No |
+| Single-process monorepo (`--workspace`) + watch mode (`firkin watch`) | Yes | No | No | No |
 | Agent-ready output (`--format text \| json \| toon` via [michi](https://github.com/orin-dx/michi)) | Yes | No | No | No |
 
 ## Configuration (optional)
@@ -100,7 +74,7 @@ depth = "directory-modules"
 
 | Doc | Contents |
 | --- | --- |
-| [docs/guide.md](docs/guide.md) | Getting started, `firkin.toml` options, monorepo & moon tasks, Vite/Rolldown plugins, CI setup |
+| [docs/guide.md](docs/guide.md) | Getting started, `firkin.toml` options, monorepo & moon tasks, CI setup |
 | [docs/benchmarks.md](docs/benchmarks.md) | Full representative benchmark suite, scaling curve, memory profile, competitor audit |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Pipeline, unified `Session`, parse cache, crate layout |
 | [docs/spec/README.md](docs/spec/README.md) | Detailed specification |

@@ -1,6 +1,6 @@
 # firkin Guide
 
-Practical reference for setting up, customizing, and running `firkin` in single packages, monorepos, CI, and bundlers.
+Practical reference for setting up, customizing, and running `firkin` in single packages, monorepos, and CI.
 
 ## Zero-config defaults
 
@@ -9,7 +9,7 @@ Running `firkin` with no `firkin.toml` reads your nearest `tsconfig.json` and `p
 - **File set:** matches `tsconfig.json` `files`, `include`, `exclude` (through `extends` chains, array `extends`, and `${configDir}`), plus `outDir`/`declarationDir` exclusions, intersected with the entry source directory and a built-in floor excluding `*.test.*`, `*.stories.*`, `*.spec.*`, and `*.d.ts`.
 - **Import specifiers:** under `moduleResolution: "nodenext"` or `"node16"` with `"type": "module"`, writes `./button.js` (and `./icons/payments/index.js` for directory modules). Under `bundler`, CommonJS, or default `esnext`, writes `./button`.
 - **`@internal` stripping:** enabled automatically when `compilerOptions.stripInternal` is `true`.
-- **Entries:** derived from `package.json` `exports` / `main` / `module` when unambiguous, falling back to `index = "src/index.ts"`.
+- **Entries:** defaults to `index = "src/index.ts"` so hand-written subpath modules in `package.json` `exports` stay untouched; opt into `package.json` entry derivation with `entries = "package-json"` or `[workspace] entries = "package-json"`.
 - **Overwrite safety:** inspects existing barrel files with OXC and refuses to overwrite hand-written non-barrel code unless `--force` is passed.
 
 Run `firkin explain` anytime to see every derived value and its source, or `firkin explain <file>` to see why a specific file is included or excluded.
@@ -43,6 +43,9 @@ server = "src/server/index.ts"
 [entry.index]
 depth = "directory-modules"        # recursive | shallow | directory-modules
 exclude_dirs = ["internal"]        # directory-name match at any depth
+
+[workspace]
+entries = "config"                 # config | package-json
 
 [defaults]                         # workspace root firkin.toml only
 cycles = "error"
