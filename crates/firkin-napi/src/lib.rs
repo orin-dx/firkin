@@ -10,7 +10,9 @@ use std::sync::LazyLock;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::Session;
-use firkin::config::{CliOverrides, DefaultsToml, FirkinToml, load_firkin_toml};
+use firkin::config::{
+    CliOverrides, DefaultsToml, EntriesToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml,
+};
 use firkin::error::FirkinError;
 use firkin::file_io::{FileIoError, FileIoOp, canonicalize_utf8, into_utf8_path};
 use firkin::session::aggregate_excluded_counts;
@@ -566,7 +568,18 @@ fn load_workspace_defaults(workspace_root: &Utf8Path) -> Result<Option<(Utf8Path
     let Some(toml_cfg) = load_firkin_toml(&path)? else {
         return Ok(None);
     };
-    Ok(toml_cfg.defaults.map(|defaults| (path, defaults)))
+    let ws_entries = toml_cfg.workspace.and_then(|ws| ws.entries);
+    match (toml_cfg.defaults, ws_entries) {
+        (Some(mut defaults), Some(entries)) => {
+            if defaults.entries.is_none() {
+                defaults.entries = Some(entries);
+            }
+            Ok(Some((path, defaults)))
+        }
+        (Some(defaults), None) => Ok(Some((path, defaults))),
+        (None, Some(entries)) => Ok(Some((path, DefaultsToml { entries: Some(entries), ..DefaultsToml::default() }))),
+        (None, None) => Ok(None),
+    }
 }
 
 fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<ProjectPlan, FirkinError> {
@@ -583,8 +596,13 @@ fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<Projec
     }
 
     let project_root = canonicalize_utf8(&parsed.cwd).unwrap_or_else(|_| parsed.cwd.clone());
-    let original_config_path = parsed.explicit_config.clone().unwrap_or_else(|| project_root.join("firkin.toml"));
-    let existing = load_firkin_toml(&original_config_path)?;
+    let (original_config_path, existing) = if let Some(explicit) = &parsed.explicit_config {
+        (explicit.clone(), Some(load_explicit_firkin_toml(explicit)?))
+    } else {
+        let default_path = project_root.join("firkin.toml");
+        let loaded = load_firkin_toml(&default_path)?;
+        (default_path, loaded)
+    };
     let mut merged: FirkinToml = existing.clone().unwrap_or_default();
 
     if let Some(exclude) = &parsed.exclude {
@@ -602,7 +620,7 @@ fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<Projec
     }
 
     if parsed.workspace_entries == Some(WorkspaceEntriesMode::PackageJson) {
-        merged.entries = None;
+        merged.entries = Some(EntriesToml::Mode("package-json".to_owned()));
     }
 
     let serialized = toml::to_string(&merged)
