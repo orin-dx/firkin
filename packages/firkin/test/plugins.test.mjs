@@ -591,4 +591,51 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
       "firkin: warn src/a.ts: cannot follow external star export",
     ]);
   });
+
+  it("ignores barrel self-edits and triggers on tsconfig, firkin.toml, and package.json changes", () => {
+    const root = "/workspace/plugin-config-watch";
+    const { binding, calls } = createMockBinding();
+    const vite = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
+    vite.config({ root, build: { lib: { entry: "src/index.ts" } } });
+    const fakeServer = { moduleGraph: { getModulesByFile: () => undefined, invalidateModule: () => {} } };
+
+    // Barrel output itself must NOT trigger a self-loop in Vite HMR.
+    vite.handleHotUpdate({ file: path.join(root, "src/index.ts"), server: fakeServer });
+    assert.equal(calls.length, 0);
+
+    // Config files at project root trigger regeneration.
+    vite.handleHotUpdate({ file: path.join(root, "tsconfig.json"), server: fakeServer });
+    vite.handleHotUpdate({ file: path.join(root, "firkin.toml"), server: fakeServer });
+    vite.handleHotUpdate({ file: path.join(root, "package.json"), server: fakeServer });
+    assert.equal(calls.length, 3);
+
+    // Same contract in Rolldown watchChange.
+    const rolldownCalls = [];
+    const rolldown = firkinRolldownPlugin(
+      { cwd: root },
+      {
+        binding: {
+          ...binding,
+          generate(opts) {
+            rolldownCalls.push(opts);
+            return makeGenerateResult();
+          },
+        },
+        stdout: () => {},
+        stderr: () => {},
+      },
+    );
+    rolldown.buildStart.handler({ input: "src/index.ts" });
+    assert.equal(rolldownCalls.length, 1);
+
+    // Barrel output itself must NOT mark pending.
+    rolldown.watchChange(path.join(root, "src/index.ts"));
+    rolldown.buildStart.handler({ input: "src/index.ts" });
+    assert.equal(rolldownCalls.length, 1);
+
+    // Editing tsconfig.json marks pending and triggers regeneration on next buildStart.
+    rolldown.watchChange(path.join(root, "tsconfig.json"));
+    rolldown.buildStart.handler({ input: "src/index.ts" });
+    assert.equal(rolldownCalls.length, 2);
+  });
 });

@@ -1,6 +1,6 @@
 # firkin Guide
 
-Practical reference for setting up, customizing, and running `firkin` in single packages, monorepos, and CI.
+Practical reference for setting up, customizing, and running `firkin` in single packages, monorepos, CI, and bundlers.
 
 ## Zero-config defaults
 
@@ -98,6 +98,34 @@ tasks:
     args: [verify]
     inputs: ["src/**/*", "tsconfig*.json", "firkin.toml", "package.json"]
 ```
+
+## Bundler plugins (Vite and Rolldown)
+
+`@orin-dx/firkin` ships prebuilt NAPI-RS bindings alongside first-class Vite and Rolldown plugins that share a process-lifetime `Session` cache:
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import { firkinPlugin } from "@orin-dx/firkin/vite-plugin";
+
+export default defineConfig({
+  plugins: [firkinPlugin()],
+  build: { lib: { entry: "src/index.ts" } },
+});
+```
+
+```ts
+// rolldown.config.ts
+import { defineConfig } from "rolldown";
+import { firkinRolldownPlugin } from "@orin-dx/firkin/rolldown-plugin";
+
+export default defineConfig({
+  input: "src/index.ts",
+  plugins: [firkinRolldownPlugin()],
+});
+```
+
+Plugins automatically inherit entry points from `build.lib.entry` or `input`, ignore self-edits to generated barrels, and regenerate when source files inside an entry territory or `tsconfig*.json` / `firkin.toml` / `package.json` change. Pass any `firkin.toml` key camelCased (`typeFormat`, `stripInternal`, `specifierExtension`, `cycles`, `header`, `entries`, `entry`, `exclude`, `skip`, `force`).
 
 ## CI verification and agent output
 

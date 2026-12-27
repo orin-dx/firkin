@@ -1,13 +1,15 @@
 import path from "node:path";
 import { loadNativeBinding } from "./loader.ts";
-import type {
-  Diagnostic,
-  FirkinOptions,
-  GenerateResult,
-  NativeBinding,
-} from "./types.ts";
+import {
+  computeEntryScope,
+  isRelevantPluginChange,
+  logGenerateResult,
+  normalizeEntryMap,
+  type BundlerEntryInput,
+} from "./territory.ts";
+import type { FirkinOptions, GenerateResult, NativeBinding } from "./types.ts";
 
-export type ViteLibEntry = string | string[] | Record<string, string>;
+export type ViteLibEntry = BundlerEntryInput;
 
 export interface ViteUserConfig {
   root?: string;
@@ -54,94 +56,6 @@ export interface VitePluginRuntimeHooks {
   stderr?: (line: string) => void;
 }
 
-function normalizeEntries(entry: ViteLibEntry | undefined): Record<string, string> | undefined {
-  if (entry === undefined) {
-    return undefined;
-  }
-  if (typeof entry === "string") {
-    return { index: entry };
-  }
-  if (Array.isArray(entry)) {
-    if (entry.length === 0) {
-      return undefined;
-    }
-    const normalized: Record<string, string> = {};
-    for (let i = 0; i < entry.length; i += 1) {
-      const target = entry[i];
-      if (target !== undefined) {
-        normalized[i === 0 ? "index" : `entry${i}`] = target;
-      }
-    }
-    return normalized;
-  }
-  return { ...entry };
-}
-
-function computeTerritories(
-  rootDir: string,
-  entries: Record<string, string> | undefined,
-): string[] {
-  if (entries === undefined) {
-    return [];
-  }
-  const unique = new Set<string>();
-  for (const entryPath of Object.values(entries)) {
-    const absEntry = path.resolve(rootDir, entryPath);
-    unique.add(path.dirname(absEntry));
-  }
-  return Array.from(unique);
-}
-
-function isInsideTerritory(
-  filePath: string,
-  territories: readonly string[],
-  rootDir: string,
-): boolean {
-  const absFile = path.resolve(rootDir, filePath);
-  for (const territory of territories) {
-    const prefix = territory.endsWith(path.sep) ? territory : `${territory}${path.sep}`;
-    if (absFile === territory || absFile.startsWith(prefix)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function collectDiagnostics(result: GenerateResult): Diagnostic[] {
-  if (result.diagnostics.length > 0) {
-    return result.diagnostics;
-  }
-  const collected: Diagnostic[] = [];
-  for (const entry of result.entries) {
-    for (const diag of entry.diagnostics) {
-      collected.push(diag);
-    }
-  }
-  return collected;
-}
-
-function logGenerateResult(
-  result: GenerateResult,
-  stdout: (line: string) => void,
-  stderr: (line: string) => void,
-): void {
-  for (const entry of result.entries) {
-    if (entry.changed) {
-      stdout(`firkin: updated ${entry.file} (${entry.exportCount} exports)`);
-    }
-  }
-
-  for (const diag of collectDiagnostics(result)) {
-    const location = diag.file !== undefined ? ` ${diag.file}:` : "";
-    const line = `firkin: ${diag.level}${location} ${diag.message}`;
-    if (diag.level === "info") {
-      stdout(line);
-    } else {
-      stderr(line);
-    }
-  }
-}
-
 export function firkinPlugin(
   options: FirkinOptions = {},
   hooks?: VitePluginRuntimeHooks,
@@ -161,7 +75,7 @@ export function firkinPlugin(
   let configRoot: string | undefined;
   let rootDir = path.resolve(options.cwd ?? process.cwd());
   let normalizedEntries: Record<string, string> | undefined = options.entries;
-  let territories = computeTerritories(rootDir, normalizedEntries);
+  let scope = computeEntryScope(rootDir, normalizedEntries);
   let server: ViteDevServer | undefined;
 
   function getBinding(): NativeBinding {
@@ -220,8 +134,8 @@ export function firkinPlugin(
 
       const libConfig = userConfig.build?.lib;
       const libEntry = libConfig && typeof libConfig === "object" ? libConfig.entry : undefined;
-      normalizedEntries = options.entries ?? normalizeEntries(libEntry);
-      territories = computeTerritories(rootDir, normalizedEntries);
+      normalizedEntries = options.entries ?? normalizeEntryMap(libEntry);
+      scope = computeEntryScope(rootDir, normalizedEntries);
     },
 
     configureServer(devServer: ViteDevServer): void {
@@ -235,7 +149,7 @@ export function firkinPlugin(
     handleHotUpdate(ctx: ViteHmrContext): void {
       // Refresh server reference because some hosts invoke HMR without calling configureServer.
       server = ctx.server;
-      if (territories.length === 0 || !isInsideTerritory(ctx.file, territories, rootDir)) {
+      if (scope.territories.length === 0 || !isRelevantPluginChange(ctx.file, scope, rootDir)) {
         return;
       }
       runGenerate();
