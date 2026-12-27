@@ -1,0 +1,3 @@
+yes please
+CI checks failed already, fix those asap and don't repeat mistakes
+Let's make sure our tests are covering our functionality, our features in a black box way
