@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MATS89A39B0CC2YZVQPBHB9X",
+  "strategy": "manual-commit",
+  "branch": "feat/npm-plugins-and-release",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/0-initial-release.md",
+    ".github/workflows/callisto-release.yml",
+    ".github/workflows/ci.yml",
+    "callisto.toml",
+    "packages/firkin/bin/firkin.mjs",
+    "packages/firkin/npm/darwin-arm64/package.json",
+    "packages/firkin/npm/darwin-x64/package.json",
+    "packages/firkin/npm/linux-arm64-gnu/package.json",
+    "packages/firkin/npm/linux-x64-gnu/package.json",
+    "packages/firkin/package.json",
+    "packages/firkin/src/index.ts",
+    "packages/firkin/src/loader.ts",
+    "packages/firkin/src/rolldown-plugin.ts",
+    "packages/firkin/src/types.ts",
+    "packages/firkin/src/vite-plugin.ts",
+    "packages/firkin/test/native-e2e.test.mjs",
+    "packages/firkin/test/plugins.test.mjs",
+    "packages/firkin/tsconfig.json",
+    "packages/firkin/tsdown.config.ts",
+    "pnpm-workspace.yaml",
+    "proto/firkin.toml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "redaction": {
+    "replacements": 160,
+    "layers": {
+      "betterleaks": 5,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "c9ec9094c63ce583a91c5206dfa65553b4f90999"
+  ]
+}
