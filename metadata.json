@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWEXS8HN5186MVB05YEYB3R",
+  "strategy": "manual-commit",
+  "branch": "feat/firkin-napi-bindings",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin-napi/src/lib.rs",
+    "crates/firkin-napi/src/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 32671,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 759569,
+    "output_tokens": 7901,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 162,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "00cf6c7ff7893e2002f0849077b15a426fbfe693"
+  ]
+}
