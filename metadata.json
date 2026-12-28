@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ1H7TK11S3HP0EH110ZEXR",
+  "strategy": "manual-commit",
+  "branch": "subagent-Core-Semantic-Models-Implementer-self-8f750103-firkin",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin/benches/pipeline.rs",
+    "crates/firkin/src/analyzer/mod.rs",
+    "crates/firkin/src/analyzer/tests.rs",
+    "crates/firkin/src/file_io/mod.rs",
+    "crates/firkin/src/file_io/tests.rs",
+    "crates/firkin/src/generator/mod.rs",
+    "crates/firkin/src/generator/tests.rs",
+    "crates/firkin/src/scanner/mod.rs",
+    "crates/firkin/src/scanner/tests.rs",
+    "crates/firkin/src/session/mod.rs",
+    "crates/firkin/src/session/tests.rs",
+    "crates/firkin/src/tsconfig/mod.rs",
+    "crates/firkin/src/tsconfig/tests.rs",
+    "crates/firkin/src/types/tests.rs",
+    "crates/firkin/tests/oracles.rs",
+    "crates/firkin/tests/properties.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 372620,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 10377512,
+    "output_tokens": 144788,
+    "api_call_count": 46
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "494f073a6ca04ae88fee51d07ff4ed2415bc3a56"
+  ]
+}
