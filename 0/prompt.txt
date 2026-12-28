@@ -1,0 +1,5 @@
+should the low finding for https://entire.com/gh/orin-dx/firkin/-/trails/579/changes/3 be dismissed or addressed??
+
+---
+
+https://entire.com/gh/orin-dx/firkin/-/trails/579/changes/3 has now failed 3 consecutive review cycles which is wasting my money. This is crazy. Why are you not thinking through the patterns, the semantic model and architecture to understand the issues entire agents keep bringing up?
