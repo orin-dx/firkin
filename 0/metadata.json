@@ -1,0 +1,72 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ3NK5XPVKNR7FVKHCYBFZP",
+  "session_id": "f7f98fb1-6207-4d16-af87-a8c3ce687319",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T19:57:39.435923Z",
+  "branch": "feat/plugins-bundlers-ci-and-docs",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/ci.yml"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "0faf9d665ea2",
+  "previous_checkpoint_id": "",
+  "token_usage": {
+    "input_tokens": 263796,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2393974,
+    "output_tokens": 47304,
+    "api_call_count": 15
+  },
+  "session_token_usage": {
+    "input_tokens": 263796,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2393974,
+    "output_tokens": 47304,
+    "api_call_count": 15
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  },
+  "summary": {
+    "intent": "Audit the repository (apparently CI configuration and related files) by reading many files and report findings back to a caller agent via send_message.",
+    "outcome": "The assistant read roughly 65 files and delivered an audit to the caller agent via send_message; no files were modified by the assistant, though the transcript's file list mentions .github/workflows/ci.yml.",
+    "learnings": {
+      "repo": [
+        "The repo includes a GitHub Actions workflow at .github/workflows/ci.yml, which appears to be the focus of the audit.",
+        "The transcript lacks tool outputs and message content, so specific repo conventions and audit findings cannot be determined."
+      ],
+      "code": [],
+      "workflow": [
+        "The session ran as a sub-agent: results were returned to a calling agent through send_message rather than direct user output.",
+        "A read-only audit involved many parallel read_file calls with no edits."
+      ]
+    },
+    "friction": [
+      "The transcript contains no tool results or message bodies, so the audit's details cannot be reconstructed.",
+      "The Files Modified list names .github/workflows/ci.yml while the assistant states no files were modified; this is an unresolved discrepancy.",
+      "The working directory is not a git repository, so changes cannot be verified with git diff."
+    ],
+    "open_items": [
+      "Verify whether .github/workflows/ci.yml was actually changed, given the conflict between the file list and the assistant's statement.",
+      "Review the audit content that was sent to the caller agent, since it is not visible in this transcript."
+    ]
+  }
+}
