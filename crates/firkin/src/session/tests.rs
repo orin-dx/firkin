@@ -88,3 +88,77 @@ fn session_generate_verify_non_barrel_guard_and_workspace_roundtrip() {
     assert!(!beta_stale[0].in_sync);
     assert_eq!(beta_stale[0].missing_exports, vec!["betaVal".to_owned()]);
 }
+
+#[test]
+fn explain_file_decision_identifies_pruned_dirs_depth_boundaries_nested_projects_and_extensions() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(
+        root.join("firkin.toml"),
+        "skip = [\"icons\"]\n\n\
+         [entries]\n\
+         index = \"src/index.ts\"\n\
+         shallow = \"src/shallow/index.ts\"\n\
+         icons = \"src/icons/index.ts\"\n\n\
+         [entry.index]\n\
+         depth = \"directory-modules\"\n\
+         exclude_dirs = [\"internal\"]\n\n\
+         [entry.shallow]\n\
+         depth = \"shallow\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src/node_modules/dep")).unwrap();
+    std::fs::create_dir_all(root.join("src/internal")).unwrap();
+    std::fs::create_dir_all(root.join("src/nested-pkg")).unwrap();
+    std::fs::create_dir_all(root.join("src/moddir")).unwrap();
+    std::fs::create_dir_all(root.join("src/shallow/sub")).unwrap();
+    std::fs::create_dir_all(root.join("src/icons")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+    std::fs::write(root.join("src/node_modules/dep/x.ts"), "export const X = 1;\n").unwrap();
+    std::fs::write(root.join("src/internal/s.ts"), "export const S = 1;\n").unwrap();
+    std::fs::write(root.join("src/nested-pkg/package.json"), "{}\n").unwrap();
+    std::fs::write(root.join("src/nested-pkg/tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(root.join("src/nested-pkg/lib.ts"), "export const L = 1;\n").unwrap();
+    std::fs::write(root.join("src/moddir/index.ts"), "export const M = 1;\n").unwrap();
+    std::fs::write(root.join("src/moddir/helper.ts"), "export const H = 1;\n").unwrap();
+    std::fs::write(root.join("src/shallow/sub/deep.ts"), "export const D = 1;\n").unwrap();
+    std::fs::write(root.join("src/icons/star.ts"), "export const Star = 1;\n").unwrap();
+    std::fs::write(root.join("src/notes.md"), "# notes\n").unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/index.ts")).0.excluded_by,
+        Some(ExcludeReason::SelfOutput)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/node_modules/dep/x.ts")).0.excluded_by,
+        Some(ExcludeReason::DenyDir)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/internal/s.ts")).0.excluded_by,
+        Some(ExcludeReason::EntryExcludeDir)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/nested-pkg/lib.ts")).0.excluded_by,
+        Some(ExcludeReason::NestedProject)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/moddir/helper.ts")).0.excluded_by,
+        Some(ExcludeReason::DepthBoundary)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/shallow/sub/deep.ts")).0.excluded_by,
+        Some(ExcludeReason::DepthBoundary)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/icons/star.ts")).0.excluded_by,
+        Some(ExcludeReason::PeerBoundary)
+    );
+    assert_eq!(
+        explain_file_decision(&plan, Utf8Path::new("src/notes.md")).0.excluded_by,
+        Some(ExcludeReason::UnsupportedExtension)
+    );
+}

@@ -262,3 +262,48 @@ fn within_file_declaration_merging_keeps_value_without_warning() {
     assert_eq!(barrel.export_count, 1);
     assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
 }
+
+#[test]
+fn same_rel_path_duplicate_and_reversed_reexport_chains_and_diagnostic_sorting() {
+    // Duplicate FileExports for the same rel_path deduplicates silently without warning.
+    let same_path =
+        vec![make_file("a.ts", &[("Foo", ExportKind::Value)]), make_file("a.ts", &[("Foo", ExportKind::Value)])];
+    let barrel = generate_barrel(&same_path, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.export_count, 1);
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
+
+    // Reversed re-export chain cases where the index file sorts before or after the sibling/child.
+    let reversed_cases = [
+        (
+            make_file("components/index.ts", &[("Zeta", ExportKind::Value)]),
+            make_file("components/zeta.ts", &[("Zeta", ExportKind::Value)]),
+        ),
+        (
+            make_file("alpha/helper.ts", &[("Helper", ExportKind::Value)]),
+            make_file("index.ts", &[("Helper", ExportKind::Value)]),
+        ),
+        (
+            make_file("icons/arrows/left.ts", &[("LeftIcon", ExportKind::Value)]),
+            make_file("icons/index.ts", &[("LeftIcon", ExportKind::Value)]),
+        ),
+        (
+            make_file("alpha/visa.ts", &[("Visa", ExportKind::Value)]),
+            make_file("alpha.ts", &[("Visa", ExportKind::Value)]),
+        ),
+    ];
+    for (first, second) in reversed_cases {
+        let res = generate_barrel(&[first, second], &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+        assert_eq!(res.export_count, 1);
+        assert_eq!(res.diagnostics, Vec::<Diagnostic>::new());
+    }
+
+    // Diagnostics are sorted deterministically (ASCII message order differs from case-insensitive symbol order).
+    let unsorted_dups = vec![
+        make_file("a.ts", &[("alpha", ExportKind::Value), ("Beta", ExportKind::Value)]),
+        make_file("b.ts", &[("alpha", ExportKind::Value), ("Beta", ExportKind::Value)]),
+    ];
+    let sorted = generate_barrel(&unsorted_dups, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(sorted.diagnostics.len(), 2);
+    assert_eq!(sorted.diagnostics[0].fields.get("symbol").map(String::as_str), Some("Beta"));
+    assert_eq!(sorted.diagnostics[1].fields.get("symbol").map(String::as_str), Some("alpha"));
+}

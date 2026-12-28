@@ -484,3 +484,75 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
     assert_eq!(index.peer_excluded_subtrees, vec![RelativePath::new("icons")]);
     assert_eq!(index.peer_output_paths, vec![root.join("src/server.ts")]);
 }
+
+#[test]
+fn firkin_toml_predicates_and_io_errors_and_closest_key_ranking() {
+    // is_workspace_only & has_project_entries
+    let empty = FirkinToml::default();
+    assert!(!empty.is_workspace_only());
+    assert!(!empty.has_project_entries());
+
+    let ws_only = FirkinToml { defaults: Some(DefaultsToml::default()), ..FirkinToml::default() };
+    assert!(ws_only.is_workspace_only());
+
+    let ws_with_enabled =
+        FirkinToml { defaults: Some(DefaultsToml::default()), enabled: Some(true), ..FirkinToml::default() };
+    assert!(!ws_with_enabled.is_workspace_only());
+
+    let ws_with_entries = FirkinToml {
+        defaults: Some(DefaultsToml::default()),
+        entries: Some(EntriesToml::Mode("package-json".to_owned())),
+        ..FirkinToml::default()
+    };
+    assert!(!ws_with_entries.is_workspace_only());
+    assert!(ws_with_entries.has_project_entries());
+
+    let empty_map_entries = FirkinToml { entries: Some(EntriesToml::Map(BTreeMap::new())), ..FirkinToml::default() };
+    assert!(!empty_map_entries.has_project_entries());
+
+    let auto_entries = FirkinToml { entries: Some(EntriesToml::Mode("auto".to_owned())), ..FirkinToml::default() };
+    assert!(!auto_entries.has_project_entries());
+
+    // Non-NotFound I/O errors (passing a directory path) must propagate instead of returning Ok(None).
+    let (_tmp, root) = temp_utf8_dir();
+    let cfg_dir = root.join("firkin.toml");
+    fs::create_dir(&cfg_dir).unwrap();
+    assert!(matches!(load_firkin_toml(&cfg_dir), Err(FirkinError::Io(_))));
+
+    let pkg_dir = root.join("package.json");
+    fs::create_dir(&pkg_dir).unwrap();
+    assert!(matches!(read_package_json(&root, None, None), Err(FirkinError::Io(_))));
+
+    // Closest-key suggestion chooses the highest Jaro-Winkler score when multiple keys exceed threshold.
+    assert_eq!(find_closest_key(concat!("entr", "ie"), TOP_LEVEL_KEYS), Some("entries"));
+}
+
+#[test]
+fn read_package_json_side_effects_and_root_out_dir_edge_cases() {
+    let (_tmp, root) = temp_utf8_dir();
+    fs::create_dir_all(root.join("lib")).unwrap();
+    fs::write(root.join("lib/index.ts"), "").unwrap();
+    fs::write(root.join("lib/direct.ts"), "").unwrap();
+
+    fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "edge-pkg",
+  "sideEffects": true,
+  "exports": {
+    ".": "./index.js",
+    "./direct": "./lib/direct.ts",
+    "./parent": "../outside.js",
+    "./abs": "/etc/passwd"
+  }
+}"#,
+    )
+    .unwrap();
+
+    // outDir == project_root (empty relative_dir) and rootDir == lib/ (non-empty relative_dir).
+    let info = read_package_json(&root, Some(&root), Some(&root.join("lib"))).unwrap().unwrap();
+    assert!(!info.side_effects_false);
+    assert_eq!(info.exports_entries.get("index"), Some(&root.join("lib/index.ts")));
+    assert_eq!(info.exports_entries.get("direct"), Some(&root.join("lib/direct.ts")));
+    assert_eq!(info.unmapped_exports, vec!["./abs".to_owned(), "./parent".to_owned()]);
+}

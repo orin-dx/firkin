@@ -17,9 +17,7 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Result;
-use crate::file_io::{
-    ContentHash, FileSnapshot, FileStamp, canonicalize_utf8, into_utf8_path, read_snapshot, read_stamp,
-};
+use crate::file_io::{ContentHash, FileSnapshot, FileStamp, into_utf8_path, read_snapshot, read_stamp};
 use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportItem, ExportKind, FileExports, RelativePath};
 
 /// Recorded module specifier import or re-export used for barrel self-import detection.
@@ -39,14 +37,16 @@ struct CachedAnalysis {
     star_cycles: Vec<Vec<Utf8PathBuf>>,
 }
 
-/// Thread-safe parse cache keyed by normalized file path and `@internal` stripping mode.
+type ParseCacheKey = (Utf8PathBuf, bool, Option<Utf8PathBuf>);
+
+/// Thread-safe parse cache keyed by normalized file path, `@internal` stripping mode, and tsconfig path.
 ///
 /// Entries record the root file and every transitively visited `export *` target together with their
 /// [`FileStamp`] and [`ContentHash`]. Lookups validate dependencies outside the read lock, taking a
 /// fast `stat` path when timestamps and sizes match and falling back to BLAKE3 hashing when they differ.
 #[derive(Debug)]
 pub struct ParseCache {
-    entries: RwLock<FxHashMap<(Utf8PathBuf, bool), Arc<CachedAnalysis>>>,
+    entries: RwLock<FxHashMap<ParseCacheKey, Arc<CachedAnalysis>>>,
     files_parsed: AtomicUsize,
     cache_hits: AtomicUsize,
 }
@@ -99,7 +99,7 @@ impl ParseCache {
         (self.files_parsed.load(Ordering::Relaxed), self.cache_hits.load(Ordering::Relaxed))
     }
 
-    fn lookup(&self, key: &(Utf8PathBuf, bool)) -> Option<Arc<CachedAnalysis>> {
+    fn lookup(&self, key: &ParseCacheKey) -> Option<Arc<CachedAnalysis>> {
         // Clone the Arc and drop the read lock before touching the filesystem.
         let candidate = {
             let guard = self.entries.read().unwrap_or_else(PoisonError::into_inner);
@@ -125,7 +125,7 @@ impl ParseCache {
         Some(candidate)
     }
 
-    fn insert(&self, key: (Utf8PathBuf, bool), analysis: Arc<CachedAnalysis>) {
+    fn insert(&self, key: ParseCacheKey, analysis: Arc<CachedAnalysis>) {
         let mut guard = self.entries.write().unwrap_or_else(PoisonError::into_inner);
         guard.insert(key, analysis);
     }
@@ -142,6 +142,8 @@ pub struct AnalyzeContext<'a> {
     pub cache: &'a ParseCache,
     /// Optional module resolver configured with the project's `tsconfig.json`.
     pub resolver: Option<&'a Resolver>,
+    /// Optional canonical `tsconfig.json` path identifying the active resolver configuration.
+    pub tsconfig_key: Option<&'a Utf8Path>,
     /// Whether exports preceded by an `@internal` block comment are omitted.
     pub strip_internal: bool,
     /// Reporting severity for barrel-induced cycle diagnostics.
@@ -201,6 +203,7 @@ struct StarExport {
 /// Classification of a star re-export target lookup.
 enum StarResolution {
     Resolved(Utf8PathBuf),
+    ExternalPackage,
     UnresolvedBare,
     MissingTarget { tried: Option<Utf8PathBuf> },
 }
@@ -228,6 +231,7 @@ struct StarWalkState<'a> {
 /// let ctx = AnalyzeContext {
 ///     cache: &cache,
 ///     resolver: None,
+///     tsconfig_key: None,
 ///     strip_internal: false,
 ///     cycle_policy: CyclePolicy::Warn,
 ///     barrel_targets: &[],
@@ -340,7 +344,7 @@ fn analyze_one_file(
     } else {
         normalize_path(abs_path)
     };
-    let cache_key = (norm_path.clone(), env.ctx.strip_internal);
+    let cache_key = (norm_path.clone(), env.ctx.strip_internal, env.ctx.tsconfig_key.map(Utf8Path::to_path_buf));
 
     let cached = if let Some(hit) = env.ctx.cache.lookup(&cache_key) {
         hit
@@ -453,20 +457,14 @@ impl StarWalkState<'_> {
     ) {
         let target = match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root) {
             StarResolution::Resolved(target) => target,
+            StarResolution::ExternalPackage => {
+                self.push_unresolved_bare_diag(from_file, &star.specifier);
+                return;
+            }
             StarResolution::UnresolvedBare => {
-                let file_rel = format_rel_path(from_file, self.norm_root);
-                self.diagnostics.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Warn,
-                        "star.unresolved",
-                        format!(
-                            "cannot enumerate exports from bare specifier `{}` in `export *`; replace with explicit named re-exports",
-                            star.specifier
-                        ),
-                        Some(file_rel),
-                    )
-                    .with_field("specifier", star.specifier.as_str()),
-                );
+                // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
+                self.has_missing_target = true;
+                self.push_unresolved_bare_diag(from_file, &star.specifier);
                 return;
             }
             StarResolution::MissingTarget { tried } => {
@@ -523,6 +521,21 @@ impl StarWalkState<'_> {
                 .and_modify(|existing| *existing = existing.merge(effective_kind))
                 .or_insert(effective_kind);
         }
+    }
+
+    fn push_unresolved_bare_diag(&mut self, from_file: &Utf8Path, specifier: &str) {
+        let file_rel = format_rel_path(from_file, self.norm_root);
+        self.diagnostics.push(
+            Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "star.unresolved",
+                format!(
+                    "cannot enumerate exports from bare specifier `{specifier}` in `export *`; replace with explicit named re-exports"
+                ),
+                Some(file_rel),
+            )
+            .with_field("specifier", specifier),
+        );
     }
 
     fn push_missing_target_diag(&mut self, from_file: &Utf8Path, specifier: &str, tried: Option<&Utf8Path>) {
@@ -863,17 +876,23 @@ fn resolve_star_target(
 ) -> StarResolution {
     let is_relative = is_relative_specifier(specifier);
 
-    if let Some(resolver) = resolver
-        && let Ok(res) = resolver.resolve_file(from_file.as_std_path(), specifier)
-    {
-        let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
-            return StarResolution::UnresolvedBare;
-        };
-        let norm = normalize_path(&utf8);
-        if !is_relative && is_in_node_modules(&norm, norm_root) {
-            return StarResolution::UnresolvedBare;
+    if let Some(resolver) = resolver {
+        let lookup = resolver.resolve_file(from_file.as_std_path(), specifier).or_else(|_| {
+            // In a persistent Session, `oxc_resolver`'s internal FsCache may hold a negative lookup
+            // from before the target file was created; clear and retry once on miss.
+            resolver.clear_cache();
+            resolver.resolve_file(from_file.as_std_path(), specifier)
+        });
+        if let Ok(res) = lookup {
+            let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
+                return StarResolution::UnresolvedBare;
+            };
+            let norm = normalize_path(&utf8);
+            if !is_relative && is_in_node_modules(&norm, norm_root) {
+                return StarResolution::ExternalPackage;
+            }
+            return StarResolution::Resolved(norm);
         }
-        return StarResolution::Resolved(norm);
     }
 
     if is_relative {
@@ -1023,28 +1042,7 @@ fn lexical_normalize(path: &Utf8Path) -> Utf8PathBuf {
 }
 
 fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
-    let cleaned = lexical_normalize(path);
-    if let Ok(canon) = canonicalize_utf8(&cleaned) {
-        return canon;
-    }
-
-    let mut suffix = Vec::new();
-    let mut cursor = cleaned.as_path();
-    while let Some(name) = cursor.file_name() {
-        suffix.push(name.to_owned());
-        let Some(parent) = cursor.parent() else {
-            break;
-        };
-        if let Ok(mut canon) = canonicalize_utf8(parent) {
-            for part in suffix.iter().rev() {
-                canon.push(part);
-            }
-            return canon;
-        }
-        cursor = parent;
-    }
-
-    cleaned
+    crate::file_io::canonicalize_best_effort(path)
 }
 
 fn format_rel_path(path: &Utf8Path, norm_root: &Utf8Path) -> Utf8PathBuf {

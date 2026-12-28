@@ -1,0 +1,23 @@
+# proto plugin: installs the firkin CLI from GitHub release assets.
+# .prototools: [plugins.tools] firkin = "https://raw.githubusercontent.com/orin-dx/firkin/main/proto/firkin.toml"
+# Release archives are verified via GitHub artifact attestations; checksum-url is omitted until `.sha256` assets are published.
+
+name = "firkin"
+type = "cli"
+
+[platform.macos]
+archs = ["aarch64", "x86_64"]
+download-file = "firkin-{arch}-apple-darwin.tar.gz"
+exe-path = "firkin"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "firkin-{arch}-unknown-linux-gnu.tar.gz"
+exe-path = "firkin"
+
+[install]
+download-url = "https://github.com/orin-dx/firkin/releases/download/firkin@{version}/{download_file}"
+
+[resolve]
+git-url = "https://github.com/orin-dx/firkin"
+version-pattern = "^firkin@(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<pre>[0-9A-Za-z.-]+))?$"

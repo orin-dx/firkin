@@ -61,8 +61,16 @@ pub struct DiscoveredProjects {
 ///
 /// Within each directory, markers are checked in priority order: `.moon/workspace.yml`,
 /// `pnpm-workspace.yaml`, and `package.json` containing a `workspaces` field.
+/// Relative `start_dir` paths are resolved against the current working directory first.
 pub fn find_workspace_root(start_dir: &Utf8Path) -> Option<WorkspaceRoot> {
-    for dir in start_dir.ancestors() {
+    let owned;
+    let start = if start_dir.is_absolute() {
+        start_dir
+    } else {
+        owned = crate::file_io::resolve_path(start_dir).ok()?;
+        owned.as_path()
+    };
+    for dir in start.ancestors() {
         if let Some(ws) = detect_workspace_at(dir) {
             return Some(ws);
         }
@@ -116,19 +124,23 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
             continue;
         }
 
-        let project_toml = load_firkin_toml(&firkin_toml_path)?;
+        let project_toml = match load_firkin_toml(&firkin_toml_path) {
+            Ok(cfg) => cfg,
+            Err(err) if is_root && !has_src => return Err(err),
+            Err(_err) => {
+                // Keep broken member projects in the discovered list so workspace planning reports
+                // their config error as an isolated per-project diagnostic instead of aborting siblings.
+                projects.push(dir);
+                continue;
+            }
+        };
         if let Some(cfg) = &project_toml {
             if cfg.enabled == Some(false) {
                 skipped_disabled += 1;
                 continue;
             }
             // A workspace root `firkin.toml` that only defines `[defaults]` or `[workspace]` is not itself a project.
-            if is_root
-                && !has_src
-                && (cfg.defaults.is_some() || cfg.workspace.is_some())
-                && cfg.entries.is_none()
-                && cfg.enabled.is_none()
-            {
+            if is_root && !has_src && cfg.is_workspace_only() {
                 continue;
             }
             projects.push(dir);
@@ -155,10 +167,8 @@ pub fn should_auto_workspace(cwd: &Utf8Path) -> Option<WorkspaceRoot> {
     }
 
     let firkin_toml = cwd.join("firkin.toml");
-    if firkin_toml.is_file()
-        && let Ok(content) = fs::read_to_string(&firkin_toml)
-        && let Ok(table) = toml::from_str::<toml::Table>(&content)
-        && table.get("entries").and_then(toml::Value::as_table).is_some_and(|entries| !entries.is_empty())
+    if let Ok(Some(cfg)) = load_firkin_toml(&firkin_toml)
+        && cfg.has_project_entries()
     {
         return None;
     }

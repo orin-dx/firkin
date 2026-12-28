@@ -1,0 +1,47 @@
+export {
+  loadNativeBinding,
+  resolveNativeBinaryPath,
+  resolvePlatformPackage,
+} from "./loader.ts";
+export {
+  firkinRolldownPlugin,
+  type RolldownBuildStartHook,
+  type RolldownInput,
+  type RolldownInputOptions,
+  type RolldownPlugin,
+  type RolldownPluginRuntimeHooks,
+} from "./rolldown-plugin.ts";
+export {
+  defineConfig,
+  type CyclePolicy,
+  type DepthMode,
+  type Diagnostic,
+  type DiagnosticLevel,
+  type EntryOverride,
+  type ExplainEntry,
+  type ExplainResult,
+  type ExplainSetting,
+  type FileExplain,
+  type FirkinOptions,
+  type GenerateEntryResult,
+  type GenerateResult,
+  type NativeBinding,
+  type RunStats,
+  type SpecifierExtension,
+  type TypeFormat,
+  type VerifyEntryResult,
+  type VerifyResult,
+  type WorkspaceEntriesMode,
+  type WorkspaceOptions,
+} from "./types.ts";
+export {
+  firkinPlugin,
+  type ViteDevServer,
+  type ViteHmrContext,
+  type ViteLibEntry,
+  type ViteModuleGraph,
+  type ViteModuleNode,
+  type VitePlugin,
+  type VitePluginRuntimeHooks,
+  type ViteUserConfig,
+} from "./vite-plugin.ts";

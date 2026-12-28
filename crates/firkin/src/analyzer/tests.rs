@@ -34,6 +34,7 @@ fn default_ctx<'a>(cache: &'a ParseCache, project_root: &'a Utf8Path) -> Analyze
     AnalyzeContext {
         cache,
         resolver: None,
+        tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
         barrel_targets: &[],
@@ -467,6 +468,7 @@ fn detects_barrel_self_imports_for_runtime_and_type_only_imports() {
     let ctx = AnalyzeContext {
         cache: &cache,
         resolver: Some(&resolver),
+        tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
         barrel_targets: &barrel_targets,
@@ -542,6 +544,7 @@ fn warns_on_bare_specifier_and_node_modules_star_reexports() {
     let ctx = AnalyzeContext {
         cache: &cache,
         resolver: Some(&resolver),
+        tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
         barrel_targets: &[],
@@ -724,6 +727,7 @@ fn resolves_tsconfig_path_aliases_for_star_reexports_and_barrel_self_imports() {
     let ctx = AnalyzeContext {
         cache: &cache,
         resolver: Some(&resolver),
+        tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
         barrel_targets: &barrel_targets,
