@@ -724,8 +724,15 @@ fn compile_include_globs(
 ) -> Result<Option<GlobSet>> {
     match (&tsconfig.include, &tsconfig.files) {
         (Some(entries), _) => {
-            let set =
-                compile_pattern_list(entries, directory, symlink_remap, case_insensitive, tsconfig_path, diagnostics)?;
+            let set = compile_pattern_list(
+                entries,
+                PatternUsage::Include,
+                directory,
+                symlink_remap,
+                case_insensitive,
+                tsconfig_path,
+                diagnostics,
+            )?;
             Ok(Some(set))
         }
         (None, Some(_)) => Ok(None),
@@ -760,8 +767,15 @@ fn compile_exclude_matchers(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(Option<GlobSet>, Vec<Utf8PathBuf>)> {
     if let Some(entries) = &tsconfig.exclude {
-        let set =
-            compile_pattern_list(entries, directory, symlink_remap, case_insensitive, tsconfig_path, diagnostics)?;
+        let set = compile_pattern_list(
+            entries,
+            PatternUsage::Exclude,
+            directory,
+            symlink_remap,
+            case_insensitive,
+            tsconfig_path,
+            diagnostics,
+        )?;
         Ok((Some(set), Vec::new()))
     } else {
         let mut default_dirs = Vec::new();
@@ -777,8 +791,17 @@ fn compile_exclude_matchers(
     }
 }
 
+/// Which tsconfig list a pattern comes from; the two treat a pattern's final segment differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PatternUsage {
+    Include,
+    Exclude,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compile_pattern_list(
     entries: &[PathBuf],
+    usage: PatternUsage,
     base_dir: &Utf8Path,
     symlink_remap: Option<&SymlinkRemap>,
     case_insensitive: bool,
@@ -789,7 +812,7 @@ fn compile_pattern_list(
     for entry in entries {
         let utf8 = normalize_lexical(&into_utf8_path(entry.clone())?);
         let mapped = remap_canonical_to_logical(&utf8, symlink_remap);
-        for pattern in expand_tsconfig_pattern(&mapped, base_dir) {
+        for pattern in expand_tsconfig_pattern(&mapped, usage, base_dir) {
             match GlobBuilder::new(&pattern)
                 .literal_separator(true)
                 .backslash_escape(true)
@@ -813,7 +836,7 @@ fn compile_pattern_list(
     builder.build().map_err(|err| FirkinError::TsconfigLoad { path: tsconfig_path.to_owned(), reason: err.to_string() })
 }
 
-fn expand_tsconfig_pattern(entry: &Utf8Path, base_dir: &Utf8Path) -> Vec<String> {
+fn expand_tsconfig_pattern(entry: &Utf8Path, usage: PatternUsage, base_dir: &Utf8Path) -> Vec<String> {
     let raw = entry.as_str();
     let trimmed = if raw == "/" { "/" } else { raw.trim_end_matches('/') };
     let escaped = escape_tsconfig_entry(trimmed, base_dir);
@@ -825,9 +848,14 @@ fn expand_tsconfig_pattern(entry: &Utf8Path, base_dir: &Utf8Path) -> Vec<String>
     let last_segment = trimmed.rsplit('/').next().unwrap_or(trimmed);
     let mut patterns = vec![escaped.clone()];
 
-    // TypeScript appends `/**` to any pattern whose final segment is not `**` and does not end
-    // in a known TS/JS extension (covering literal directories, `packages/*`, and `**/.generated`).
-    if !last_segment.is_empty() && last_segment != "**" && !has_known_ts_js_extension(last_segment) {
+    // tsc reads an include entry as a directory only when its final segment has no `.`, `*` or `?`, so `src/*`
+    // matches direct children only. An exclude entry also excludes everything beneath whatever it matches,
+    // covering literal directories, `packages/*` and `**/.generated`.
+    let implies_directory = match usage {
+        PatternUsage::Include => !last_segment.contains(['.', '*', '?']),
+        PatternUsage::Exclude => last_segment != "**" && !has_known_ts_js_extension(last_segment),
+    };
+    if !last_segment.is_empty() && implies_directory {
         patterns.push(format!("{escaped}/**"));
     }
 

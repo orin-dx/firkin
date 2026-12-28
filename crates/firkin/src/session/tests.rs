@@ -215,7 +215,7 @@ fn symlinked_tsconfig_anchors_relative_include_to_project_dir() {
 }
 
 #[test]
-fn peer_barrel_imports_stay_info_when_acyclic_and_escalate_when_cyclic() {
+fn runtime_peer_barrel_import_reports_error_under_cycles_error() {
     let dir = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
     std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
@@ -230,22 +230,10 @@ fn peer_barrel_imports_stay_info_when_acyclic_and_escalate_when_cyclic() {
         .unwrap();
 
     let session = Session::new();
-    let acyclic = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
-    let index_entry = acyclic.entries.iter().find(|e| e.name == "index").unwrap();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    let index_entry = plan.entries.iter().find(|e| e.name == "index").unwrap();
     let peer_diag = index_entry.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
-    assert_eq!(peer_diag.level, DiagnosticLevel::Info);
-
-    // Introduce a reverse runtime import from hooks back to root barrel -> mutual cycle escalates to Error.
-    std::fs::write(
-        root.join("src/hooks/useThing.ts"),
-        "import { App } from \"../index\";\nexport const useThing = () => App;\n",
-    )
-    .unwrap();
-    let cyclic = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
-    for entry in &cyclic.entries {
-        let diag = entry.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
-        assert_eq!(diag.level, DiagnosticLevel::Error);
-    }
+    assert_eq!(peer_diag.level, DiagnosticLevel::Error);
 }
 
 #[test]

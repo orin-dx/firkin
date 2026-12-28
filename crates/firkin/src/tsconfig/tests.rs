@@ -402,7 +402,7 @@ fn build_resolver_supports_extension_alias_and_tsconfig_paths() {
 }
 
 #[test]
-fn expand_pattern_escapes_bracket_and_brace_dirs_and_expands_wildcard_dirs() {
+fn include_wildcard_last_segment_matches_direct_children_only() {
     let (_tmp, root) = temp_dir();
     let app_dir = root.join("apps/[id]/{tenant}");
     let tsconfig = app_dir.join("tsconfig.json");
@@ -415,10 +415,19 @@ fn expand_pattern_escapes_bracket_and_brace_dirs_and_expands_wildcard_dirs() {
     );
 
     let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
-    assert!(loaded.includes_file(&app_dir.join("packages/core/src/index.ts")));
-    assert!(loaded.includes_file(&app_dir.join("src/generated/v1/schema.ts")));
-    assert!(loaded.includes_file(&app_dir.join("deep/.generated/types.ts")));
-    assert!(!loaded.includes_file(&app_dir.join("packages/ignored/sub/drop.ts")));
+    let included = |rel: &str| loaded.includes_file(&app_dir.join(rel));
+    assert_eq!(
+        [
+            "packages/top.ts",
+            "packages/core/src/index.ts",
+            "src/generated/schema.ts",
+            "src/generated/v1/schema.ts",
+            "deep/.generated/types.ts",
+            "packages/ignored/drop.ts",
+        ]
+        .map(included),
+        [true, false, true, false, false, false]
+    );
 }
 
 #[test]

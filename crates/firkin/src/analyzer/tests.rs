@@ -874,7 +874,7 @@ export const MergedNs = { a: 1 };
 }
 
 #[test]
-fn catches_transitive_star_barrel_imports_and_distinguishes_peer_barrels() {
+fn runtime_imports_of_own_and_peer_barrels_report_at_configured_severity() {
     let dir = FixtureDir::new();
     let _own_barrel = dir.write("src/index.ts", "");
     let _peer_barrel = dir.write("src/hooks/index.ts", "export const useHook = 1;\n");
@@ -903,7 +903,7 @@ fn catches_transitive_star_barrel_imports_and_distinguishes_peer_barrels() {
     assert_eq!(out.diagnostics.len(), 2);
 
     let peer_diag = out.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
-    assert_eq!(peer_diag.level, DiagnosticLevel::Info);
+    assert_eq!(peer_diag.level, DiagnosticLevel::Error);
     assert_eq!(peer_diag.file, Some(Utf8PathBuf::from("src/consumer.ts")));
 
     let self_diag = out.diagnostics.iter().find(|d| d.code == "cycle.barrel-self-import").unwrap();
@@ -1016,4 +1016,74 @@ fn parse_cache_invalidates_when_shadowing_star_file_is_created() {
 
     let second = analyze_files(&[facade], &ctx);
     assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+}
+
+#[test]
+fn star_export_into_peer_barrel_follows_peer_exports() {
+    let dir = FixtureDir::new();
+    let own = dir.root.join("src/index.ts");
+    let peer = dir.root.join("src/icons/index.ts");
+    drop(dir.write("src/icons/star.ts", "export const Star = 1;\n"));
+    drop(dir.write("src/icons/index.ts", "export { Star } from \"./star\";\n"));
+    let ui = dir.write("src/ui.ts", "export * from \"./icons\";\nexport const Live = 1;\n");
+
+    let barrel_targets = vec![own.clone(), peer];
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        own_barrel: Some(&own),
+        barrel_targets: &barrel_targets,
+        resolver: Some(&resolver),
+        ..default_ctx(&cache, &dir.root)
+    };
+
+    let first = analyze_files(std::slice::from_ref(&ui), &ctx);
+    assert_eq!(first.files[0].exports, vec![export("Live", ExportKind::Value), export("Star", ExportKind::Value)]);
+    let peer_diag = first.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
+    assert_eq!(peer_diag.level, DiagnosticLevel::Warn);
+
+    // Following a peer barrel is cacheable: an unchanged second pass parses nothing.
+    let parsed_after_first = cache.stats().0;
+    let second = analyze_files(&[ui], &ctx);
+    assert_eq!(second, first);
+    assert_eq!(cache.stats(), (parsed_after_first, 1));
+}
+
+#[test]
+fn type_only_peer_barrel_import_reports_info() {
+    let dir = FixtureDir::new();
+    let own = dir.root.join("src/index.ts");
+    let peer = dir.root.join("src/hooks/index.ts");
+    drop(dir.write("src/hooks/index.ts", "export type Hook = number;\n"));
+    let user = dir.write("src/user.ts", "import type { Hook } from \"./hooks\";\nexport type User = Hook;\n");
+
+    let barrel_targets = vec![own.clone(), peer];
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        cycle_policy: CyclePolicy::Error,
+        own_barrel: Some(&own),
+        barrel_targets: &barrel_targets,
+        resolver: Some(&resolver),
+        ..default_ctx(&cache, &dir.root)
+    };
+
+    let out = analyze_files(&[user], &ctx);
+    let levels: Vec<_> = out.diagnostics.iter().map(|d| (d.code.as_str(), d.level)).collect();
+    assert_eq!(levels, vec![("cycle.peer-barrel-import", DiagnosticLevel::Info)]);
+}
+
+#[test]
+fn parse_cache_keeps_every_file_across_unchanged_passes() {
+    const FILES: usize = 5_000;
+    let dir = FixtureDir::new();
+    let files: Vec<_> =
+        (0..FILES).map(|i| dir.write(&format!("src/m{i}.ts"), &format!("export const M{i} = 1;\n"))).collect();
+
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    drop(analyze_files(&files, &ctx));
+    assert_eq!(cache.stats(), (FILES, 0));
+    drop(analyze_files(&files, &ctx));
+    assert_eq!(cache.stats(), (FILES, FILES));
 }
