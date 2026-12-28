@@ -1,0 +1,129 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZB2QAHX701ZKF6CAFWVASQ",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T22:07:22.380087Z",
+  "branch": "feat/plugins-bundlers-ci-and-docs",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/firkin/src/watch/tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "b1041f6d63f1",
+  "previous_checkpoint_id": "01MAZARV49QVATPT81PX7XRH16",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 12665,
+    "cache_read_tokens": 2566240,
+    "output_tokens": 4428,
+    "api_call_count": 10
+  },
+  "session_token_usage": {
+    "input_tokens": 328,
+    "cache_creation_tokens": 238154,
+    "cache_read_tokens": 27282135,
+    "output_tokens": 67005,
+    "api_call_count": 164
+  },
+  "redaction": {
+    "replacements": 69,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 69,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 6
+  },
+  "summary": {
+    "intent": "Continue work agy left on the firkin repo after hitting usage limits: fix four open Entire findings on trail 603 (PR #11) with regression tests, move to the latest TypeScript, land agy's stacked branch, and get CI green, keeping things simple and not over-engineered.",
+    "outcome": "All four findings were fixed, tested and resolved (8f4464d), TypeScript moved to 7.1.2, PR #11 merged, agy's branch was merged forward and opened as PR #12 via trail 612, and dependabot PR #1 was fixed. PR #12 still had CI failures: the Node job was fixed by dropping `--bin firkin`, and a flaky watch test fix was pushed last, with CI results pending.",
+    "learnings": {
+      "repo": [
+        "`just ci` does not cover the Node job, MSRV, or Linux runners, so it can pass locally while GitHub CI fails. Check the actual CI log before declaring green.",
+        "The lockfile-pinned TypeScript is the tsc oracle for oracle tests. It must be on PATH (`packages/firkin/node_modules/.bin`) with `CI=1`, otherwise the oracle tests are skipped or fail.",
+        "Coverage gate is 90% lines. Removing covered code, such as the escalation function, can drop it just under (89.90%), and folding the duplicated stale-resolution retry path restored it.",
+        "`check-drift` requires the Callisto action pins in workflows to match `.prototools`. Dependabot follows Callisto's main branch rather than releases, so it moved the pins to an unreleased commit and broke the check. Fixed by ignoring `orin-dx/callisto*` in dependabot.yml.",
+        "PRs are opened through `entire trail create` (not `gh pr create`), which opens a draft PR automatically.",
+        "Sandbox blocks FSEvents (the file watcher test) and `~/.gnupg` (commit signing), so `just ci` and commits must run outside the sandbox.",
+        "In ci.yml, `cargo build -p firkin --bin firkin -p firkin-napi` applies `--bin` to both packages, so the napi cdylib is never built. Drop `--bin firkin`.",
+        "tsc include semantics: an include entry is a directory only if its last segment has no `.`, `*` or `?`; exclude keeps the old rule (append `/**` unless `**` or a known TS/JS extension).",
+        "Caliper and michi call `just` recipes from CI (`test-ts`, `test-napi`), pin node and pnpm in `.prototools`, use `orin-dx/actions` setup actions, and register JS packages as moon projects. Firkin drifts from this."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 584,
+          "end_line": 590,
+          "finding": "The `export *` zombie guard skipped every barrel in norm_barrels, dropping peer-entry exports. It now skips only the entry's own barrel via `is_own_barrel`, and peer barrels are followed and cacheable."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 1337,
+          "end_line": 1370,
+          "finding": "check_barrel_self_imports now reports runtime own and peer barrel imports at the configured cycles severity and only `import type` at Info, matching spec 04. The session-level `escalate_cyclic_peer_barrel_imports` was removed."
+        },
+        {
+          "path": "crates/firkin/src/tsconfig/mod.rs",
+          "line": 826,
+          "end_line": 833,
+          "finding": "`expand_tsconfig_pattern` now takes a `PatternUsage` (Include or Exclude) so include globs like `src/*` match only direct children, as tsc does."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 166,
+          "end_line": 175,
+          "finding": "The 4096-entry ParseCache cap with half-map hash-order eviction was removed. The cache is now unbounded, one entry per file path, as spec 02's process-lifetime cache describes."
+        },
+        {
+          "path": "crates/firkin/tests/cli.rs",
+          "line": 1085,
+          "end_line": 1145,
+          "finding": "The watch subprocess test raced because it wrote a file as soon as the initial barrel existed, before the watcher registered. It now waits for the first stdout report."
+        },
+        {
+          "path": "crates/firkin/src/watch/tests.rs",
+          "line": 270,
+          "end_line": 380,
+          "finding": "The atomic-save test's `remove_dir_all(src)` could race with the watcher rewriting the barrel, so it now retries removal inside `wait_until`."
+        }
+      ],
+      "workflow": [
+        "Check the real CI failure log (`gh api --allow-escape-sequences .../jobs/<id>/logs`) rather than assuming local `just ci` equals CI.",
+        "zsh does not word-split `$R`-style variables holding flags, so use a shell function or inline the flags.",
+        "When two diverged branches conflict on code one side deleted, take the deletion and verify only the intended functions were cut.",
+        "The user prefers alignment with existing sibling projects and minimal changes, and pushed back when extra justfile recipes were over-engineered."
+      ]
+    },
+    "friction": [
+      "Entire resolve calls reported success but `finding list` showed every count at 0 afterwards, probably because the list is scoped to the new head.",
+      "The pinned tsc was 5.9.3 while the finding and AGENTS.md cited 7.1.2, so finding 3 was first verified against the wrong version.",
+      "Sandbox restrictions (commit signing, FSEvents) forced running CI and commits outside the sandbox.",
+      "The `$R` flag variable failed under zsh and the resolve command had to be rerun.",
+      "My own `just ci` passed while PR #12's Node job and the Test/ubuntu job failed on GitHub, requiring two extra fix rounds.",
+      "I added `node` and `msrv` justfile recipes that the user called over-engineering, and they had to be reverted.",
+      "Flaky watch tests from agy's refactor surfaced one after another (subprocess race, then the remove_dir_all race).",
+      "Dependabot would stop rebasing PR #1 after my manual commit on its branch."
+    ],
+    "open_items": [
+      "PR #12 (draft, trail 612) still needs CI to go green after the Node fix `f080609` and the watch test retry fix, then needs marking ready and merging.",
+      "Merge dependabot PR #1 once Entire Gates passes, then release PR #10 (v0.1.0), which should wait until #12 lands.",
+      "Alignment PR for tooling: add `test-ts` and `test-napi` recipes and call them from CI, pin node and pnpm in `.prototools` and use the shared `orin-dx/actions` setup, and register `packages/firkin` with a `moon.yml`.",
+      "Check `docs/spec/10-implementation-plan.md` for the next open milestones.",
+      "Not run: tsc oracle against the finding's original claims on 7.1.2 for the first commit, `scripts/test-pack-install.mjs` in GitHub CI, and the Linux and Intel-Mac runners locally.",
+      "Regression tests were not verified to fail against the old code by reverting the fixes.",
+      "The unbounded parse cache grows with distinct files seen, including deleted ones."
+    ]
+  }
+}
