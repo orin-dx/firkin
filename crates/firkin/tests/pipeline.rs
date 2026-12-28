@@ -1,0 +1,352 @@
+//! End-to-end integration tests for the firkin pipeline, tsconfig engine, cycles, monorepo, and CLI.
+
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use firkin::config::CliOverrides;
+use firkin::error::FirkinError;
+use firkin::session::Session;
+use firkin::types::{CyclePolicy, DiagnosticLevel, ResolvedExtension, TypeFormat};
+use firkin::workspace::{discover_projects, should_auto_workspace};
+use tempfile::TempDir;
+
+fn write(root: &Utf8Path, rel: &str, content: &str) {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, content).unwrap();
+}
+
+fn temp_root() -> (TempDir, Utf8PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    (dir, root)
+}
+
+#[test]
+fn simple_package_declaration_and_modifier_formats() {
+    let (_dir, root) = temp_root();
+    write(&root, "src/button.ts", "export function Button() { return 1; }\n");
+    write(&root, "src/types.ts", "export interface ButtonProps { label: string }\nexport type ButtonSlots = 'root';\n");
+    write(&root, "src/utils.ts", "export const clamp = (n: number) => n;\n");
+
+    let session = Session::new();
+    let no_header = CliOverrides { header: Some(false), ..CliOverrides::default() };
+    let plan = session.plan_project(&root, None, None, &no_header).unwrap();
+    assert_eq!(plan.entries.len(), 1);
+    assert_eq!(
+        plan.entries[0].content,
+        "export { Button } from \"./button\";\n\
+         export type { ButtonProps, ButtonSlots } from \"./types\";\n\
+         export { clamp } from \"./utils\";\n"
+    );
+
+    let modifier =
+        CliOverrides { type_format: Some(TypeFormat::Modifier), header: Some(false), ..CliOverrides::default() };
+    let plan_mod = session.plan_project(&root, None, None, &modifier).unwrap();
+    assert_eq!(
+        plan_mod.entries[0].content,
+        "export { Button } from \"./button\";\n\
+         export { type ButtonProps, type ButtonSlots } from \"./types\";\n\
+         export { clamp } from \"./utils\";\n"
+    );
+}
+
+#[test]
+fn mixed_exports_overloads_destructured_and_merging() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "src/component.ts",
+        "export interface Comp { id: string }\n\
+         export const Comp = { id: 'x' };\n\
+         export interface CompProps { active?: boolean }\n\
+         export enum Size { Sm, Md }\n",
+    );
+    write(
+        &root,
+        "src/overloads.ts",
+        "export function parse(a: string): string;\n\
+         export function parse(a: number): number;\n\
+         export function parse(a: string | number) { return a; }\n\
+         export const { alpha, beta: renamed } = { alpha: 1, beta: 2 };\n",
+    );
+
+    let session = Session::new();
+    let cli = CliOverrides { header: Some(false), ..CliOverrides::default() };
+    let plan = session.plan_project(&root, None, None, &cli).unwrap();
+    assert_eq!(
+        plan.entries[0].content,
+        "export { Comp, Size } from \"./component\";\n\
+         export type { CompProps } from \"./component\";\n\
+         export { alpha, parse, renamed } from \"./overloads\";\n"
+    );
+}
+
+#[test]
+fn nodenext_esm_and_directory_modules_emit_js_extensions() {
+    let (_dir, root) = temp_root();
+    write(&root, "package.json", r#"{ "name": "esm-lib", "type": "module" }"#);
+    write(&root, "tsconfig.json", r#"{ "compilerOptions": { "moduleResolution": "nodenext", "module": "nodenext" } }"#);
+    write(&root, "firkin.toml", "header = false\n\n[entry.index]\ndepth = \"directory-modules\"\n");
+    write(&root, "src/button.ts", "export const Button = 1;\n");
+    write(&root, "src/icons/payments/index.tsx", "export const PaypalIcon = 1;\n");
+    write(&root, "src/icons/payments/internal.ts", "export const Hidden = 2;\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    assert_eq!(plan.settings.specifier_extension.value, ResolvedExtension::Js);
+    assert_eq!(
+        plan.entries[0].content,
+        "export { Button } from \"./button.js\";\n\
+         export { PaypalIcon } from \"./icons/payments/index.js\";\n"
+    );
+}
+
+#[test]
+fn tsconfig_strip_internal_and_include_exclude_are_honored() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": { "stripInternal": true, "outDir": "dist" },
+            "include": ["src/**/*"],
+            "exclude": ["src/excluded/**"]
+        }"#,
+    );
+    write(&root, "src/api.ts", "export const PublicApi = 1;\n/** @internal */\nexport const SecretApi = 2;\n");
+    write(&root, "src/excluded/skip.ts", "export const SkipMe = 3;\n");
+    write(&root, "dist/api.ts", "export const Built = 4;\n");
+
+    let session = Session::new();
+    let cli = CliOverrides { header: Some(false), ..CliOverrides::default() };
+    let plan = session.plan_project(&root, None, None, &cli).unwrap();
+    assert!(plan.settings.strip_internal.value);
+    assert_eq!(plan.entries[0].content, "export { PublicApi } from \"./api\";\n");
+
+    // Explicit CLI override disables strip_internal.
+    let cli_override = CliOverrides { strip_internal: Some(false), header: Some(false), ..CliOverrides::default() };
+    let plan2 = session.plan_project(&root, None, None, &cli_override).unwrap();
+    assert_eq!(plan2.entries[0].content, "export { PublicApi, SecretApi } from \"./api\";\n");
+}
+
+#[test]
+fn peer_boundaries_are_path_rooted_and_skip_still_blocks() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "firkin.toml",
+        "header = false\nskip = [\"hooks\"]\n\n[entries]\nindex = \"src/index.ts\"\nhooks = \"src/hooks/index.ts\"\n",
+    );
+    write(&root, "src/hooks/useAuth.ts", "export const useAuth = 1;\n");
+    write(&root, "src/utils/hooks/legacy.ts", "export const legacyHook = 2;\n");
+    write(&root, "src/root.ts", "export const rootVal = 3;\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    assert_eq!(plan.entries.len(), 1);
+    assert_eq!(plan.entries[0].name, "index");
+    assert_eq!(
+        plan.entries[0].content,
+        "export { rootVal } from \"./root\";\n\
+         export { legacyHook } from \"./utils/hooks/legacy\";\n"
+    );
+}
+
+#[test]
+fn cycle_diagnostics_report_export_star_and_barrel_self_import() {
+    let (_dir, root) = temp_root();
+    write(&root, "src/a.ts", "export const A = 1;\nexport * from \"./b\";\n");
+    write(&root, "src/b.ts", "export const B = 2;\nexport * from \"./a\";\n");
+    write(&root, "src/button.ts", "import { A } from \"./index\";\nexport const Button = A;\n");
+    write(&root, "src/typed.ts", "import type { A } from \"./index\";\nexport type T = typeof A;\n");
+    write(&root, "src/index.ts", "// Generated by firkin. Do not edit.\n");
+
+    let session = Session::new();
+    let cli = CliOverrides { cycles: Some(CyclePolicy::Error), ..CliOverrides::default() };
+    let plan = session.plan_project(&root, None, None, &cli).unwrap();
+    let diags = &plan.entries[0].diagnostics;
+
+    assert!(
+        diags.iter().any(|d| d.code == "cycle.export-star" && d.level == DiagnosticLevel::Error),
+        "expected error cycle.export-star, got: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d.code == "cycle.barrel-self-import"
+                && d.level == DiagnosticLevel::Error
+                && d.file.as_deref().and_then(Utf8Path::file_name) == Some("button.ts")
+        }),
+        "expected runtime barrel self-import error, got: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d.code == "cycle.barrel-self-import"
+                && d.level == DiagnosticLevel::Info
+                && d.file.as_deref().and_then(Utf8Path::file_name) == Some("typed.ts")
+        }),
+        "expected type-only barrel self-import info, got: {diags:?}"
+    );
+}
+
+#[test]
+fn safe_overwrite_guard_protects_handwritten_index_unless_forced() {
+    let (_dir, root) = temp_root();
+    write(&root, "src/a.ts", "export const A = 1;\n");
+    write(&root, "src/index.ts", "export function customBoot() { return 42; }\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+
+    let err = session.generate_project(&plan, false).unwrap_err();
+    assert!(matches!(err, FirkinError::NonBarrelTarget { .. }));
+
+    let ok = session.generate_project(&plan, true).unwrap();
+    assert_eq!(ok.len(), 1);
+    assert!(ok[0].changed);
+}
+
+#[test]
+fn generate_then_verify_roundtrip_and_stale_diff() {
+    let (_dir, root) = temp_root();
+    write(&root, "src/a.ts", "export const Alpha = 1;\n");
+    write(&root, "src/b.ts", "export const Beta = 2;\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    let generated = session.generate_project(&plan, false).unwrap();
+    assert!(generated[0].changed);
+
+    // Second generate writes nothing.
+    let generated2 = session.generate_project(&plan, false).unwrap();
+    assert!(!generated2[0].changed);
+
+    // Verify is in sync.
+    let verified = session.verify_project(&plan).unwrap();
+    assert!(verified[0].in_sync);
+
+    // Mutate barrel on disk and verify catches exact missing and extra exports.
+    write(&root, "src/index.ts", "// Generated by firkin. Do not edit.\nexport { Alpha, OldThing } from \"./a\";\n");
+    let stale = session.verify_project(&plan).unwrap();
+    assert!(!stale[0].in_sync);
+    assert_eq!(stale[0].missing_exports, vec!["Beta".to_owned()]);
+    assert_eq!(stale[0].extra_exports, vec!["OldThing".to_owned()]);
+}
+
+#[test]
+fn monorepo_workspace_runs_in_one_session_and_auto_detects_root() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(&root, "firkin.toml", "[defaults]\nheader = false\n");
+
+    for pkg in ["alpha", "beta", "gamma"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}");
+        write(&root, &format!("packages/{pkg}/src/thing.ts"), &format!("export const {pkg}Thing = 1;\n"));
+    }
+
+    assert!(should_auto_workspace(&root).is_some());
+    let discovered = discover_projects(&root, true).unwrap();
+    assert_eq!(discovered.projects.len(), 3);
+
+    let session = Session::new();
+    let plans = session.plan_workspace(&discovered.projects, None, &CliOverrides::default()).unwrap();
+    assert_eq!(plans.len(), 3);
+    assert!(plans[0].project_root < plans[1].project_root);
+    assert!(plans[1].project_root < plans[2].project_root);
+
+    // Second pass hits the shared Session parse cache.
+    let before = session.stats();
+    let _plans2 = session.plan_workspace(&discovered.projects, None, &CliOverrides::default()).unwrap();
+    let after = session.stats();
+    assert!(after.cache_hits > before.cache_hits);
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_schema_and_init_yes_work_end_to_end() {
+    let (_dir, root) = temp_root();
+    write(&root, "package.json", r#"{ "name": "demo", "type": "module" }"#);
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "moduleResolution": "nodenext", "stripInternal": true } }"#,
+    );
+    write(&root, "src/a.ts", "export const A = 1;\n");
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let cli =
+        firkin::cli::Cli { command: Some(firkin::cli::Command::Schema), common: default_common(Some(root.clone())) };
+    let code = firkin::cli::execute(cli, &mut out, &mut err);
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    let schema_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert!(schema_json.is_object());
+
+    out.clear();
+    err.clear();
+    let init_cli = firkin::cli::Cli {
+        command: Some(firkin::cli::Command::Init { yes: true }),
+        common: default_common(Some(root.clone())),
+    };
+    let code = firkin::cli::execute(init_cli, &mut out, &mut err);
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    assert!(root.join("firkin.toml").exists());
+
+    // Generated firkin.toml parses cleanly.
+    let parsed = firkin::config::load_firkin_toml(&root.join("firkin.toml")).unwrap();
+    assert!(parsed.is_some());
+}
+
+#[cfg(feature = "cli")]
+fn default_common(cwd: Option<Utf8PathBuf>) -> firkin::cli::CommonArgs {
+    firkin::cli::CommonArgs {
+        cwd,
+        workspace: false,
+        root: None,
+        config: None,
+        tsconfig: None,
+        entries: Vec::new(),
+        skip: Vec::new(),
+        type_format: None,
+        strip_internal: false,
+        no_strip_internal: false,
+        specifier_extension: None,
+        cycles: None,
+        header: false,
+        no_header: false,
+        force: false,
+        format: "text".to_owned(),
+        verbose: false,
+        quiet: false,
+        limit: 50,
+    }
+}
+
+#[test]
+fn cli_entry_override_adds_entry_and_rejects_escape() {
+    let (_dir, root) = temp_root();
+    write(&root, "src/server/handler.ts", "export const handle = 1;\n");
+
+    let mut entries = BTreeMap::new();
+    entries.insert("server".to_owned(), "src/server/index.ts".to_owned());
+    let cli = CliOverrides { entries, header: Some(false), ..CliOverrides::default() };
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &cli).unwrap();
+    assert_eq!(plan.entries[0].name, "server");
+    assert_eq!(plan.entries[0].content, "export { handle } from \"./handler\";\n");
+
+    let mut bad_entries = BTreeMap::new();
+    bad_entries.insert("escape".to_owned(), "../outside.ts".to_owned());
+    let bad_cli = CliOverrides { entries: bad_entries, ..CliOverrides::default() };
+    let err = session.plan_project(&root, None, None, &bad_cli).unwrap_err();
+    assert!(matches!(err, FirkinError::EntryPathEscapesRoot { .. }));
+}

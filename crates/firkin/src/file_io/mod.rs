@@ -202,5 +202,72 @@ pub fn canonicalize_utf8(path: &Utf8Path) -> Result<Utf8PathBuf, crate::error::F
     into_utf8_path(canon)
 }
 
+/// Canonicalizes `path` when it exists, or canonicalizes its deepest existing ancestor and
+/// re-appends the remaining normalized suffix (handling symlinks such as `/var` -> `/private/var`
+/// even when multiple trailing path segments do not yet exist).
+#[must_use]
+pub fn canonicalize_best_effort(path: &Utf8Path) -> Utf8PathBuf {
+    let cleaned = crate::config::normalize_lexical(path);
+    if let Ok(canon) = canonicalize_utf8(&cleaned) {
+        return canon;
+    }
+
+    let mut suffix = Vec::new();
+    let mut cursor = cleaned.as_path();
+    while let Some(name) = cursor.file_name() {
+        suffix.push(name.to_owned());
+        let Some(parent) = cursor.parent().filter(|p| !p.as_str().is_empty()) else {
+            break;
+        };
+        if let Ok(mut canon) = canonicalize_utf8(parent) {
+            for part in suffix.iter().rev() {
+                canon.push(part);
+            }
+            return canon;
+        }
+        cursor = parent;
+    }
+
+    cleaned
+}
+
+/// Resolves `path` to an absolute canonical path when possible, joining relative paths
+/// against the current working directory and canonicalizing the deepest existing ancestor.
+pub fn resolve_path(path: &Utf8Path) -> Result<Utf8PathBuf, crate::error::FirkinError> {
+    let abs = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        let cur = std::env::current_dir().map_err(|e| FileIoError::new(FileIoOp::Read, ".", e))?;
+        into_utf8_path(cur)?.join(path)
+    };
+    Ok(canonicalize_best_effort(&abs))
+}
+
+/// Normalizes a user-supplied file query relative to `project_root`.
+///
+/// Resolves `.` and `..` segments and canonicalizes symlinked ancestors (such as `/var` vs
+/// `/private/var` on macOS) so queries match canonicalized project file decisions.
+#[must_use]
+pub fn normalize_project_relative(project_root: &Utf8Path, query: &Utf8Path) -> Utf8PathBuf {
+    let root = canonicalize_best_effort(project_root);
+    let candidate = if query.is_absolute() { query.to_owned() } else { root.join(query) };
+    let resolved = canonicalize_best_effort(&candidate);
+
+    if let Ok(rel) = resolved.strip_prefix(&root) {
+        return rel.to_owned();
+    }
+    crate::config::normalize_lexical(query)
+}
+
+/// Formats `path` relative to `base` for display, returning `"."` when `path == base`.
+#[must_use]
+pub fn rel_display(path: &Utf8Path, base: &Utf8Path) -> String {
+    match path.strip_prefix(base) {
+        Ok(rel) if rel.as_str().is_empty() => ".".to_owned(),
+        Ok(rel) => rel.as_str().to_owned(),
+        Err(_) => path.as_str().to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests;

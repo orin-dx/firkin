@@ -15,11 +15,21 @@ publish = false
 
 [features]
 default = ["cli"]
-cli = ["dep:miette"]
+cli = ["dep:clap", "dep:dialoguer", "dep:miette"]
 
 [lib]
 name = "firkin"
 path = "src/lib.rs"
+
+[[bin]]
+name = "firkin"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "frk"
+path = "src/bin/frk.rs"
+required-features = ["cli"]
 
 [[bench]]
 name = "pipeline"
@@ -31,6 +41,8 @@ camino.workspace = true
 globset.workspace = true
 ignore.workspace = true
 json-strip-comments.workspace = true
+michi.workspace = true
+notify.workspace = true
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_parser.workspace = true
@@ -47,10 +59,13 @@ tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
+clap = { workspace = true, optional = true }
+dialoguer = { workspace = true, optional = true }
 miette = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true
+insta.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
 
