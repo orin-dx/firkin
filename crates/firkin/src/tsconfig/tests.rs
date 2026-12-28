@@ -400,3 +400,125 @@ fn build_resolver_supports_extension_alias_and_tsconfig_paths() {
     let resolved_alias = resolver.resolve(root.as_std_path(), "@/utils").unwrap();
     assert_eq!(fs::canonicalize(resolved_alias.path()).unwrap(), fs::canonicalize(target.as_std_path()).unwrap());
 }
+
+#[test]
+fn expand_pattern_escapes_bracket_and_brace_dirs_and_expands_wildcard_dirs() {
+    let (_tmp, root) = temp_dir();
+    let app_dir = root.join("apps/[id]/{tenant}");
+    let tsconfig = app_dir.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "include": ["packages/*", "src/generated/*", "**/.generated"],
+            "exclude": ["packages/ignored/*"]
+        }"#,
+    );
+
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    assert!(loaded.includes_file(&app_dir.join("packages/core/src/index.ts")));
+    assert!(loaded.includes_file(&app_dir.join("src/generated/v1/schema.ts")));
+    assert!(loaded.includes_file(&app_dir.join("deep/.generated/types.ts")));
+    assert!(!loaded.includes_file(&app_dir.join("packages/ignored/sub/drop.ts")));
+}
+
+#[test]
+fn transitive_null_clear_propagates_through_extends_array() {
+    let (_tmp, root) = temp_dir();
+    write(&root.join("tsconfig.first.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    write(&root.join("tsconfig.clear.json"), r#"{ "compilerOptions": { "stripInternal": null } }"#);
+    write(&root.join("tsconfig.mid.json"), r#"{ "extends": "./tsconfig.clear.json" }"#);
+    let child = root.join("tsconfig.json");
+    write(&child, r#"{ "extends": ["./tsconfig.first.json", "./tsconfig.mid.json"] }"#);
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert_eq!(loaded.strip_internal, None);
+}
+
+#[test]
+fn invalid_extended_tsconfig_emits_diagnostic_instead_of_silently_ignoring() {
+    let (_tmp, root) = temp_dir();
+    write(&root.join("tsconfig.broken.json"), "{ not valid json");
+    let child = root.join("tsconfig.json");
+    write(&child, r#"{ "extends": "./tsconfig.broken.json" }"#);
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert!(
+        loaded.diagnostics.iter().any(|d| d.level == DiagnosticLevel::Warn && d.code == "tsconfig.diagnostic"),
+        "expected tsconfig.diagnostic warning for broken extended config, got: {:?}",
+        loaded.diagnostics
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_extends_array_resolves_precedence() {
+    use std::os::unix::fs::symlink;
+
+    let (_tmp, root) = temp_dir();
+    let real_second = root.join("shared/second.json");
+    write(&root.join("tsconfig.first.json"), r#"{ "compilerOptions": { "stripInternal": false } }"#);
+    write(&real_second, r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    symlink(&real_second, root.join("tsconfig.link.json")).unwrap();
+
+    let child = root.join("tsconfig.json");
+    write(&child, r#"{ "extends": ["./tsconfig.first.json", "./tsconfig.link.json"] }"#);
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert_eq!(loaded.strip_internal, Some(true));
+}
+
+#[test]
+fn node18_and_node20_resolve_js_extensions_under_esm() {
+    let (_tmp, root) = temp_dir();
+    for mr in ["node18", "Node20"] {
+        let p = root.join(format!("tsconfig.{mr}.json"));
+        write(&p, &format!(r#"{{ "compilerOptions": {{ "moduleResolution": "{mr}" }} }}"#));
+        let (loaded, _) = load_tsconfig(&p).unwrap();
+        assert_eq!(loaded.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
+        assert_eq!(loaded.resolve_specifier_extension(None).0, ResolvedExtension::None);
+    }
+    for m in ["node18", "node20"] {
+        let p = root.join(format!("tsconfig.mod-{m}.json"));
+        write(&p, &format!(r#"{{ "compilerOptions": {{ "module": "{m}" }} }}"#));
+        let (loaded, _) = load_tsconfig(&p).unwrap();
+        assert_eq!(loaded.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
+        assert_eq!(loaded.resolve_specifier_extension(Some("commonjs")).0, ResolvedExtension::None);
+    }
+}
+
+#[test]
+fn captures_referenced_tsconfig_paths() {
+    let (_tmp, root) = temp_dir();
+    let ref_cfg = root.join("packages/shared/tsconfig.json");
+    write(&ref_cfg, r#"{ "compilerOptions": { "composite": true } }"#);
+    let root_cfg = root.join("tsconfig.json");
+    write(&root_cfg, r#"{ "references": [{ "path": "./packages/shared" }] }"#);
+
+    let (loaded, _resolver) = load_tsconfig(&root_cfg).unwrap();
+    let canonical_refs: Vec<Utf8PathBuf> =
+        loaded.referenced_paths.iter().map(|p| crate::file_io::canonicalize_best_effort(p)).collect();
+    assert_eq!(canonical_refs, vec![crate::file_io::canonicalize_best_effort(&ref_cfg)]);
+}
+
+#[test]
+fn case_insensitive_filesystem_matches_mixed_case_files_and_globs() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(
+        &tsconfig,
+        r#"{
+            "compilerOptions": { "outDir": "Dist" },
+            "files": ["src/Explicit.ts"],
+            "include": ["src/**/*"]
+        }"#,
+    );
+    let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
+    if loaded.case_insensitive {
+        assert!(loaded.includes_file(&root.join("SRC/explicit.ts")));
+        assert!(loaded.includes_file(&root.join("SRC/App.ts")));
+        assert!(!loaded.includes_file(&root.join("dist/out.ts")));
+    } else {
+        assert!(loaded.includes_file(&root.join("src/Explicit.ts")));
+        assert!(!loaded.includes_file(&root.join("SRC/App.ts")));
+    }
+}

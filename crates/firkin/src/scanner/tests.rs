@@ -75,7 +75,8 @@ fn depth_mode_shallow_scans_only_direct_files() {
 
     assert_eq!(rel_paths(&result), vec!["alpha.ts", "beta.tsx"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::SelfOutput), Some(&1));
-    assert_eq!(result.excluded_counts.len(), 1);
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::DepthBoundary), Some(&1));
+    assert_eq!(result.excluded_counts.len(), 2);
     assert_eq!(result.diagnostics, Vec::<Diagnostic>::new());
 }
 
@@ -509,9 +510,9 @@ fn peer_boundaries_dedup_and_hidden_files_and_literal_separator_and_diagnostic_s
     assert_eq!(entries[0].peer_excluded_subtrees, vec![RelativePath::new("hooks")]);
     assert_eq!(entries[0].peer_output_paths, vec![src.join("a.ts"), src.join("z.ts")]);
 
-    // Single-star glob must not cross path separators, hidden non-denied paths stay included,
+    // Single-star glob with `/` must not cross path separators, hidden non-denied paths stay included,
     // and multiple invalid-pattern diagnostics are sorted deterministically.
-    let patterns = vec!["[z".to_owned(), "[a".to_owned(), "*.gen.ts".to_owned()];
+    let patterns = vec!["[z".to_owned(), "[a".to_owned(), "src/*.gen.ts".to_owned()];
     let result = scan_entry(&ScanRequest {
         project_root: &root,
         entry: &entries[0],
@@ -524,4 +525,99 @@ fn peer_boundaries_dedup_and_hidden_files_and_literal_separator_and_diagnostic_s
     assert_eq!(result.diagnostics.len(), 2);
     assert_eq!(result.diagnostics[0].fields.get("pattern").map(String::as_str), Some("[a"));
     assert_eq!(result.diagnostics[1].fields.get("pattern").map(String::as_str), Some("[z"));
+}
+
+#[test]
+fn scans_mts_and_cts_files_and_directory_module_indexes() {
+    let (_dir, root) = tempdir_utf8();
+    let src = root.join("src");
+    touch(&src.join("esm.mts"));
+    touch(&src.join("cjs.cts"));
+    touch(&src.join("types.d.mts"));
+    touch(&src.join("legacy.d.cts"));
+    touch(&src.join("mod_mts/index.mts"));
+    touch(&src.join("mod_mts/internal.mts"));
+    touch(&src.join("mod_cts/index.cts"));
+    touch(&src.join("mod_cts/internal.cts"));
+
+    let entry = make_entry("index", src.join("index.ts"), DepthMode::DirectoryModules);
+    let result =
+        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
+            .unwrap();
+
+    assert_eq!(rel_paths(&result), vec!["cjs.cts", "esm.mts", "mod_cts/index.cts", "mod_mts/index.mts"]);
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::DefaultFloor), Some(&2));
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::DepthBoundary), Some(&2));
+}
+
+#[test]
+fn user_exclude_globs_with_slash_match_project_rel_only_not_source_rel() {
+    let (_dir, root) = tempdir_utf8();
+    let src = root.join("src");
+    touch(&src.join("utils/keep.ts"));
+    touch(&src.join("drop/old.ts"));
+
+    let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
+    let patterns = vec!["utils/**".to_owned(), "src/drop/**".to_owned()];
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &patterns,
+        tsconfig_filter: None,
+    })
+    .unwrap();
+
+    assert_eq!(rel_paths(&result), vec!["utils/keep.ts"]);
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::UserExclude), Some(&1));
+}
+
+#[test]
+fn empty_tsconfig_match_emits_info_diagnostic() {
+    let (_dir, root) = tempdir_utf8();
+    let src = root.join("src");
+    touch(&src.join("a.ts"));
+    touch(&src.join("b.ts"));
+
+    let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
+    let reject_all = |_path: &Utf8Path| false;
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: Some(&reject_all),
+    })
+    .unwrap();
+
+    assert_eq!(rel_paths(&result), Vec::<&str>::new());
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::Tsconfig), Some(&2));
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].level, DiagnosticLevel::Info);
+    assert_eq!(result.diagnostics[0].code, "scan.empty-tsconfig-match");
+}
+
+#[cfg(unix)]
+#[test]
+fn scanner_follows_symlinked_files_and_reports_symlink_cycles() {
+    use std::os::unix::fs::symlink;
+
+    let (_dir, root) = tempdir_utf8();
+    let src = root.join("src");
+    let shared = root.join("shared");
+    touch(&shared.join("real.ts"));
+    touch(&src.join("local.ts"));
+    symlink(shared.join("real.ts"), src.join("linked.ts")).unwrap();
+    fs::create_dir_all(src.join("sub")).unwrap();
+    symlink(&src, src.join("sub/loop_back")).unwrap();
+
+    let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
+    let result =
+        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
+            .unwrap();
+
+    assert_eq!(rel_paths(&result), vec!["linked.ts", "local.ts"]);
+    assert!(
+        result.diagnostics.iter().any(|d| d.level == DiagnosticLevel::Warn && d.code == "scan.walk-error"),
+        "expected scan.walk-error for symlink cycle, got: {:?}",
+        result.diagnostics
+    );
 }

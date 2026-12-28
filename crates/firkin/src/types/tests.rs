@@ -68,31 +68,31 @@ fn display_implementations_cover_all_domain_types() {
     assert_eq!(CyclePolicy::Off.to_string(), "off");
 
     let sources = [
-        ValueSource::CliFlag,
-        ValueSource::ProjectConfig(Utf8PathBuf::from("firkin.toml")),
-        ValueSource::WorkspaceDefaults(Utf8PathBuf::from("../firkin.toml")),
-        ValueSource::Tsconfig("stripInternal".to_owned()),
-        ValueSource::PackageJson(Utf8PathBuf::from("package.json")),
-        ValueSource::Default,
+        (ValueSource::CliFlag, "CLI flag"),
+        (ValueSource::ProjectConfig(Utf8PathBuf::from("firkin.toml")), "firkin.toml"),
+        (ValueSource::WorkspaceDefaults(Utf8PathBuf::from("../firkin.toml")), "workspace defaults (../firkin.toml)"),
+        (ValueSource::Tsconfig("stripInternal".to_owned()), "tsconfig (stripInternal)"),
+        (ValueSource::PackageJson(Utf8PathBuf::from("package.json")), "package.json (package.json)"),
+        (ValueSource::Default, "default"),
     ];
-    for src in sources {
-        assert_ne!(src.to_string(), "");
+    for (src, expected) in sources {
+        assert_eq!(src.to_string(), expected);
     }
 
     let reasons = [
-        ExcludeReason::DefaultFloor,
-        ExcludeReason::DenyDir,
-        ExcludeReason::Tsconfig,
-        ExcludeReason::UserExclude,
-        ExcludeReason::EntryExcludeDir,
-        ExcludeReason::PeerBoundary,
-        ExcludeReason::SelfOutput,
-        ExcludeReason::NestedProject,
-        ExcludeReason::DepthBoundary,
-        ExcludeReason::UnsupportedExtension,
+        (ExcludeReason::DefaultFloor, "default floor (test/story/spec/.d.ts)"),
+        (ExcludeReason::DenyDir, "denied directory"),
+        (ExcludeReason::Tsconfig, "tsconfig include/exclude"),
+        (ExcludeReason::UserExclude, "firkin.toml exclude"),
+        (ExcludeReason::EntryExcludeDir, "entry exclude_dirs"),
+        (ExcludeReason::PeerBoundary, "peer entry boundary"),
+        (ExcludeReason::SelfOutput, "entry output file"),
+        (ExcludeReason::NestedProject, "nested project"),
+        (ExcludeReason::DepthBoundary, "entry depth boundary"),
+        (ExcludeReason::UnsupportedExtension, "unsupported extension"),
     ];
-    for reason in reasons {
-        assert_ne!(reason.to_string(), "");
+    for (reason, expected) in reasons {
+        assert_eq!(reason.to_string(), expected);
     }
 
     let d_file = Diagnostic::new(DiagnosticLevel::Error, "e.1", "boom", Some(Utf8PathBuf::from("a.ts")));

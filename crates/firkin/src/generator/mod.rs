@@ -1,10 +1,12 @@
 //! Deterministic TypeScript barrel text generation and duplicate-export diagnostics.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use camino::Utf8Path;
-use rustc_hash::FxHashMap;
+use oxc_syntax::identifier::is_identifier_name;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::types::{
     Diagnostic, DiagnosticLevel, ExportItem, ExportKind, FileExports, RelativePath, ResolvedExtension, TypeFormat,
@@ -65,11 +67,77 @@ pub fn format_specifier(rel_path: &RelativePath, extension: ResolvedExtension) -
     }
 }
 
+fn format_specifier_with_stems(
+    rel_path: &RelativePath,
+    extension: ResolvedExtension,
+    non_index_stems: &FxHashSet<&str>,
+) -> String {
+    if extension == ResolvedExtension::None {
+        let stripped = strip_ts_extension(rel_path.as_str());
+        if let Some(dir_stem) = stripped.strip_suffix("/index")
+            && non_index_stems.contains(dir_stem)
+        {
+            return format!("./{stripped}");
+        }
+    }
+    format_specifier(rel_path, extension)
+}
+
+fn format_export_name(name: &str) -> Cow<'_, str> {
+    if is_identifier_name(name) {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(serde_json::to_string(name).unwrap_or_else(|_| format!("\"{name}\"")))
+    }
+}
+
+struct Winner {
+    file_idx: usize,
+    rel_path: RelativePath,
+    abs_path: camino::Utf8PathBuf,
+    kind: ExportKind,
+}
+
+struct EmitGroup<'a> {
+    spec: String,
+    file: &'a FileExports,
+    surviving: Vec<(&'a str, ExportKind)>,
+}
+
+fn coalesce_file_exports(files: &[FileExports]) -> Vec<(&FileExports, Vec<(&str, ExportKind)>)> {
+    let mut sorted_files: Vec<&FileExports> = files.iter().collect();
+    sorted_files
+        .sort_by(|left, right| left.rel_path.cmp(&right.rel_path).then_with(|| left.abs_path.cmp(&right.abs_path)));
+
+    // Coalesce duplicate FileExports entries sharing the same `rel_path` so generation is strictly
+    // order-independent even when callers pass repeated entries for one file.
+    let mut coalesced: Vec<(&FileExports, Vec<(&str, ExportKind)>)> = Vec::with_capacity(sorted_files.len());
+    for file in sorted_files {
+        if let Some((prev_file, prev_exports)) = coalesced.last_mut()
+            && prev_file.rel_path == file.rel_path
+        {
+            let mut by_name: FxHashMap<&str, ExportKind> = FxHashMap::default();
+            for &(name, kind) in prev_exports.iter() {
+                by_name.entry(name).and_modify(|e| *e = e.merge(kind)).or_insert(kind);
+            }
+            for item in &file.exports {
+                by_name.entry(item.name.as_str()).and_modify(|e| *e = e.merge(item.kind)).or_insert(item.kind);
+            }
+            let mut merged: Vec<(&str, ExportKind)> = by_name.into_iter().collect();
+            merged.sort_by(|(left, _), (right, _)| compare_symbol_names(left, right));
+            *prev_exports = merged;
+            continue;
+        }
+        coalesced.push((file, merge_file_exports(&file.exports)));
+    }
+    coalesced
+}
+
 /// Generates deterministic barrel contents from analyzed per-file exports.
 ///
 /// Files are ordered ascending by relative path. When multiple files export the same symbol name,
-/// the first file wins and later duplicates are dropped, emitting an `export.duplicate` warning
-/// unless the two paths form a re-export chain.
+/// the first file wins unless it only exported a `Type` and a later file exports a runtime `Value`,
+/// in which case the runtime `Value` takes precedence so runtime exports are never erased.
 ///
 /// # Examples
 /// ```
@@ -93,24 +161,75 @@ pub fn format_specifier(rel_path: &RelativePath, extension: ResolvedExtension) -
 /// ```
 #[must_use]
 pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions) -> GeneratedBarrel {
-    let mut sorted_files: Vec<&FileExports> = files.iter().collect();
-    sorted_files
-        .sort_by(|left, right| left.rel_path.cmp(&right.rel_path).then_with(|| left.abs_path.cmp(&right.abs_path)));
+    let coalesced = coalesce_file_exports(files);
 
-    let mut seen: FxHashMap<String, RelativePath> = FxHashMap::default();
+    let non_index_stems: FxHashSet<&str> = coalesced
+        .iter()
+        .filter_map(|(file, _)| {
+            let stripped = strip_ts_extension(file.rel_path.as_str());
+            if stripped.ends_with("/index") { None } else { Some(stripped) }
+        })
+        .collect();
+
+    let mut seen: FxHashMap<String, Winner> = FxHashMap::default();
     let mut expected_exports: BTreeSet<String> = BTreeSet::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let mut lines: Vec<String> = Vec::new();
+    let mut per_file_surviving: Vec<(&FileExports, Vec<(&str, ExportKind)>)> = Vec::with_capacity(coalesced.len());
 
-    for file in sorted_files {
-        let merged = merge_file_exports(&file.exports);
+    for (file, merged) in coalesced {
+        let cur_idx = per_file_surviving.len();
         let mut surviving: Vec<(&str, ExportKind)> = Vec::with_capacity(merged.len());
 
         for (name, kind) in merged {
-            if let Some(winning) = seen.get(name) {
-                if winning != &file.rel_path && !is_reexport_chain(winning, &file.rel_path) {
+            if let Some(winner) = seen.get_mut(name) {
+                if winner.rel_path == file.rel_path {
+                    // Duplicate FileExports entry for the same relative path: merge kinds silently.
+                    if winner.kind == ExportKind::Type && kind == ExportKind::Value {
+                        winner.kind = ExportKind::Value;
+                        for (sym, sym_kind) in &mut per_file_surviving[winner.file_idx].1 {
+                            if *sym == name {
+                                *sym_kind = ExportKind::Value;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if winner.kind == ExportKind::Type && kind == ExportKind::Value {
+                    // Runtime Value supersedes an earlier Type-only export so values are never erased;
+                    // always emit a warning (even across re-export chains) to surface the mismatch.
+                    let prev_idx = winner.file_idx;
+                    let prev_rel = winner.rel_path.clone();
+                    let prev_abs = winner.abs_path.clone();
+                    per_file_surviving[prev_idx].1.retain(|(sym, _)| *sym != name);
+
+                    winner.file_idx = cur_idx;
+                    winner.rel_path = file.rel_path.clone();
+                    winner.abs_path = file.abs_path.clone();
+                    winner.kind = ExportKind::Value;
+                    surviving.push((name, ExportKind::Value));
+
+                    let winning_str = file.rel_path.as_str();
+                    let losing_str = prev_rel.as_str();
+                    diagnostics.push(
+                        Diagnostic::new(
+                            DiagnosticLevel::Warn,
+                            "export.duplicate",
+                            format!(
+                                "Duplicate export \"{name}\" from \"{losing_str}\", already exported from \"{winning_str}\""
+                            ),
+                            Some(prev_abs),
+                        )
+                        .with_field("symbol", name)
+                        .with_field("winning", winning_str)
+                        .with_field("losing", losing_str),
+                    );
+                    continue;
+                }
+
+                if !is_reexport_chain(&winner.rel_path, &file.rel_path) {
                     let losing = file.rel_path.as_str();
-                    let winning_str = winning.as_str();
+                    let winning_str = winner.rel_path.as_str();
                     diagnostics.push(
                         Diagnostic::new(
                             DiagnosticLevel::Warn,
@@ -128,20 +247,58 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions) -> Generat
                 continue;
             }
 
-            seen.insert(name.to_owned(), file.rel_path.clone());
+            seen.insert(
+                name.to_owned(),
+                Winner { file_idx: cur_idx, rel_path: file.rel_path.clone(), abs_path: file.abs_path.clone(), kind },
+            );
             expected_exports.insert(name.to_owned());
             surviving.push((name, kind));
         }
 
-        if surviving.is_empty() {
-            continue;
+        per_file_surviving.push((file, surviving));
+    }
+
+    let mut emit_groups: Vec<EmitGroup<'_>> = per_file_surviving
+        .into_iter()
+        .filter(|(_, surviving)| !surviving.is_empty())
+        .map(|(file, surviving)| EmitGroup {
+            spec: format_specifier_with_stems(&file.rel_path, opts.extension, &non_index_stems),
+            file,
+            surviving,
+        })
+        .collect();
+    emit_groups.sort_by(|a, b| a.spec.cmp(&b.spec).then_with(|| a.file.rel_path.cmp(&b.file.rel_path)));
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut emitted_specifiers: FxHashMap<String, RelativePath> = FxHashMap::default();
+    for EmitGroup { spec, file, surviving } in emit_groups {
+        if let Some(first_rel) = emitted_specifiers.get(&spec) {
+            if first_rel != &file.rel_path {
+                diagnostics.push(
+                    Diagnostic::new(
+                        DiagnosticLevel::Warn,
+                        "export.specifier-collision",
+                        format!(
+                            "Module specifier \"{spec}\" is ambiguous between \"{}\" and \"{}\"; rename one file or use `specifier_extension = \"ts\"`",
+                            first_rel.as_str(),
+                            file.rel_path.as_str(),
+                        ),
+                        Some(file.abs_path.clone()),
+                    )
+                    .with_field("specifier", spec.as_str())
+                    .with_field("first", first_rel.as_str())
+                    .with_field("second", file.rel_path.as_str()),
+                );
+            }
+        } else {
+            emitted_specifiers.insert(spec.clone(), file.rel_path.clone());
         }
 
-        let spec = format_specifier(&file.rel_path, opts.extension);
         format_export_lines(&surviving, &spec, opts.type_format, &mut lines);
     }
 
     Diagnostic::sort_deterministic(&mut diagnostics);
+    diagnostics.dedup();
 
     if expected_exports.is_empty() {
         return GeneratedBarrel { content: String::new(), export_count: 0, expected_exports: Vec::new(), diagnostics };
@@ -237,12 +394,13 @@ fn is_reexport_chain(winning: &RelativePath, losing: &RelativePath) -> bool {
 fn format_export_lines(symbols: &[(&str, ExportKind)], spec: &str, type_format: TypeFormat, out: &mut Vec<String>) {
     match type_format {
         TypeFormat::Declaration => {
-            let mut values: Vec<&str> = Vec::new();
-            let mut types: Vec<&str> = Vec::new();
+            let mut values: Vec<Cow<'_, str>> = Vec::new();
+            let mut types: Vec<Cow<'_, str>> = Vec::new();
             for &(name, kind) in symbols {
+                let formatted = format_export_name(name);
                 match kind {
-                    ExportKind::Value => values.push(name),
-                    ExportKind::Type => types.push(name),
+                    ExportKind::Value => values.push(formatted),
+                    ExportKind::Type => types.push(formatted),
                 }
             }
             if !values.is_empty() {
@@ -257,9 +415,12 @@ fn format_export_lines(symbols: &[(&str, ExportKind)], spec: &str, type_format: 
         TypeFormat::Modifier => {
             let parts: Vec<String> = symbols
                 .iter()
-                .map(|&(name, kind)| match kind {
-                    ExportKind::Value => name.to_owned(),
-                    ExportKind::Type => format!("type {name}"),
+                .map(|&(name, kind)| {
+                    let formatted = format_export_name(name);
+                    match kind {
+                        ExportKind::Value => formatted.into_owned(),
+                        ExportKind::Type => format!("type {formatted}"),
+                    }
                 })
                 .collect();
             if !parts.is_empty() {

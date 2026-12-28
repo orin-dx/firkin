@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::time::SystemTime;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
@@ -202,33 +202,135 @@ pub fn canonicalize_utf8(path: &Utf8Path) -> Result<Utf8PathBuf, crate::error::F
     into_utf8_path(canon)
 }
 
+/// Lexically normalizes `.` and `..` path components without querying the filesystem.
+///
+/// # Examples
+/// ```
+/// # use camino::Utf8Path;
+/// # use firkin::file_io::normalize_lexical;
+/// assert_eq!(normalize_lexical(Utf8Path::new("/a/b/../c/./d.ts")), "/a/c/d.ts");
+/// assert_eq!(normalize_lexical(Utf8Path::new("../a/../b")), "../b");
+/// ```
+#[must_use]
+pub fn normalize_lexical(path: &Utf8Path) -> Utf8PathBuf {
+    let mut parts: Vec<Utf8Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Utf8Component::CurDir => {}
+            Utf8Component::ParentDir => match parts.last() {
+                Some(Utf8Component::Normal(_)) => {
+                    parts.pop();
+                }
+                Some(Utf8Component::RootDir | Utf8Component::Prefix(_)) => {}
+                Some(Utf8Component::ParentDir | Utf8Component::CurDir) | None => {
+                    parts.push(component);
+                }
+            },
+            Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::Normal(_) => {
+                parts.push(component);
+            }
+        }
+    }
+    let mut out = Utf8PathBuf::new();
+    for part in parts {
+        out.push(part.as_str());
+    }
+    out
+}
+
+/// Returns `true` when `path` has a supported TypeScript source extension (`.ts`, `.tsx`, `.mts`, or `.cts`).
+///
+/// # Examples
+/// ```
+/// # use camino::Utf8Path;
+/// # use firkin::file_io::is_ts_source_file;
+/// assert!(is_ts_source_file(Utf8Path::new("src/mod.mts")));
+/// assert!(is_ts_source_file(Utf8Path::new("src/mod.cts")));
+/// assert!(!is_ts_source_file(Utf8Path::new("src/styles.css")));
+/// ```
+#[must_use]
+pub fn is_ts_source_file(path: &Utf8Path) -> bool {
+    matches!(path.extension(), Some("ts" | "tsx" | "mts" | "cts"))
+}
+
+/// Returns `true` when `name` is `tsconfig.json` or matches `tsconfig.*.json`.
+///
+/// # Examples
+/// ```
+/// # use firkin::file_io::is_tsconfig_filename;
+/// assert!(is_tsconfig_filename("tsconfig.json"));
+/// assert!(is_tsconfig_filename("tsconfig.build.json"));
+/// assert!(!is_tsconfig_filename("package.json"));
+/// ```
+#[must_use]
+pub fn is_tsconfig_filename(name: &str) -> bool {
+    name == "tsconfig.json" || (name.starts_with("tsconfig.") && Utf8Path::new(name).extension() == Some("json"))
+}
+
+/// Returns `true` when `dir` contains both `package.json` and `tsconfig.json`.
+///
+/// # Examples
+/// ```
+/// # use camino::Utf8Path;
+/// # use firkin::file_io::is_ts_project_dir;
+/// assert!(!is_ts_project_dir(Utf8Path::new("/nonexistent/dir")));
+/// ```
+#[must_use]
+pub fn is_ts_project_dir(dir: &Utf8Path) -> bool {
+    dir.join("package.json").is_file() && dir.join("tsconfig.json").is_file()
+}
+
 /// Canonicalizes `path` when it exists, or canonicalizes its deepest existing ancestor and
 /// re-appends the remaining normalized suffix (handling symlinks such as `/var` -> `/private/var`
-/// even when multiple trailing path segments do not yet exist).
+/// and `..` traversal out of symlinked directories even when trailing segments do not yet exist).
 #[must_use]
 pub fn canonicalize_best_effort(path: &Utf8Path) -> Utf8PathBuf {
-    let cleaned = crate::config::normalize_lexical(path);
+    // Attempt OS canonicalization on the raw path first so `..` out of a symlinked directory
+    // resolves against the real target rather than being collapsed lexically.
+    if let Ok(canon) = canonicalize_utf8(path) {
+        return canon;
+    }
+
+    if path.as_str().is_empty() {
+        return Utf8PathBuf::new();
+    }
+
+    let anchored = if path.is_relative() {
+        std::env::current_dir()
+            .ok()
+            .and_then(|dir| into_utf8_path(dir).ok())
+            .map_or_else(|| path.to_owned(), |cwd| cwd.join(path))
+    } else {
+        path.to_owned()
+    };
+
+    if let Some(canon) = canonicalize_ancestors(&anchored) {
+        return canon;
+    }
+
+    let cleaned = normalize_lexical(&anchored);
     if let Ok(canon) = canonicalize_utf8(&cleaned) {
         return canon;
     }
 
+    canonicalize_ancestors(&cleaned).unwrap_or(cleaned)
+}
+
+fn canonicalize_ancestors(path: &Utf8Path) -> Option<Utf8PathBuf> {
     let mut suffix = Vec::new();
-    let mut cursor = cleaned.as_path();
+    let mut cursor = path;
     while let Some(name) = cursor.file_name() {
         suffix.push(name.to_owned());
-        let Some(parent) = cursor.parent().filter(|p| !p.as_str().is_empty()) else {
-            break;
-        };
+        let parent = cursor.parent().filter(|p| !p.as_str().is_empty())?;
         if let Ok(mut canon) = canonicalize_utf8(parent) {
             for part in suffix.iter().rev() {
                 canon.push(part);
             }
-            return canon;
+            return Some(canon);
         }
         cursor = parent;
     }
-
-    cleaned
+    None
 }
 
 /// Resolves `path` to an absolute canonical path when possible, joining relative paths
@@ -256,7 +358,7 @@ pub fn normalize_project_relative(project_root: &Utf8Path, query: &Utf8Path) -> 
     if let Ok(rel) = resolved.strip_prefix(&root) {
         return rel.to_owned();
     }
-    crate::config::normalize_lexical(query)
+    normalize_lexical(query)
 }
 
 /// Formats `path` relative to `base` for display, returning `"."` when `path == base`.
