@@ -43,7 +43,7 @@ Throughput reaches **~100,000 files/sec** end-to-end as a cold CLI process at 5,
 
 ## Warm in-process `Session` (`criterion`)
 
-These numbers reflect Vite/Rolldown plugin rebuilds and `firkin watch`, where the BLAKE3+`(mtime, len)` parse cache and tsconfig resolvers stay warm across runs:
+These numbers reflect `firkin watch` and the library API, where the BLAKE3+`(mtime, len)` parse cache and tsconfig resolvers stay warm across runs:
 
 | Benchmark | Shape | Median |
 | --- | --- | ---: |
