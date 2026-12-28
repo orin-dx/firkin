@@ -1,3 +1,6 @@
+# The tsc oracle the tests use: the lockfile-pinned TypeScript that `pnpm install` puts here.
+export FIRKIN_TSC_BIN := justfile_directory() / "packages/firkin/node_modules/.bin/tsc"
+
 # List available commands
 default:
     @just --list
@@ -10,6 +13,7 @@ install-tools:
 # Install the pinned toolchain and the moon-managed git hooks
 setup:
     proto install
+    pnpm install --frozen-lockfile
     moon sync vcs-hooks
 
 # Build the workspace. One `cargo --workspace` invocation, not `moon run :build`: per-crate cargo processes all
@@ -48,7 +52,7 @@ lint: typos
 lint-affected:
     #!/usr/bin/env bash
     set -euo pipefail
-    projects=$(moon query projects --affected | jq -r '.projects[].id')
+    projects=$(moon query projects --affected --language rust | jq -r '.projects[].id')
     if [ -z "$projects" ]; then exit 0; fi
     args=()
     for p in $projects; do args+=(-p "$p"); done
@@ -56,6 +60,28 @@ lint-affected:
 
 fmt:
     cargo fmt --all
+
+# The workspace on the `rust-version` in Cargo.toml
+msrv:
+    cargo +$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml) check --workspace --all-targets --all-features --locked
+
+# npm package: packaging invariants, then typecheck, build and plugin tests through moon
+test-ts:
+    node scripts/check-packaging.mjs
+    moon run firkin-npm:typecheck firkin-npm:test
+
+# Native addon against the built package: NAPI and bundler E2E, then a clean tarball install
+test-napi:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    moon run firkin-npm:build
+    cargo build --release --locked -p firkin -p firkin-napi
+    addon="$(mktemp -d)/firkin_napi.node"
+    cp target/release/libfirkin_napi.$([ "$(uname -s)" = Darwin ] && echo dylib || echo so) "$addon"
+    export FIRKIN_NATIVE_ADDON="$addon" FIRKIN_REQUIRE_NATIVE=1
+    node --test packages/firkin/test/native-e2e.test.mjs
+    FIRKIN_TEST_DIST=1 node --test packages/firkin/test/bundlers-e2e.test.mjs
+    node scripts/test-pack-install.mjs --addon "$addon" --bin target/release/firkin
 
 # Documentation build, with warnings (including broken intra-doc links) as errors
 doc-check:
@@ -119,4 +145,4 @@ pre-commit:
 pre-push: pre-commit lint-affected
 
 # Everything the CI jobs run
-ci: lint test doc-check deny machete typos zizmor check-drift changesets coverage
+ci: lint test msrv test-ts test-napi doc-check deny machete typos zizmor check-drift changesets coverage

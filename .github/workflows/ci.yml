@@ -65,14 +65,9 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: just,cargo-nextest
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: "11.9.0"
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: PATH="$PWD/packages/firkin/node_modules/.bin:$PATH" just test
+      - uses: orin-dx/actions/setup-proto-node-pnpm@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+      - run: pnpm install --frozen-lockfile
+      - run: just test
 
   msrv:
     name: MSRV
@@ -86,7 +81,10 @@ jobs:
       - uses: orin-dx/actions/setup-rust@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
-      - run: cargo check --workspace --all-targets --all-features --locked
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: just
+      - run: just msrv
 
   coverage:
     name: Coverage
@@ -107,14 +105,9 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: just,cargo-nextest,cargo-llvm-cov
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: "11.9.0"
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: PATH="$PWD/packages/firkin/node_modules/.bin:$PATH" just coverage
+      - uses: orin-dx/actions/setup-proto-node-pnpm@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+      - run: pnpm install --frozen-lockfile
+      - run: just coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -159,32 +152,13 @@ jobs:
       - uses: orin-dx/actions/setup-rust@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
         with:
           toolchain: ${{ steps.rust.outputs.version }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: orin-dx/actions/setup-proto-node-pnpm@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          node-version: "24"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: "11.9.0"
-      - run: node scripts/check-packaging.mjs
-      - name: Install, typecheck, build, and test JS package
-        run: |
-          set -euo pipefail
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @orin-dx/firkin run typecheck
-          pnpm --filter @orin-dx/firkin run build
-          for file in dist/index.js dist/index.d.ts dist/vite-plugin.js dist/vite-plugin.d.ts dist/rolldown-plugin.js dist/rolldown-plugin.d.ts; do
-            test -f "packages/firkin/$file" || { echo "::error::missing built JS artifact packages/firkin/$file"; exit 1; }
-          done
-          node --test packages/firkin/test/plugins.test.mjs
-          FIRKIN_TEST_DIST=1 node --test packages/firkin/test/plugins.test.mjs
-      - name: Build native addon and run NAPI, bundler, and clean-install E2E
-        run: |
-          set -euo pipefail
-          cargo build --release --locked -p firkin -p firkin-napi
-          cp target/release/libfirkin_napi.so "$RUNNER_TEMP/firkin_napi.node"
-          FIRKIN_NATIVE_ADDON="$RUNNER_TEMP/firkin_napi.node" FIRKIN_REQUIRE_NATIVE=1 node --test packages/firkin/test/native-e2e.test.mjs
-          FIRKIN_NATIVE_ADDON="$RUNNER_TEMP/firkin_napi.node" FIRKIN_REQUIRE_NATIVE=1 FIRKIN_TEST_DIST=1 node --test packages/firkin/test/bundlers-e2e.test.mjs
-          node scripts/test-pack-install.mjs --addon "$RUNNER_TEMP/firkin_napi.node" --bin target/release/firkin
+          tool: just
+      - run: proto install moon
+      - run: pnpm install --frozen-lockfile
+      - run: just test-ts test-napi
 
   # The one check to require in branch protection.
   ci:

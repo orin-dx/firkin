@@ -1,0 +1,30 @@
+$schema: "https://moonrepo.dev/schemas/project.json"
+
+# Pin the id: the directory name would collide with the `firkin` crate.
+id: "firkin-npm"
+language: typescript
+
+tasks:
+  typecheck:
+    script: "pnpm run typecheck"
+    inputs:
+      - "src/**/*"
+      - "tsconfig.json"
+      - "package.json"
+  build:
+    script: "pnpm run build"
+    inputs:
+      - "src/**/*"
+      - "tsdown.config.ts"
+      - "tsconfig.json"
+      - "package.json"
+    outputs:
+      - "dist"
+  test:
+    script: "node --test test/plugins.test.mjs && FIRKIN_TEST_DIST=1 node --test test/plugins.test.mjs"
+    inputs:
+      - "src/**/*"
+      - "test/**/*"
+      - "package.json"
+    deps:
+      - build

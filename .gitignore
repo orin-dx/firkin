@@ -8,6 +8,7 @@ target/
 # Moon
 .moon/cache/
 .moon/docker/
+.moon/hooks/
 
 # Proto
 .proto/

@@ -14,9 +14,11 @@ Vendor-neutral guidance. [CLAUDE.md](CLAUDE.md) adds Claude Code specifics.
 ## Commands
 
 ```bash
-just setup      # proto toolchain + moon git hooks
-just ci         # everything CI runs
+just setup      # .prototools toolchain, pnpm install, moon git hooks
+just ci         # everything CI runs, job for job
 just test       # nextest + doctests
+just test-ts    # npm package: typecheck, build, plugin tests (via moon)
+just test-napi  # native addon, bundler and clean-install E2E
 just lint       # fmt check + clippy, all features and no default features
 ```
 

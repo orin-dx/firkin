@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@orin-dx/firkin-*:optional': '-'
+
 importers:
 
   packages/firkin:
@@ -591,9 +594,6 @@ packages:
     peerDependenciesMeta:
       '@yuku-toolchain/wasm':
         optional: true
-
-ignoredOptionalDependencies:
-  - '@orin-dx/firkin-*'
 
 snapshots:
 
