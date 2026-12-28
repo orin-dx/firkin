@@ -1,0 +1,25 @@
+{
+  "name": "@orin-dx/firkin-linux-arm64-gnu",
+  "version": "0.0.0",
+  "description": "Prebuilt Linux arm64 (glibc) native addon and binary for @orin-dx/firkin",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orin-dx/firkin.git",
+    "directory": "packages/firkin/npm/linux-arm64-gnu"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "main": "firkin_napi.linux-arm64-gnu.node",
+  "files": [
+    "firkin_napi.linux-arm64-gnu.node",
+    "bin/firkin"
+  ]
+}

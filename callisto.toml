@@ -1,5 +1,17 @@
 # callisto configuration
 
+[[fixed-group]]
+name = "firkin"
+members = [
+    "cargo/firkin",
+    "cargo/firkin-napi",
+    "npm/@orin-dx/firkin",
+    "@orin-dx/firkin-darwin-arm64",
+    "@orin-dx/firkin-darwin-x64",
+    "@orin-dx/firkin-linux-arm64-gnu",
+    "@orin-dx/firkin-linux-x64-gnu",
+]
+
 [[package]]
 match = "cargo/firkin"
 # The crate name `firkin` is taken on crates.io by an unrelated project, so firkin ships as release binaries (like the callisto CLI) and npm packages only.
@@ -30,5 +42,3 @@ asset-name = "firkin-aarch64-unknown-linux-gnu.tar.gz"
 package = "cargo/firkin"
 target = "x86_64-unknown-linux-gnu"
 asset-name = "firkin-x86_64-unknown-linux-gnu.tar.gz"
-
-# Planned (M4, M5): the npm packages @orin-dx/firkin and the platform addons join this file when packages/ exists.

@@ -1,0 +1,133 @@
+export type TypeFormat = "declaration" | "modifier";
+
+export type SpecifierExtension = "auto" | "none" | "js" | "ts";
+
+export type CyclePolicy = "warn" | "error" | "off";
+
+export type DepthMode = "recursive" | "shallow" | "directory-modules";
+
+export type WorkspaceEntriesMode = "config" | "package-json";
+
+export type DiagnosticLevel = "error" | "warn" | "info";
+
+export interface EntryOverride {
+  depth?: DepthMode;
+  excludeDirs?: string[];
+}
+
+export interface WorkspaceOptions {
+  entries?: WorkspaceEntriesMode;
+}
+
+export interface FirkinOptions {
+  cwd?: string;
+  config?: string;
+  tsconfig?: string;
+  typeFormat?: TypeFormat;
+  stripInternal?: boolean;
+  specifierExtension?: SpecifierExtension;
+  header?: boolean;
+  cycles?: CyclePolicy;
+  exclude?: string[];
+  skip?: string[];
+  enabled?: boolean;
+  force?: boolean;
+  entries?: Record<string, string>;
+  defaultEntries?: Record<string, string>;
+  entry?: Record<string, EntryOverride>;
+  workspace?: WorkspaceOptions;
+}
+
+export interface Diagnostic {
+  level: DiagnosticLevel;
+  code: string;
+  message: string;
+  file?: string;
+  fields?: Record<string, string>;
+}
+
+export interface RunStats {
+  filesScanned: number;
+  filesParsed: number;
+  cacheHits: number;
+  resolversCreated: number;
+}
+
+export interface GenerateEntryResult {
+  name: string;
+  file: string;
+  changed: boolean;
+  exportCount: number;
+  diagnostics: Diagnostic[];
+}
+
+export interface GenerateResult {
+  entries: GenerateEntryResult[];
+  written: number;
+  unchanged: number;
+  skippedFiles: Record<string, number>;
+  diagnostics: Diagnostic[];
+  stats: RunStats;
+}
+
+export interface VerifyEntryResult {
+  name: string;
+  file: string;
+  inSync: boolean;
+  diff: string;
+  missingExports: string[];
+  extraExports: string[];
+  diagnostics: Diagnostic[];
+}
+
+export interface VerifyResult {
+  inSync: boolean;
+  entries: VerifyEntryResult[];
+  stale: number;
+  diagnostics: Diagnostic[];
+  stats: RunStats;
+}
+
+export interface ExplainSetting {
+  setting: string;
+  value: string;
+  source: string;
+}
+
+export interface ExplainEntry {
+  name: string;
+  output: string;
+  depth: DepthMode | string;
+  skipped: boolean;
+}
+
+export interface FileExplain {
+  path: string;
+  included: boolean;
+  entry?: string;
+  barrel?: string;
+  excludedBy?: string;
+  detail?: string;
+}
+
+export interface ExplainResult {
+  projectRoot: string;
+  tsconfig?: string;
+  tsconfigExtends: string[];
+  settings: ExplainSetting[];
+  entries: ExplainEntry[];
+  matchedFiles: number;
+  excludedFiles: Record<string, number>;
+  fileQuery?: FileExplain;
+}
+
+export interface NativeBinding {
+  generate(options?: FirkinOptions): GenerateResult;
+  verify(options?: FirkinOptions): VerifyResult;
+  explain(options?: FirkinOptions, filePath?: string): ExplainResult;
+  clearCache(): void;
+}
+
+export function defineConfig(options: FirkinOptions): FirkinOptions {
+  return options;
+}

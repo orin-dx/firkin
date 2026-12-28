@@ -24,7 +24,7 @@ Run one cargo command at a time; parallel cargo processes serialize on the `targ
 
 ## Current state
 
-Core Rust engine and CLI (`crates/firkin`, shipping `firkin` and `frk` binaries) are implemented and verified against TypeScript 7.1.2 (`tsc --noEmit`, `--listFilesOnly`, `--showConfig`). `Cargo.lock` is checked in; keep it up to date when adding dependencies.
+Core Rust engine (`crates/firkin`), NAPI-RS bindings (`crates/firkin-napi`), and JS package + Vite/Rolldown plugins (`packages/firkin`) are implemented and verified against TypeScript 7.1.2 (`tsc --noEmit`, `--listFilesOnly`, `--showConfig`). `Cargo.lock` is checked in; keep it up to date when adding dependencies.
 
 ## Non-negotiables
 
