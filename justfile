@@ -79,6 +79,8 @@ test-napi:
     addon="$(mktemp -d)/firkin_napi.node"
     cp target/release/libfirkin_napi.$([ "$(uname -s)" = Darwin ] && echo dylib || echo so) "$addon"
     export FIRKIN_NATIVE_ADDON="$addon" FIRKIN_REQUIRE_NATIVE=1
+    # The pack-install E2E runs node and pnpm in temp dirs, outside .prototools; pin them to the repo's versions.
+    export PROTO_NODE_VERSION="$(node --version | tr -d v)" PROTO_PNPM_VERSION="$(pnpm --version)"
     node --test packages/firkin/test/native-e2e.test.mjs
     FIRKIN_TEST_DIST=1 node --test packages/firkin/test/bundlers-e2e.test.mjs
     node scripts/test-pack-install.mjs --addon "$addon" --bin target/release/firkin
