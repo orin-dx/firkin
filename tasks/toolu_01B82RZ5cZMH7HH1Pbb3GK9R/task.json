@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01B82RZ5cZMH7HH1Pbb3GK9R",
+  "agent_id": "a37af49127cd4b9ef",
+  "subagent_type": "general-purpose",
+  "task_description": "Research moon/pnpm/proto releases",
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 121975,
+    "cache_read_tokens": 2923352,
+    "output_tokens": 12635,
+    "api_call_count": 34
+  },
+  "started_at": "2026-12-28T14:08:00.758788-08:00",
+  "completed_at": "2026-12-28T14:12:35.428972-08:00"
+}
