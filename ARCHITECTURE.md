@@ -208,7 +208,7 @@ flowchart LR
     style PAR fill:#fafafa,stroke:#cbd5e1,stroke-width:1.5px,stroke-dasharray: 4 4,rx:10px,ry:10px
 ```
 
-Same model as Callisto's [ADR 0006](https://github.com/orin-dx/callisto): one native binary and no moon WASM extension. moon calls `firkin` as a task, and the only moon awareness is treating `.moon/` as a root marker and skipping it during discovery. When `pnpm-workspace.yaml` or `package.json#workspaces` defines member globs, discovery uses those globs (including negations); otherwise it walks the tree with the `ignore` crate. Running `firkin` at a workspace root with no `src/` directory or `[entries]` auto-enables `--workspace`.
+Same model as Callisto's [ADR 0006](https://github.com/orin-dx/callisto): one native binary and no moon WASM extension. moon calls `firkin` as a task, and the only moon awareness is treating `.moon/` as a root marker and skipping it during discovery. When `.moon/workspace.yml`, `pnpm-workspace.yaml`, or `package.json#workspaces` defines member globs, discovery uses those globs (including negations); otherwise it walks the tree with the `ignore` crate. Running `firkin` at a workspace root with no `src/` directory or `[entries]` auto-enables `--workspace`.
 
 A project's scan never enters a nested project's directory, and two projects writing the same output path raises fatal `FirkinError::OutputCollision` (`firkin::workspace::output_collision`) before anything runs. Cross-package star re-exports emit `star.unresolved` (`follow = "never"`); `follow = "workspace"` is deferred past v0.1 because following another package's source makes this barrel stale whenever that one changes.
 
