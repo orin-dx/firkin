@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_resolver::Resolver;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::analyzer::{AnalyzeContext, ParseCache, analyze_files, inspect_barrel_source};
 use crate::config::{
@@ -22,8 +22,8 @@ use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
 use crate::types::{
-    CyclePolicy, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason,
-    ProjectPlan, RunStats,
+    Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, ProjectPlan,
+    RunStats,
 };
 use crate::verify::verify_entry;
 use crate::workspace::check_output_collisions;
@@ -360,7 +360,6 @@ impl Session {
             });
         }
 
-        escalate_cyclic_peer_barrel_imports(&project_root, settings.cycles.value, &mut entry_plans);
         entry_plans.sort_by(|a, b| a.name.cmp(&b.name));
 
         Ok(ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics })
@@ -518,82 +517,6 @@ impl Session {
         }
         Ok(out)
     }
-}
-
-/// Escalates runtime `cycle.peer-barrel-import` diagnostics from `Info` to `cycle_policy` severity
-/// when two or more entries form a runtime dependency cycle across their barrels.
-fn escalate_cyclic_peer_barrel_imports(project_root: &Utf8Path, policy: CyclePolicy, entries: &mut [EntryPlan]) {
-    let runtime_level = match policy {
-        CyclePolicy::Warn => DiagnosticLevel::Warn,
-        CyclePolicy::Error => DiagnosticLevel::Error,
-        CyclePolicy::Off => return,
-    };
-
-    let barrel_to_idx: FxHashMap<Utf8PathBuf, usize> =
-        entries.iter().enumerate().map(|(idx, entry)| (canonicalize_best_effort(&entry.output_path), idx)).collect();
-
-    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
-    for (from_idx, entry) in entries.iter().enumerate() {
-        for diag in &entry.diagnostics {
-            if diag.code == "cycle.peer-barrel-import"
-                && diag.fields.get("type_only").map(String::as_str) != Some("true")
-                && let Some(barrel_rel) = diag.fields.get("barrel")
-            {
-                let target_abs = canonicalize_best_effort(&project_root.join(barrel_rel));
-                if let Some(&to_idx) = barrel_to_idx.get(&target_abs)
-                    && !edges[from_idx].contains(&to_idx)
-                {
-                    edges[from_idx].push(to_idx);
-                }
-            }
-        }
-    }
-
-    let mut cyclic_edges: FxHashSet<(usize, usize)> = FxHashSet::default();
-    for (from_idx, targets) in edges.iter().enumerate() {
-        for &to_idx in targets {
-            if can_reach(&edges, to_idx, from_idx) {
-                cyclic_edges.insert((from_idx, to_idx));
-            }
-        }
-    }
-
-    if cyclic_edges.is_empty() {
-        return;
-    }
-
-    for (from_idx, entry) in entries.iter_mut().enumerate() {
-        for diag in &mut entry.diagnostics {
-            if diag.code == "cycle.peer-barrel-import"
-                && diag.fields.get("type_only").map(String::as_str) != Some("true")
-                && let Some(barrel_rel) = diag.fields.get("barrel")
-            {
-                let target_abs = canonicalize_best_effort(&project_root.join(barrel_rel));
-                if let Some(&to_idx) = barrel_to_idx.get(&target_abs)
-                    && cyclic_edges.contains(&(from_idx, to_idx))
-                {
-                    diag.level = runtime_level;
-                }
-            }
-        }
-    }
-}
-
-fn can_reach(edges: &[Vec<usize>], start: usize, goal: usize) -> bool {
-    let mut stack = vec![start];
-    let mut visited: FxHashSet<usize> = FxHashSet::default();
-    while let Some(node) = stack.pop() {
-        if node == goal {
-            return true;
-        }
-        if !visited.insert(node) {
-            continue;
-        }
-        for &next in &edges[node] {
-            stack.push(next);
-        }
-    }
-    false
 }
 
 /// Aggregates excluded file counts across all entries in a [`ProjectPlan`].

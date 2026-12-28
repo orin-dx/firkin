@@ -26,8 +26,6 @@ use crate::file_io::{
 };
 use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportItem, ExportKind, FileExports, RelativePath};
 
-const MAX_PARSE_CACHE_ENTRIES: usize = 4_096;
-
 /// Recorded module specifier import or re-export used for barrel self-import detection.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct RecordedImport {
@@ -164,14 +162,9 @@ impl ParseCache {
     }
 
     fn insert(&self, key: ParseCacheKey, analysis: Arc<CachedAnalysis>) {
+        // Unbounded by design: there is one entry per analyzed file, and a cap would make every pass over a project
+        // larger than the cap re-parse files it evicted.
         let mut guard = self.entries.write().unwrap_or_else(PoisonError::into_inner);
-        if guard.len() >= MAX_PARSE_CACHE_ENTRIES && !guard.contains_key(&key) {
-            let to_remove = guard.len() / 2;
-            let keys: Vec<ParseCacheKey> = guard.keys().take(to_remove).cloned().collect();
-            for stale_key in keys {
-                guard.remove(&stale_key);
-            }
-        }
         guard.insert(key, analysis);
     }
 
@@ -262,7 +255,7 @@ struct StarWalkState<'a> {
     allocator: &'a mut Allocator,
     ctx: &'a AnalyzeContext<'a>,
     norm_root: &'a Utf8Path,
-    norm_barrels: &'a FxHashSet<Utf8PathBuf>,
+    norm_own_barrel: Option<&'a Utf8Path>,
     stack: Vec<Utf8PathBuf>,
     visited: FxHashMap<Utf8PathBuf, FxHashMap<String, ExportKind>>,
     deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
@@ -431,7 +424,7 @@ fn analyze_one_file(
             allocator,
             ctx: env.ctx,
             norm_root: &env.norm_root,
-            norm_barrels: &env.norm_barrels,
+            norm_own_barrel: env.norm_own_barrel.as_deref(),
             stack: Vec::new(),
             visited: FxHashMap::default(),
             deps: FxHashMap::default(),
@@ -563,6 +556,16 @@ impl StarWalkState<'_> {
         star: &StarExport,
         exports: &mut FxHashMap<String, ExportKind>,
     ) -> bool {
+        self.follow_star_target(from_file, star, exports, true)
+    }
+
+    fn follow_star_target(
+        &mut self,
+        from_file: &Utf8Path,
+        star: &StarExport,
+        exports: &mut FxHashMap<String, ExportKind>,
+        retry_stale_resolution: bool,
+    ) -> bool {
         let target = match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root) {
             StarResolution::Resolved(target) => target,
             StarResolution::ExternalPackage => {
@@ -581,10 +584,9 @@ impl StarWalkState<'_> {
             }
         };
 
-        // Never read a generated barrel from disk during `export *` expansion; doing so would
-        // re-import deleted exports in a zombie-export feedback loop.
-        if self.norm_barrels.contains(&target) {
-            self.skip_cache = true;
+        // Never follow `export *` into this entry's own barrel: it would re-import the entry's deleted exports in a
+        // zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
+        if self.is_own_barrel(&target) {
             return false;
         }
 
@@ -602,51 +604,24 @@ impl StarWalkState<'_> {
             return false;
         }
 
-        let (target, target_snap) = match read_snapshot(&target) {
-            Ok(snap) => (target, snap),
-            Err(_err) => {
-                // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
-                // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
-                if let Some(resolver) = self.ctx.resolver {
-                    resolver.clear_cache();
-                    if let StarResolution::Resolved(retried) =
-                        resolve_star_target(from_file, &star.specifier, Some(resolver), self.norm_root)
-                    {
-                        if self.norm_barrels.contains(&retried) {
-                            self.skip_cache = true;
-                            return false;
-                        }
-                        self.record_star_dir_stamps(from_file, &retried);
-                        if let Some(cycle_start) = self.stack.iter().position(|entry| entry == &retried) {
-                            let mut chain = self.stack[cycle_start..].to_vec();
-                            chain.push(retried);
-                            self.star_cycles.push(chain);
-                            return true;
-                        }
-                        if let Some(memoized) = self.visited.get(&retried) {
-                            merge_star_child_exports(exports, memoized, star.is_type);
-                            return false;
-                        }
-                        if let Ok(snap) = read_snapshot(&retried) {
-                            (retried, snap)
-                        } else {
-                            self.push_missing_target_diag(from_file, &star.specifier, Some(&retried));
-                            return false;
-                        }
-                    } else {
-                        self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
-                        return false;
-                    }
-                } else {
-                    self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
-                    return false;
-                }
+        let Ok(target_snap) = read_snapshot(&target) else {
+            // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
+            // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
+            if retry_stale_resolution && let Some(resolver) = self.ctx.resolver {
+                resolver.clear_cache();
+                return self.follow_star_target(from_file, star, exports, false);
             }
+            self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
+            return false;
         };
 
         let (child_exports, hit_cycle) = self.walk_loaded(&target, &target_snap);
         merge_star_child_exports(exports, &child_exports, star.is_type);
         hit_cycle
+    }
+
+    fn is_own_barrel(&self, target: &Utf8Path) -> bool {
+        self.norm_own_barrel == Some(target)
     }
 
     fn push_unresolved_bare_diag(&mut self, from_file: &Utf8Path, specifier: &str) {
@@ -1336,38 +1311,33 @@ fn check_barrel_self_imports(
         let barrel_rel = format_rel_path(&barrel_path, &env.norm_root);
         let is_own_barrel = env.norm_own_barrel.as_ref().is_none_or(|own| own == &barrel_path);
 
-        let (code, level, message) = if is_own_barrel {
-            let (level, message) = if import.is_type_only {
-                (
-                    DiagnosticLevel::Info,
-                    format!(
-                        "type-only import of barrel {barrel_rel} (specifier `{}`); erased at emit, prefer importing the source module directly",
-                        import.specifier
-                    ),
-                )
-            } else {
-                (
-                    runtime_level,
-                    format!(
-                        "imports barrel {barrel_rel} (specifier `{}`); import the source module directly to avoid circular initialization",
-                        import.specifier
-                    ),
-                )
-            };
-            ("cycle.barrel-self-import", level, message)
-        } else {
-            let message = if import.is_type_only {
+        // Type-only imports are erased at emit and cannot create a runtime cycle; runtime imports of any barrel,
+        // own or peer, report at the configured severity.
+        let level = if import.is_type_only { DiagnosticLevel::Info } else { runtime_level };
+        let spec = &import.specifier;
+        let (code, message) = match (is_own_barrel, import.is_type_only) {
+            (true, true) => (
+                "cycle.barrel-self-import",
                 format!(
-                    "type-only import of peer barrel {barrel_rel} (specifier `{}`); erased at emit",
-                    import.specifier
-                )
-            } else {
+                    "type-only import of barrel {barrel_rel} (specifier `{spec}`); erased at emit, prefer importing the source module directly"
+                ),
+            ),
+            (true, false) => (
+                "cycle.barrel-self-import",
                 format!(
-                    "imports peer barrel {barrel_rel} (specifier `{}`); prefer importing the source module directly if circular dependencies arise",
-                    import.specifier
-                )
-            };
-            ("cycle.peer-barrel-import", DiagnosticLevel::Info, message)
+                    "imports barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
+                ),
+            ),
+            (false, true) => (
+                "cycle.peer-barrel-import",
+                format!("type-only import of peer barrel {barrel_rel} (specifier `{spec}`); erased at emit"),
+            ),
+            (false, false) => (
+                "cycle.peer-barrel-import",
+                format!(
+                    "imports peer barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
+                ),
+            ),
         };
 
         let mut diag = Diagnostic::new(level, code, message, Some(file_rel.clone()))

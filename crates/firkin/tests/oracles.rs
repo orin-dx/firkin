@@ -590,6 +590,36 @@ fn tsconfig_file_set_matches_tsc_list_files_only() {
         write(&outdir_root, rel, "export const marker = 1;\n");
     }
     assert_file_set_matches_oracle(&outdir_root, &outdir_files, &["src/a.ts"]);
+
+    // An include entry is a directory only when its last segment has no `.`, `*` or `?`.
+    let wildcard_root = root.join("include-wildcard-last-segment");
+    write(
+        &wildcard_root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": { "noEmit": true, "skipLibCheck": true },
+            "include": ["src/*", "packages/*", "**/.generated", "lib"],
+            "exclude": ["packages/ignored/*"]
+        }"#,
+    );
+    let wildcard_files = [
+        "src/a.ts",
+        "src/sub/b.ts",
+        "packages/top.ts",
+        "packages/core/src/index.ts",
+        "packages/ignored/x.ts",
+        "deep/.generated/types.ts",
+        "lib/x.ts",
+        "lib/deep/y.ts",
+    ];
+    for rel in wildcard_files {
+        write(&wildcard_root, rel, "export const marker = 1;\n");
+    }
+    assert_file_set_matches_oracle(
+        &wildcard_root,
+        &wildcard_files,
+        &["src/a.ts", "packages/top.ts", "lib/x.ts", "lib/deep/y.ts"],
+    );
 }
 
 #[test]
