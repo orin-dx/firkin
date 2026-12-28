@@ -236,16 +236,16 @@ fn assert_generate_parity(text: &str, json: &str, toon: &str) {
 #[test]
 fn generate_formats_snapshot_and_differential_parity() {
     let (base, entries, stats) = sample_generate_fixture();
-    let text = render_generate(&base, &entries, &[], &stats, opts(RenderFormat::Text));
-    let json = render_generate(&base, &entries, &[], &stats, opts(RenderFormat::Json));
-    let toon = render_generate(&base, &entries, &[], &stats, opts(RenderFormat::Toon));
+    let text = render_generate(&base, &entries, &[], &stats, opts(RenderFormat::Text)).unwrap();
+    let json = render_generate(&base, &entries, &[], &stats, opts(RenderFormat::Json)).unwrap();
+    let toon = render_generate(&base, &entries, &[], &stats, opts(RenderFormat::Toon)).unwrap();
 
     insta::assert_snapshot!(
         text,
         @"
     wrote src/index.ts (3 exports)
     unchanged src/server.ts (2 exports)
-    summary: 1 written, 1 unchanged, 3 files skipped
+    summary: 1 written, 1 unchanged, 3 files skipped (default floor (test/story/spec/.d.ts) 2, firkin.toml exclude 1)
     warn src/button.ts: module imports its own barrel
     help: firkin explain src/button.ts
     "
@@ -353,9 +353,9 @@ fn assert_verify_parity(text: &str, json: &str, toon: &str) {
 #[test]
 fn verify_stale_formats_snapshot_and_differential_parity() {
     let (base, entries, stats) = sample_verify_fixture();
-    let text = render_verify(&base, &entries, &[], &stats, opts(RenderFormat::Text));
-    let json = render_verify(&base, &entries, &[], &stats, opts(RenderFormat::Json));
-    let toon = render_verify(&base, &entries, &[], &stats, opts(RenderFormat::Toon));
+    let text = render_verify(&base, &entries, &[], &stats, opts(RenderFormat::Text)).unwrap();
+    let json = render_verify(&base, &entries, &[], &stats, opts(RenderFormat::Json)).unwrap();
+    let toon = render_verify(&base, &entries, &[], &stats, opts(RenderFormat::Toon)).unwrap();
 
     insta::assert_snapshot!(
         text,
@@ -424,6 +424,11 @@ fn assert_explain_project_json_snapshot(json: &str) {
           "setting": "header",
           "value": "false",
           "source": "/proj/firkin.toml"
+        },
+        {
+          "setting": "exclude",
+          "value": "src/secret.ts",
+          "source": "default"
         }
       ],
       "entries": [
@@ -451,9 +456,9 @@ fn assert_explain_project_json_snapshot(json: &str) {
 }
 
 fn assert_explain_project(plan: &ProjectPlan) {
-    let text = render_explain(plan, None, opts(RenderFormat::Text));
-    let json = render_explain(plan, None, opts(RenderFormat::Json));
-    let toon = render_explain(plan, None, opts(RenderFormat::Toon));
+    let text = render_explain(plan, None, opts(RenderFormat::Text)).unwrap();
+    let json = render_explain(plan, None, opts(RenderFormat::Json)).unwrap();
+    let toon = render_explain(plan, None, opts(RenderFormat::Toon)).unwrap();
 
     insta::assert_snapshot!(
         text,
@@ -464,7 +469,8 @@ fn assert_explain_project(plan: &ProjectPlan) {
     specifier_extension: js (CLI flag)
     cycles: warn (default)
     header: false (/proj/firkin.toml)
-    entries: index=src/index.ts, hooks=src/hooks/index.ts [skipped] (/proj/firkin.toml)
+    exclude: src/secret.ts (default)
+    entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)
     files: 1 matched, 3 excluded (default floor (test/story/spec/.d.ts) 2, firkin.toml exclude 1)
     "
     );
@@ -478,12 +484,13 @@ fn assert_explain_project(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[5]{setting,value,source}:
+    settings[6]{setting,value,source}:
       type_format,declaration,default
       strip_internal,"true",tsconfig (compilerOptions.stripInternal)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
+      exclude,src/secret.ts,default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
       hooks,src/hooks/index.ts,shallow,true
@@ -494,10 +501,10 @@ fn assert_explain_project(plan: &ProjectPlan) {
 
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["matchedFiles"], 1);
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 5);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 6);
     assert_eq!(parsed.get("fileQuery"), None);
     for rendered in [text.as_str(), json.as_str(), toon.as_str()] {
-        for setting in ["type_format", "strip_internal", "specifier_extension", "cycles", "header"] {
+        for setting in ["type_format", "strip_internal", "specifier_extension", "cycles", "header", "exclude"] {
             assert!(rendered.contains(setting));
         }
         assert!(rendered.contains("compilerOptions.stripInternal"));
@@ -541,6 +548,11 @@ fn assert_explain_included_json_snapshot(json: &str) {
           "setting": "header",
           "value": "false",
           "source": "/proj/firkin.toml"
+        },
+        {
+          "setting": "exclude",
+          "value": "src/secret.ts",
+          "source": "default"
         }
       ],
       "entries": [
@@ -575,9 +587,9 @@ fn assert_explain_included_json_snapshot(json: &str) {
 
 fn assert_explain_included_file(plan: &ProjectPlan) {
     let query = Some(Utf8Path::new("src/button.ts"));
-    let text = render_explain(plan, query, opts(RenderFormat::Text));
-    let json = render_explain(plan, query, opts(RenderFormat::Json));
-    let toon = render_explain(plan, query, opts(RenderFormat::Toon));
+    let text = render_explain(plan, query, opts(RenderFormat::Text)).unwrap();
+    let json = render_explain(plan, query, opts(RenderFormat::Json)).unwrap();
+    let toon = render_explain(plan, query, opts(RenderFormat::Toon)).unwrap();
 
     insta::assert_snapshot!(
         text,
@@ -596,12 +608,13 @@ fn assert_explain_included_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[5]{setting,value,source}:
+    settings[6]{setting,value,source}:
       type_format,declaration,default
       strip_internal,"true",tsconfig (compilerOptions.stripInternal)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
+      exclude,src/secret.ts,default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
       hooks,src/hooks/index.ts,shallow,true
@@ -660,6 +673,11 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
           "setting": "header",
           "value": "false",
           "source": "/proj/firkin.toml"
+        },
+        {
+          "setting": "exclude",
+          "value": "src/secret.ts",
+          "source": "default"
         }
       ],
       "entries": [
@@ -694,9 +712,9 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
 
 fn assert_explain_excluded_file(plan: &ProjectPlan) {
     let query = Some(Utf8Path::new("src/button.test.ts"));
-    let text = render_explain(plan, query, opts(RenderFormat::Text));
-    let json = render_explain(plan, query, opts(RenderFormat::Json));
-    let toon = render_explain(plan, query, opts(RenderFormat::Toon));
+    let text = render_explain(plan, query, opts(RenderFormat::Text)).unwrap();
+    let json = render_explain(plan, query, opts(RenderFormat::Json)).unwrap();
+    let toon = render_explain(plan, query, opts(RenderFormat::Toon)).unwrap();
 
     insta::assert_snapshot!(
         text,
@@ -716,12 +734,13 @@ fn assert_explain_excluded_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[5]{setting,value,source}:
+    settings[6]{setting,value,source}:
       type_format,declaration,default
       strip_internal,"true",tsconfig (compilerOptions.stripInternal)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
+      exclude,src/secret.ts,default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
       hooks,src/hooks/index.ts,shallow,true
@@ -772,9 +791,9 @@ fn truncation_marker_is_counted_across_text_and_toon() {
     let stats = RunStats { files_scanned: 15, files_parsed: 15, cache_hits: 0, resolvers_created: 1 };
 
     let limited = |format| RenderOptions { format, verbose: false, quiet: false, limit: 2 };
-    let text = render_generate(&base, &entries, &[], &stats, limited(RenderFormat::Text));
-    let toon = render_generate(&base, &entries, &[], &stats, limited(RenderFormat::Toon));
-    let json = render_generate(&base, &entries, &[], &stats, limited(RenderFormat::Json));
+    let text = render_generate(&base, &entries, &[], &stats, limited(RenderFormat::Text)).unwrap();
+    let toon = render_generate(&base, &entries, &[], &stats, limited(RenderFormat::Toon)).unwrap();
+    let json = render_generate(&base, &entries, &[], &stats, limited(RenderFormat::Json)).unwrap();
 
     insta::assert_snapshot!(
         text,
@@ -782,6 +801,7 @@ fn truncation_marker_is_counted_across_text_and_toon() {
     wrote src/a/index.ts (1 exports)
     unchanged src/b/index.ts (2 exports)
     help: showing 2 of 5 barrels; pass --limit 5
+    summary: 3 written, 2 unchanged, 0 files skipped
     "
     );
 

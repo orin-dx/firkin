@@ -7,7 +7,7 @@ Measured performance, memory, and accuracy results for `firkin` across represent
 - **Hardware:** macOS arm64 (Apple Silicon).
 - **Binary:** `cargo build --release --bin firkin` (LTO, `codegen-units = 1`, stripped, **4.26 MB**).
 - **TypeScript oracle:** TypeScript **7.1.2** (`tsc --noEmit`).
-- **Competitors tested live:** `barrelsby`, `barrelify`, and `ctix@2.8.2` on Node.js v26.15.0.
+- **Competitors tested live:** `barrelsby` (latest npm release at benchmark time), `barrelify` (latest npm release at benchmark time), and `ctix@2.8.2` on Node.js v26.15.0.
 - **Timing:** end-to-end subprocess wall-clock medians (`process.hrtime.bigint()`) across 5–9 runs per scenario; peak RSS measured via `/usr/bin/time -l`; in-process warm benchmarks measured with `criterion` (`cargo bench --bench pipeline`).
 
 ## Representative repository scenarios
@@ -43,7 +43,7 @@ Throughput reaches **~100,000 files/sec** end-to-end as a cold CLI process at 5,
 
 ## Warm in-process `Session` (`criterion`)
 
-These numbers reflect `firkin watch` and the library API, where the BLAKE3+`(mtime, len)` parse cache and tsconfig resolvers stay warm across runs:
+These numbers reflect `firkin watch`, the Vite and Rolldown plugins, and the library API, where the BLAKE3+`(mtime, len)` parse cache and tsconfig resolvers stay warm across runs:
 
 | Benchmark | Shape | Median |
 | --- | --- | ---: |

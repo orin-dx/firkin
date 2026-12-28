@@ -1,5 +1,8 @@
 use tempfile::TempDir;
 
+use crate::config::CliOverrides;
+use crate::types::ResolvedExtension;
+
 use super::*;
 
 #[test]
@@ -290,4 +293,110 @@ fn explain_file_decision_prefers_live_entry_over_skipped_entry_sharing_source_di
     // Hypothetical test file in shared `src/` reports DefaultFloor.
     let (floor_dec, _) = explain_file_decision(&plan, Utf8Path::new("src/ghost.test.ts"));
     assert_eq!(floor_dec.excluded_by, Some(ExcludeReason::DefaultFloor));
+}
+
+#[test]
+fn plan_project_warns_on_ignored_defaults_enforces_enabled_false_and_reads_ancestor_package_type() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("package.json"), r#"{ "type": "module" }"#).unwrap();
+
+    let pkg = root.join("nested/pkg");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(pkg.join("tsconfig.json"), r#"{ "compilerOptions": { "moduleResolution": "NodeNext" } }"#).unwrap();
+    std::fs::write(pkg.join("firkin.toml"), "[defaults]\nheader = false\n").unwrap();
+    std::fs::write(pkg.join("src/a.ts"), "export const A = 1;\n").unwrap();
+
+    let session = Session::new();
+    let baseline = session.stats();
+    let plan = session.plan_project(&pkg, None, None, &ProjectOverrides::default()).unwrap();
+    let delta = session.stats_since(&baseline);
+    assert_eq!(delta.files_scanned, 1);
+    assert_eq!(delta.files_parsed, 1);
+    assert_eq!(delta.resolvers_created, 1);
+
+    // Ancestor package.json `"type": "module"` + NodeNext -> `.js` specifier extension.
+    assert_eq!(plan.settings.specifier_extension.value, ResolvedExtension::Js);
+    assert!(
+        plan.diagnostics.iter().any(|d| d.level == DiagnosticLevel::Warn && d.code == "config.ignored-defaults"),
+        "expected config.ignored-defaults warn diagnostic: {:?}",
+        plan.diagnostics
+    );
+
+    // `enabled = false` skips entries and emits `project.disabled` info diagnostic.
+    let disabled = session
+        .plan_project(&pkg, None, None, &ProjectOverrides { enabled: Some(false), ..Default::default() })
+        .unwrap();
+    assert_eq!(disabled.entries, Vec::new());
+    assert!(
+        disabled.diagnostics.iter().any(|d| d.level == DiagnosticLevel::Info && d.code == "project.disabled"),
+        "expected project.disabled diagnostic: {:?}",
+        disabled.diagnostics
+    );
+}
+
+#[test]
+fn plan_workspace_isolated_preserves_config_vs_runtime_error_classification() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+
+    let bad_toml = root.join("packages/bad-toml");
+    std::fs::create_dir_all(bad_toml.join("src")).unwrap();
+    std::fs::write(bad_toml.join("firkin.toml"), "[broken\n").unwrap();
+
+    let bad_ts = root.join("packages/bad-ts");
+    std::fs::create_dir_all(bad_ts.join("src")).unwrap();
+    std::fs::write(bad_ts.join("tsconfig.json"), "{ invalid json").unwrap();
+
+    let session = Session::new();
+    let runtime_only =
+        session.plan_workspace_isolated(std::slice::from_ref(&bad_ts), None, &ProjectOverrides::default()).unwrap();
+    assert!(!runtime_only.has_config_error);
+    assert_eq!(runtime_only.diagnostics[0].fields.get("errorCode").map(String::as_str), Some("firkin::tsconfig::load"));
+    assert_eq!(runtime_only.diagnostics[0].fields.get("errorClass").map(String::as_str), Some("runtime"));
+
+    let with_cfg_err =
+        session.plan_workspace_isolated(&[bad_toml, bad_ts], None, &ProjectOverrides::default()).unwrap();
+    assert!(with_cfg_err.has_config_error);
+    assert!(
+        with_cfg_err
+            .diagnostics
+            .iter()
+            .any(|d| d.fields.get("errorCode").map(String::as_str) == Some("firkin::config::invalid")
+                && d.fields.get("errorClass").map(String::as_str) == Some("config"))
+    );
+}
+
+#[test]
+fn invalidate_tsconfig_only_evicts_affected_projects() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    for pkg in ["p1", "p2"] {
+        let p = root.join(pkg);
+        std::fs::create_dir_all(p.join("src")).unwrap();
+        std::fs::write(p.join("tsconfig.json"), "{}\n").unwrap();
+        std::fs::write(p.join("src/mod.ts"), format!("export const {pkg}Val = 1;\n")).unwrap();
+    }
+
+    let session = Session::new();
+    let p1 = root.join("p1");
+    let p2 = root.join("p2");
+    drop(session.plan_project(&p1, None, None, &ProjectOverrides::default()).unwrap());
+    drop(session.plan_project(&p2, None, None, &ProjectOverrides::default()).unwrap());
+
+    session.invalidate_tsconfig(&p1.join("tsconfig.json"));
+
+    let b1 = session.stats();
+    drop(session.plan_project(&p1, None, None, &ProjectOverrides::default()).unwrap());
+    let d1 = session.stats_since(&b1);
+    assert_eq!(d1.files_parsed, 1);
+    assert_eq!(d1.cache_hits, 0);
+    assert_eq!(d1.resolvers_created, 1);
+
+    let b2 = session.stats();
+    drop(session.plan_project(&p2, None, None, &ProjectOverrides::default()).unwrap());
+    let d2 = session.stats_since(&b2);
+    assert_eq!(d2.files_parsed, 0);
+    assert_eq!(d2.cache_hits, 1);
+    assert_eq!(d2.resolvers_created, 0);
 }

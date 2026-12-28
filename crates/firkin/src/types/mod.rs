@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use camino::Utf8PathBuf;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// Relative path within an entry source directory, always using `/` separators.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -143,14 +145,15 @@ impl fmt::Display for Diagnostic {
 }
 
 /// Directory scanning depth strategy for an entry.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
 pub enum DepthMode {
     /// Scan every matching file recursively under the entry source root.
     #[default]
     Recursive,
     /// Scan only files directly inside the entry source root.
     Shallow,
-    /// Stop descending at subdirectories containing an `index.tsx` or `index.ts`.
+    /// Stop descending at subdirectories containing an `index.tsx`, `index.ts`, `index.mts`, or `index.cts`.
     DirectoryModules,
 }
 
@@ -181,7 +184,9 @@ impl fmt::Display for DepthMode {
 }
 
 /// Output syntax for type re-exports.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
 pub enum TypeFormat {
     /// Separate `export { ... }` and `export type { ... }` declarations.
     #[default]
@@ -215,7 +220,9 @@ impl fmt::Display for TypeFormat {
 }
 
 /// Configured specifier extension mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
 pub enum SpecifierExtension {
     /// Derive extension style from `tsconfig.json` `moduleResolution` and `package.json` `type`.
     #[default]
@@ -278,7 +285,9 @@ impl fmt::Display for ResolvedExtension {
 }
 
 /// Severity policy for barrel-induced cycle diagnostics.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
 pub enum CyclePolicy {
     /// Emit warnings without failing the run.
     #[default]
@@ -315,18 +324,81 @@ impl fmt::Display for CyclePolicy {
     }
 }
 
+/// Entry discovery mode (`config` or `package-json`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum EntriesMode {
+    /// Use explicit `[entries]` in `firkin.toml` or fall back to `src/index.ts`.
+    #[default]
+    Config,
+    /// Reverse-map entries from `package.json` `exports`, `module`, `main`, or `types`.
+    PackageJson,
+}
+
+impl EntriesMode {
+    /// Parses an entries discovery mode string (`config` or `package-json`).
+    pub fn parse(value: &str) -> Result<Self, crate::error::FirkinError> {
+        Self::parse_for_key("entries", value)
+    }
+
+    /// Parses an entries discovery mode string, reporting `key` in any error.
+    pub fn parse_for_key(key: &str, value: &str) -> Result<Self, crate::error::FirkinError> {
+        match value {
+            "config" => Ok(Self::Config),
+            "package-json" => Ok(Self::PackageJson),
+            _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                key: key.to_owned(),
+                value: value.to_owned(),
+                expected: "config, package-json",
+            }),
+        }
+    }
+}
+
+impl fmt::Display for EntriesMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Config => f.write_str("config"),
+            Self::PackageJson => f.write_str("package-json"),
+        }
+    }
+}
+
+/// Origin of in-memory configuration overrides for provenance reporting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum OverrideSource {
+    /// Supplied via command-line flags.
+    #[default]
+    Cli,
+    /// Supplied programmatically (for example through NAPI or a bundler plugin).
+    Programmatic,
+}
+
+impl OverrideSource {
+    /// Converts this override origin into a [`ValueSource`].
+    #[must_use]
+    pub const fn value_source(self) -> ValueSource {
+        match self {
+            Self::Cli => ValueSource::CliFlag,
+            Self::Programmatic => ValueSource::ProgrammaticOverride,
+        }
+    }
+}
+
 /// Where a resolved configuration value came from, for `explain` provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueSource {
     /// Provided on the command line.
     CliFlag,
+    /// Provided via programmatic options (NAPI or bundler plugin).
+    ProgrammaticOverride,
     /// Set in the project's `firkin.toml`.
     ProjectConfig(Utf8PathBuf),
     /// Inherited from the workspace root `firkin.toml` `[defaults]`.
     WorkspaceDefaults(Utf8PathBuf),
     /// Derived from `tsconfig.json` (and optionally `package.json`).
     Tsconfig(String),
-    /// Derived from `package.json` `exports`/`main`/`module`.
+    /// Derived from `package.json` `exports`/`main`/`module`/`types`.
     PackageJson(Utf8PathBuf),
     /// Built-in default.
     Default,
@@ -336,6 +408,7 @@ impl fmt::Display for ValueSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CliFlag => f.write_str("CLI flag"),
+            Self::ProgrammaticOverride => f.write_str("programmatic option"),
             Self::ProjectConfig(path) => write!(f, "{path}"),
             Self::WorkspaceDefaults(path) => write!(f, "workspace defaults ({path})"),
             Self::Tsconfig(detail) => write!(f, "tsconfig ({detail})"),
@@ -556,6 +629,19 @@ pub struct RunStats {
     pub cache_hits: usize,
     /// Distinct tsconfig resolvers created.
     pub resolvers_created: usize,
+}
+
+impl RunStats {
+    /// Computes the per-run delta between an earlier `baseline` snapshot and `self`.
+    #[must_use]
+    pub const fn delta_since(&self, baseline: &Self) -> Self {
+        Self {
+            files_scanned: self.files_scanned.saturating_sub(baseline.files_scanned),
+            files_parsed: self.files_parsed.saturating_sub(baseline.files_parsed),
+            cache_hits: self.cache_hits.saturating_sub(baseline.cache_hits),
+            resolvers_created: self.resolvers_created.saturating_sub(baseline.resolvers_created),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -6,15 +6,18 @@ Canonical format: `firkin.toml`. Decision and trade-offs in [ADR 0002](../adr/00
 
 | Source | Role |
 | --- | --- |
-| CLI flags | Highest priority, one run only |
+| CLI flags / plugin options (`CliOverrides` / `ProjectOverrides`) | Highest priority, one run only |
 | `firkin.toml` in the project directory | Project settings |
-| `firkin.toml` at the workspace root, `[defaults]` table | Shared settings for every project |
+| `firkin.toml` at the workspace root, `[defaults]` and `[workspace]` tables | Shared settings for every project |
+| Bundler fallback entries (`defaultEntries` from Vite `build.lib.entry` or Rolldown `input`) | Used only when neither options, project `firkin.toml` `[entries]`, nor opted-in `package.json` exports declare entries |
 | tsconfig-derived values | See [03](03-tsconfig.md) |
 | Built-in defaults | Lowest |
 
-Project keys replace workspace defaults per key. Lists replace, they do not merge, matching how tsconfig treats `include` and `exclude`. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
+Project keys replace workspace defaults per key. Lists (such as `exclude`) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
 
-There is no `package.json` field and no script config file. Plugin users pass the same options as an object ([08](08-napi-and-plugins.md#plugin-options)).
+Allowed keys under `[defaults]` (workspace root `firkin.toml` only): `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, and `entries`. Allowed keys under `[workspace]`: `entries` (`"config"` or `"package-json"`). Setting `enabled = false` is per-project only.
+
+There is no `package.json` config field and no script config file. Plugin users pass the same options as an object ([08](08-napi-and-plugins.md#plugin-options)).
 
 ## Keys
 
@@ -73,4 +76,4 @@ The loader rejects unknown keys with an error naming the key and the closest val
 
 ## Plugin options shape
 
-The Vite and Rolldown plugins accept an object with the same keys, camelCased (`typeFormat`, `stripInternal`, `specifierExtension`, `header`, `entries`, `entry`). When a `firkin.toml` exists in the plugin's root, the object overrides it per key. The entries Vite or Rolldown already know (`build.lib.entry`, `input`) are the default when neither source sets `[entries]`.
+The Vite and Rolldown plugins accept a `FirkinOptions` object with camelCased keys (`cwd`, `config`, `tsconfig`, `typeFormat`, `stripInternal`, `specifierExtension`, `cycles`, `header`, `force`, `enabled`, `exclude`, `skip`, `entries`, `entry`, `workspace`). `force` is a CLI/plugin option only (not a `firkin.toml` key), and `entries = "package-json"` maps to `workspace: { entries: "package-json" }`. When a `firkin.toml` exists in the plugin's root, explicit plugin options override it per key, while bundler-derived entries (`build.lib.entry`, `input`) pass through `defaultEntries` below `firkin.toml` `[entries]` and opted-in `package.json` exports.

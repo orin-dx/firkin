@@ -15,7 +15,7 @@ publish = false
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:dialoguer", "dep:miette"]
+cli = ["dep:clap", "dep:dialoguer", "dep:miette", "dep:signal-hook"]
 
 [lib]
 name = "firkin"
@@ -62,6 +62,7 @@ toml.workspace = true
 clap = { workspace = true, optional = true }
 dialoguer = { workspace = true, optional = true }
 miette = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true

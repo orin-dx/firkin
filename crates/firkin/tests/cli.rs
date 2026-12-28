@@ -162,10 +162,10 @@ fn formats_json_and_toon_work_across_generate_verify_and_explain() {
 
     let (code, stdout, _) = run_exec(&["explain", "--format", "toon", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(stdout.contains("settings[5]{setting,value,source}:"));
+    assert!(stdout.contains("settings[6]{setting,value,source}:"));
 
-    let (code, _, stderr) = run_exec(&["generate", "--format", "yaml", "--cwd", root.as_str()]);
-    assert_eq!(code, ExitCode::from(2));
+    let (code, _, stderr) = run_bin(&["generate", "--format", "yaml", "--cwd", root.as_str()], None);
+    assert_eq!(code, 2);
     assert!(stderr.contains("yaml"));
 }
 
@@ -311,12 +311,12 @@ fn invalid_cli_arguments_and_config_errors_exit_2() {
     assert_eq!(bin_code, 2);
     assert!(bin_err.contains("bad"));
 
-    let (code, _, stderr) = run_exec(&["--cwd", root.as_str(), "--specifier-extension", "mjs"]);
-    assert_eq!(code, ExitCode::from(2));
+    let (code, _, stderr) = run_bin(&["--cwd", root.as_str(), "--specifier-extension", "mjs"], None);
+    assert_eq!(code, 2);
     assert!(stderr.contains("mjs"));
 
-    let (code, _, stderr) = run_exec(&["--cwd", root.as_str(), "--cycles", "ignore"]);
-    assert_eq!(code, ExitCode::from(2));
+    let (code, _, stderr) = run_bin(&["--cwd", root.as_str(), "--cycles", "ignore"], None);
+    assert_eq!(code, 2);
     assert!(stderr.contains("ignore"));
 
     for bad_entry in ["badformat", "=src/index.ts", "index="] {
@@ -824,40 +824,10 @@ fn bin_blackbox_init_prefers_tsconfig_json_over_app_and_targets_non_index_entry(
 }
 
 #[test]
-fn fallback_entries_yield_to_firkin_toml_and_package_json() {
-    let (_dir, root) = temp_root();
-    write(&root, "tsconfig.json", r#"{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }"#);
-    write(&root, "src/lib.ts", "export const Lib = 1;\n");
-    write(&root, "src/alt/a.ts", "export const Alt = 1;\n");
-    write(&root, "src/pkg/p.ts", "export const Pkg = 1;\n");
-
-    let session = firkin::Session::new();
-    let mut cli = firkin::config::CliOverrides::default();
-    cli.fallback_entries.insert("alt".to_owned(), "src/alt/index.ts".to_owned());
-
-    // Without firkin.toml or package-json opt-in, fallback_entries beats built-in src/index.ts.
-    let plan1 = session.plan_project(&root, None, None, &cli).unwrap();
-    assert_eq!(plan1.entries.len(), 1);
-    assert_eq!(plan1.entries[0].name, "alt");
-
-    // With firkin.toml [entries], project config beats fallback_entries.
-    write(&root, "firkin.toml", "[entries]\nmain = \"src/index.ts\"\n");
-    let plan2 = session.plan_project(&root, None, None, &cli).unwrap();
-    assert_eq!(plan2.entries.len(), 1);
-    assert_eq!(plan2.entries[0].name, "main");
-
-    // With entries = "package-json" and package.json exports, package.json beats fallback_entries.
-    write(&root, "firkin.toml", "entries = \"package-json\"\n");
-    write(&root, "package.json", r#"{ "name": "pkg", "exports": { "./pkg": "./dist/pkg/index.js" } }"#);
-    write(&root, "src/pkg/index.ts", "");
-    let plan3 = session.plan_project(&root, None, None, &cli).unwrap();
-    assert_eq!(plan3.entries.len(), 1);
-    assert_eq!(plan3.entries[0].name, "pkg");
-}
-
-#[test]
 fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard() {
-    // 1. Workspace fault isolation: one broken package (non-barrel + invalid tsconfig) does not stop healthy siblings.
+    // 1. Workspace fault isolation: one broken package (non-barrel + invalid tsconfig + invalid toml)
+    //    does not stop healthy siblings. A config error (`bad-toml`) exits 2, while runtime-only
+    //    errors (`bad-cfg` / `non-barrel`) exit 1.
     let (_dir, ws_root) = temp_root();
     write(&ws_root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
 
@@ -879,8 +849,9 @@ fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard()
     write(&ws_root, "packages/non-barrel/src/a.ts", "export const A = 1;\n");
     write(&ws_root, "packages/non-barrel/src/index.ts", "export function custom() { return 1; }\n");
 
+    // With invalid firkin.toml present, workspace mode exits 2 while still writing healthy siblings.
     let (code, stdout, _stderr) = run_bin(&["--workspace", "--cwd", ws_root.as_str()], None);
-    assert_eq!(code, 1, "broken packages must cause exit 1, stdout={stdout}");
+    assert_eq!(code, 2, "workspace config error must exit 2, stdout={stdout}");
     assert!(
         stdout.contains("wrote packages/good/src/index.ts (1 exports)"),
         "healthy sibling must still run: {stdout}"
@@ -892,16 +863,23 @@ fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard()
 
     // 2. Workspace explain (auto-workspace at root, --root, json format, and file query inside/outside).
     let (exp_code, exp_out, _exp_err) = run_exec(&["explain", "--cwd", ws_root.as_str()]);
-    assert_eq!(exp_code, ExitCode::from(1), "bad-cfg error should exit 1: {exp_out}");
+    assert_eq!(exp_code, ExitCode::from(2), "bad-toml config error should exit 2: {exp_out}");
     assert!(exp_out.contains("project: packages/good"), "stdout: {exp_out}");
     assert!(exp_out.contains("error packages/bad-cfg:"), "stdout: {exp_out}");
 
     let (exp_json_code, exp_json_out, _) =
         run_exec(&["explain", "--workspace", "--root", ws_root.as_str(), "--format", "json"]);
-    assert_eq!(exp_json_code, ExitCode::from(1));
+    assert_eq!(exp_json_code, ExitCode::from(2));
     let parsed_exp: serde_json::Value = serde_json::from_str(&exp_json_out).unwrap();
     assert!(parsed_exp["projects"].as_array().unwrap().len() >= 2);
     assert!(parsed_exp["diagnostics"].as_array().unwrap().len() >= 2);
+
+    // Fix bad-toml so only runtime errors remain -> workspace mode exits 1.
+    write(&ws_root, "packages/bad-toml/firkin.toml", "header = true\n");
+    let (runtime_code, runtime_out, _) = run_bin(&["--workspace", "--cwd", ws_root.as_str()], None);
+    assert_eq!(runtime_code, 1, "runtime-only workspace errors must exit 1, stdout={runtime_out}");
+    assert!(runtime_out.contains("error packages/bad-cfg:"));
+    assert!(runtime_out.contains("error packages/non-barrel:"));
 
     let (exp_file_code, exp_file_out, exp_file_err) =
         run_exec(&["explain", "--workspace", "packages/good/src/ok.ts", "--cwd", ws_root.as_str()]);
@@ -923,7 +901,9 @@ fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard()
         run_exec(&["generate", "--workspace", "--config", "custom.toml", "--cwd", ws_root.as_str()]);
     assert_eq!(bad_combo_code, ExitCode::from(2));
     assert!(
-        bad_combo_err.contains("omit --config") && bad_combo_err.contains("--workspace"),
+        bad_combo_err.contains("firkin::usage")
+            && bad_combo_err.contains("--config")
+            && bad_combo_err.contains("--workspace"),
         "stderr: {bad_combo_err}"
     );
 
@@ -1016,20 +996,180 @@ fn bin_blackbox_init_workspace_root_peer_entries_explain_pruned_and_skipped_coun
     assert!(exp_skipped.contains("peer entry boundary") && exp_skipped.contains("skipped"), "stdout: {exp_skipped}");
     let (_, exp_js, _) = run_exec(&["explain", "src/helper.js", "--cwd", peer_root.as_str()]);
     assert!(exp_js.contains("unsupported extension"), "stdout: {exp_js}");
+}
 
-    // 4. ParseCache distinguishes switched tsconfig paths inside one Session.
-    let (_ts_dir, ts_root) = temp_root();
-    write(&ts_root, "tsconfig.a.json", r#"{ "compilerOptions": { "paths": { "@/*": ["./targets/a/*"] } } }"#);
-    write(&ts_root, "tsconfig.b.json", r#"{ "compilerOptions": { "paths": { "@/*": ["./targets/b/*"] } } }"#);
-    write(&ts_root, "targets/a/mod.ts", "export const FromA = 1;\n");
-    write(&ts_root, "targets/b/mod.ts", "export const FromB = 2;\n");
-    write(&ts_root, "src/facade.ts", "export * from \"@/mod\";\n");
+#[test]
+fn fatal_errors_render_as_json_and_toon_and_scoped_help_hides_unused_flags() {
+    let (_dir, root) = temp_root();
+    write(&root, "firkin.toml", "headdr = false\n");
+    write(&root, "src/a.ts", "export const A = 1;\n");
 
-    let session = firkin::Session::new();
-    let cli_a = firkin::config::CliOverrides { tsconfig: Some("tsconfig.a.json".to_owned()), ..Default::default() };
-    let cli_b = firkin::config::CliOverrides { tsconfig: Some("tsconfig.b.json".to_owned()), ..Default::default() };
-    let plan_a = session.plan_project(&ts_root, None, None, &cli_a).unwrap();
-    let plan_b = session.plan_project(&ts_root, None, None, &cli_b).unwrap();
-    assert!(plan_a.entries[0].content.contains("FromA") && !plan_a.entries[0].content.contains("FromB"));
-    assert!(plan_b.entries[0].content.contains("FromB") && !plan_b.entries[0].content.contains("FromA"));
+    // Fatal config error in JSON format -> structured JSON envelope on stderr, exit 2.
+    let (json_code, json_out, json_err) = run_exec(&["generate", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(json_code, ExitCode::from(2));
+    assert_eq!(json_out, "");
+    let err_parsed: serde_json::Value = serde_json::from_str(&json_err).unwrap();
+    assert_eq!(err_parsed["error"]["code"], "firkin::config::unknown_key");
+    assert!(err_parsed["error"]["message"].as_str().unwrap().contains("headdr"));
+    assert_eq!(err_parsed["error"]["help"], "run `firkin schema` to inspect valid keys");
+
+    // Fatal config error in TOON format -> michi AgentResponse error with hint on stderr, exit 2.
+    let (toon_code, toon_out, toon_err) = run_exec(&["generate", "--format", "toon", "--cwd", root.as_str()]);
+    assert_eq!(toon_code, ExitCode::from(2));
+    assert_eq!(toon_out, "");
+    assert!(toon_err.contains("firkin::config::unknown_key"), "stderr: {toon_err}");
+    assert!(toon_err.contains("help[1]: run `firkin schema` to inspect valid keys"), "stderr: {toon_err}");
+
+    // Fatal runtime error (`NonBarrelTarget`) in JSON format -> exit 1.
+    write(&root, "firkin.toml", "header = true\n");
+    write(&root, "src/index.ts", "export function custom() { return 1; }\n");
+    let (rt_code, _, rt_err) = run_exec(&["generate", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(rt_code, ExitCode::from(1));
+    let rt_parsed: serde_json::Value = serde_json::from_str(&rt_err).unwrap();
+    assert_eq!(rt_parsed["error"]["code"], "firkin::write::non_barrel_target");
+
+    // `firkin schema --help` and `firkin init --help` do not advertise pipeline-only flags.
+    let (schema_code, schema_help, _) = run_bin(&["schema", "--help"], None);
+    assert_eq!(schema_code, 0);
+    assert!(!schema_help.contains("--workspace"), "schema --help: {schema_help}");
+    assert!(!schema_help.contains("--tsconfig"), "schema --help: {schema_help}");
+
+    let (init_code, init_help, _) = run_bin(&["init", "--help"], None);
+    assert_eq!(init_code, 0);
+    assert!(init_help.contains("--yes"));
+    assert!(init_help.contains("--cwd"));
+    assert!(init_help.contains("--force"));
+    assert!(!init_help.contains("--workspace"), "init --help: {init_help}");
+    assert!(!init_help.contains("--cycles"), "init --help: {init_help}");
+}
+
+#[test]
+fn cli_supports_all_alias_moon_workspace_output_collision_and_explain_file_diagnostics() {
+    // 1. `.moon/workspace.yml` workspace CLI + `--all` alias + relative banner.
+    let (_moon_dir, moon_root) = temp_root();
+    write(&moon_root, ".moon/workspace.yml", "projects:\n  - 'packages/*'\n");
+    write(&moon_root, "packages/core/package.json", r#"{ "name": "@moon/core", "main": "dist/index.js" }"#);
+    write(&moon_root, "packages/core/tsconfig.json", "{}\n");
+    write(&moon_root, "packages/core/src/core.ts", "export const Core = 1;\n");
+
+    let (auto_code, auto_out, auto_err) = run_bin(&["--cwd", moon_root.as_str()], None);
+    assert_eq!(auto_code, 0, "stderr: {auto_err}");
+    assert!(auto_out.contains("workspace mode (detected .moon/workspace.yml)"), "stdout: {auto_out}");
+    assert!(auto_out.contains("wrote packages/core/src/index.ts (1 exports)"), "stdout: {auto_out}");
+
+    let (all_code, all_out, all_err) =
+        run_bin(&["verify", "--all", "--cwd", moon_root.join("packages/core").as_str()], None);
+    assert_eq!(all_code, 0, "stderr: {all_err}");
+    assert!(all_out.contains("ok packages/core/src/index.ts"), "stdout: {all_out}");
+
+    // 2. OutputCollision exits 1 across workspace projects sharing an output path.
+    let (_col_dir, col_root) = temp_root();
+    write(&col_root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(&col_root, "packages/a/package.json", r#"{ "name": "a", "main": "dist/index.js" }"#);
+    write(&col_root, "packages/a/tsconfig.json", "{}\n");
+    write(&col_root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\n");
+    write(&col_root, "packages/a/src/x.ts", "export const X = 1;\n");
+    // Symlink packages/b/src -> packages/a/src so both projects claim the same canonical output path.
+    #[cfg(unix)]
+    {
+        write(&col_root, "packages/b/package.json", r#"{ "name": "b", "main": "dist/index.js" }"#);
+        write(&col_root, "packages/b/tsconfig.json", "{}\n");
+        write(&col_root, "packages/b/firkin.toml", "[entries]\nindex = \"src/index.ts\"\n");
+        std::os::unix::fs::symlink(col_root.join("packages/a/src"), col_root.join("packages/b/src")).unwrap();
+        // Verify collision via direct absolute output paths in two sibling configs using a shared dir inside root.
+        let shared_root = col_root.join("packages/shared");
+        write(&shared_root, "package.json", r#"{ "name": "shared", "main": "dist/index.js" }"#);
+        write(&shared_root, "tsconfig.json", "{}\n");
+        write(&shared_root, "firkin.toml", "[entries]\nindex = \"nested/src/index.ts\"\n");
+        write(&shared_root, "nested/package.json", r#"{ "name": "nested", "main": "dist/index.js" }"#);
+        write(&shared_root, "nested/tsconfig.json", "{}\n");
+        write(&shared_root, "nested/firkin.toml", "[entries]\nindex = \"src/index.ts\"\n");
+        write(&shared_root, "nested/src/y.ts", "export const Y = 1;\n");
+        write(&col_root, "pnpm-workspace.yaml", "packages:\n  - 'packages/shared'\n  - 'packages/shared/nested'\n");
+
+        let (col_code, _, col_err) = run_bin(&["--workspace", "--format", "json", "--cwd", col_root.as_str()], None);
+        assert_eq!(col_code, 1, "expected exit 1 on OutputCollision, stderr={col_err}");
+        let col_json: serde_json::Value = serde_json::from_str(&col_err).unwrap();
+        assert_eq!(col_json["error"]["code"], "firkin::workspace::output_collision");
+    }
+
+    // 3. `firkin explain <file>` prints diagnostics on that file.
+    let (_diag_dir, diag_root) = temp_root();
+    write(&diag_root, "tsconfig.json", "{}\n");
+    write(&diag_root, "src/a.ts", "export const Dup = 1;\n");
+    write(&diag_root, "src/b.ts", "export const Dup = 2;\n");
+
+    let (exp_code, exp_out, exp_err) = run_exec(&["explain", "src/b.ts", "--cwd", diag_root.as_str()]);
+    assert_eq!(exp_code, ExitCode::SUCCESS, "stderr: {exp_err}");
+    assert!(exp_out.contains("status: included in entry `index` -> src/index.ts"), "stdout: {exp_out}");
+    assert!(exp_out.contains("warn src/b.ts:") && exp_out.contains("Dup"), "stdout: {exp_out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export const Alpha = 1;\n");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_firkin"))
+        .args(["watch", "--debounce-ms", "40", "--cwd", root.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // The initial barrel is written before the watcher registers its paths; the first report on stdout comes after,
+    // so wait for that before changing files.
+    let mut stdout = child.stdout.take().unwrap();
+    let (first_output_tx, first_output_rx) = std::sync::mpsc::channel();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        let mut buf = [0_u8; 4096];
+        while let Ok(n) = stdout.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if collected.is_empty() && first_output_tx.send(()).is_err() {
+                break;
+            }
+            collected.extend_from_slice(&buf[..n]);
+        }
+        collected
+    });
+    assert!(first_output_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "watch subprocess printed no initial report");
+    let barrel = root.join("src/index.ts");
+    assert!(barrel.is_file(), "watch subprocess did not generate initial barrel");
+
+    write(&root, "src/b.ts", "export const Beta = 2;\n");
+    let deadline2 = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline2 {
+        if std::fs::read_to_string(&barrel).is_ok_and(|c| c.contains("Beta")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        std::fs::read_to_string(&barrel).unwrap().contains("export { Beta } from \"./b\";"),
+        "watch subprocess did not regenerate barrel after adding src/b.ts"
+    );
+
+    // Send SIGINT to the watch child process and verify clean exit code 0.
+    let pid = child.id().to_string();
+    let kill_status = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+    assert!(kill_status.success());
+
+    let output = child.wait_with_output().unwrap();
+    let stdout = stdout_reader.join().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "watch should exit 0 on SIGINT; stdout={}, stderr={}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

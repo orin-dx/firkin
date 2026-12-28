@@ -11,11 +11,9 @@ Reasons carried over from that ADR: a WASM extension duplicates the command surf
 `firkin generate --workspace` (or `--all`) finds projects from the workspace root. Running `firkin` at a workspace root directory that has no `src/` directory auto-enables `--workspace`.
 
 1. Find the root: walk up from the current directory to the first directory containing `.moon/workspace.yml`, `pnpm-workspace.yaml`, or a `package.json` with `workspaces`. `--root` overrides.
-2. Walk the tree with the `ignore` crate (respects `.gitignore`), skipping the default deny directories.
-3. A project is a directory with a `package.json` and a `tsconfig.json`, and either a `firkin.toml` or a workspace default that enables it.
+2. Discover candidate directories: when `pnpm-workspace.yaml` (`packages`) or `package.json` (`workspaces`) declares member globs, expand and filter by those globs (honoring negation patterns such as `!packages/internal/**`); otherwise walk the tree with the `ignore` crate (respects `.gitignore`), skipping the default deny directories.
+3. A candidate directory with both `package.json` and `tsconfig.json` is included when it has a `firkin.toml` (unless `enabled = false`), when root `firkin.toml` defines `[defaults]`, or when it passes the library heuristic (`src/index.ts`/`src/index.tsx` or `package.json` `exports`, `main`, or `module`). Skipped projects are reported via `workspace.skipped-projects`.
 4. Sort projects by path. Output order is the sort order, never walk order.
-
-Open question 3: read moon's `projects` globs from `.moon/workspace.yml` instead of walking. `callisto` walks, and a walk works for pnpm and npm workspaces with no moon, so walking is the default. Revisit if the walk is slow on large repos.
 
 ## One process, many projects
 
@@ -40,7 +38,7 @@ Optional: when `firkin.toml` has no `[entries]`, derive them from `package.json`
 - If a mapping is ambiguous or the source file is missing, do not guess: warn `entries.unmapped` and list the unmapped export keys.
 - The default entry when nothing maps is `index` at `src/index.ts`.
 
-This is a convenience with a precision cost. It ships in M6 behind `entries = "package-json"`, off by default.
+This is opt-in and off by default: enable per project with `entries = "package-json"`, at the workspace root with `[workspace] entries = "package-json"` or `[defaults] entries = "package-json"`, or in JS/plugins with `workspace: { entries: "package-json" }`.
 
 ## moon tasks
 
@@ -74,7 +72,7 @@ Distribution for proto users: a TOML plugin pointing at GitHub release assets, a
 Peer-entry exclusion ([02](02-baseline-behavior.md#entries-and-peer-boundaries)) applies inside one project. Across projects:
 
 - A project's scan never enters a nested project's directory (a directory with its own `package.json` and `tsconfig.json`). Skipped with an info line naming it.
-- Two projects never write the same output path. Detected up front; error `workspace.output-collision` naming both.
+- Two projects never write the same output path. Detected up front before any writes; raises fatal `FirkinError::OutputCollision` (`firkin::workspace::output_collision`) naming the colliding output path and both projects.
 
 ## Watch
 

@@ -84,6 +84,7 @@ schemars = "1.2"
 strsim = "0.11"
 clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
 dialoguer = "0.12"
+signal-hook = { version = "0.4", default-features = false }
 # Published as michi-core; renamed so code keeps the `michi::` path.
 michi = { package = "michi-core", version = "0.10.0", features = ["serde"] }
 

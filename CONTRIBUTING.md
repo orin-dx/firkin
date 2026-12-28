@@ -26,7 +26,7 @@ just install-tools  # nextest, llvm-cov, machete, mutants, deny, typos, zizmor
 | `just mutants` | Mutation testing, on demand only |
 | `just changeset <bump> "<summary>"` | Record a pending change for the next release (Callisto) |
 | `just changesets` | Check Callisto config and pending changesets |
-| `just verify-release <version>` | Check a published release: tag, assets, crates.io, attestation, binary |
+| `just verify-release <version>` | Check a published release: tag, assets, npm packages, attestation, binary |
 
 ## Where things stand
 
@@ -42,7 +42,7 @@ Conventions are in [AGENTS.md](AGENTS.md). Highlights: no `unwrap()`/`expect()`/
 
 ## Pull requests
 
-- CI's aggregate `CI` check must pass: lint, tests on Linux and macOS, MSRV, line coverage, and audit. The same checks run on the merge queue's combined commit and again on every push to main; a red main opens or updates a `ci-red` issue.
+- CI's aggregate `CI` check must pass: lint, tests on Linux and macOS, MSRV, line coverage, audit, changesets, and node. The same checks run on the merge queue's combined commit and again on every push to main; a red main opens or updates a `ci-red` issue.
 - Keep a PR to one topic.
 - A change users can see needs a changeset. Internal changes (tests, CI, docs, refactors) do not.
 
@@ -50,7 +50,7 @@ Conventions are in [AGENTS.md](AGENTS.md). Highlights: no `unwrap()`/`expect()`/
 
 Each changeset becomes one bullet in the changelog. Each version lists its bullets under `Major Changes`, `Minor Changes` and `Patch Changes` headings, below the release date and a compare link. The release PR titles each change by its first line and collapses the rest.
 
-- **One topic per file** in `.changeset/`, with `firkin: minor` for a new capability or `firkin: patch` for a fix.
+- **One topic per file** in `.changeset/`, with `"cargo/firkin": minor` for a new capability or `"cargo/firkin": patch` for a fix (or run `just changeset minor "..."`).
 - **Entries appear in filename order within their bump heading.** Prefix a filename with `0-` (then `1-`) to make an entry lead its heading.
 - **Put identifiers, flags and syntax in backticks.**
 - `just changesets` validates them. The rendered text only shows in the release PR, so read it there before merging.

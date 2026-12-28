@@ -3,7 +3,8 @@ use std::fs;
 use std::path::Path;
 
 use firkin::Session;
-use firkin::types::{CyclePolicy, DepthMode, SpecifierExtension, TypeFormat};
+use firkin::config::EntryOverride;
+use firkin::types::{CyclePolicy, DepthMode, EntriesMode, OverrideSource, SpecifierExtension, TypeFormat};
 use napi::Status;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -44,6 +45,7 @@ fn try_from_maps_every_option_field_faithfully() {
         header: Some(false),
         force: Some(true),
         enabled: Some(false),
+        verbose: Some(true),
         exclude: Some(vec!["**/*.stories.ts".to_owned()]),
         skip: Some(vec!["icons".to_owned()]),
         entries: Some(HashMap::from([("index".to_owned(), "src/index.ts".to_owned())])),
@@ -64,26 +66,28 @@ fn try_from_maps_every_option_field_faithfully() {
         parsed.explicit_config.as_deref().map(Utf8Path::as_str),
         Some(format!("{}/custom.toml", dir_str(&dir)).as_str())
     );
-    assert_eq!(parsed.cli.tsconfig.as_deref(), Some("tsconfig.build.json"));
-    assert_eq!(parsed.cli.type_format, Some(TypeFormat::Modifier));
-    assert_eq!(parsed.cli.strip_internal, Some(true));
-    assert_eq!(parsed.cli.specifier_extension, Some(SpecifierExtension::Js));
-    assert_eq!(parsed.cli.cycles, Some(CyclePolicy::Error));
-    assert_eq!(parsed.cli.header, Some(false));
+    assert_eq!(parsed.overrides.source, OverrideSource::Programmatic);
+    assert_eq!(parsed.overrides.tsconfig.as_deref(), Some("tsconfig.build.json"));
+    assert_eq!(parsed.overrides.type_format, Some(TypeFormat::Modifier));
+    assert_eq!(parsed.overrides.strip_internal, Some(true));
+    assert_eq!(parsed.overrides.specifier_extension, Some(SpecifierExtension::Js));
+    assert_eq!(parsed.overrides.cycles, Some(CyclePolicy::Error));
+    assert_eq!(parsed.overrides.header, Some(false));
     assert!(parsed.force);
-    assert_eq!(parsed.enabled, Some(false));
-    assert_eq!(parsed.exclude, Some(vec!["**/*.stories.ts".to_owned()]));
-    assert_eq!(parsed.cli.skip, vec!["icons".to_owned()]);
-    assert_eq!(parsed.cli.entries.get("index").map(String::as_str), Some("src/index.ts"));
-    assert_eq!(parsed.cli.fallback_entries.get("fallback").map(String::as_str), Some("src/fallback.ts"));
+    assert!(parsed.verbose);
+    assert_eq!(parsed.overrides.enabled, Some(false));
+    assert_eq!(parsed.overrides.exclude, Some(vec!["**/*.stories.ts".to_owned()]));
+    assert_eq!(parsed.overrides.skip, vec!["icons".to_owned()]);
+    assert_eq!(parsed.overrides.entries.get("index").map(String::as_str), Some("src/index.ts"));
+    assert_eq!(parsed.overrides.fallback_entries.get("fallback").map(String::as_str), Some("src/fallback.ts"));
     assert_eq!(
-        parsed.entry.get("index"),
-        Some(&ParsedEntryOverride {
+        parsed.overrides.entry.get("index"),
+        Some(&EntryOverride {
             depth: Some(DepthMode::DirectoryModules),
             exclude_dirs: Some(vec!["internal".to_owned()]),
         })
     );
-    assert_eq!(parsed.workspace_entries, Some(WorkspaceEntriesMode::PackageJson));
+    assert_eq!(parsed.overrides.entries_mode, Some(EntriesMode::PackageJson));
 }
 
 #[test]
@@ -92,11 +96,20 @@ fn try_from_rejects_unknown_enum_strings_across_all_entry_points() {
     write_file(dir.path(), "src/a.ts", "export const a = 1;\n");
 
     let invalid_cases: Vec<(&str, NapiOptions)> = vec![
-        ("inline-type", NapiOptions { type_format: Some("inline-type".to_owned()), ..base_options(&dir) }),
-        ("mjs", NapiOptions { specifier_extension: Some("mjs".to_owned()), ..base_options(&dir) }),
-        ("fatal", NapiOptions { cycles: Some("fatal".to_owned()), ..base_options(&dir) }),
         (
-            "deepest",
+            "[firkin::config::invalid_value] invalid value `inline-type` for `type_format`; expected one of: declaration, modifier",
+            NapiOptions { type_format: Some("inline-type".to_owned()), ..base_options(&dir) },
+        ),
+        (
+            "[firkin::config::invalid_value] invalid value `mjs` for `specifier_extension`; expected one of: auto, none, js, ts",
+            NapiOptions { specifier_extension: Some("mjs".to_owned()), ..base_options(&dir) },
+        ),
+        (
+            "[firkin::config::invalid_value] invalid value `fatal` for `cycles`; expected one of: warn, error, off",
+            NapiOptions { cycles: Some("fatal".to_owned()), ..base_options(&dir) },
+        ),
+        (
+            "[firkin::config::invalid_value] invalid value `deepest` for `depth`; expected one of: recursive, shallow, directory-modules",
             NapiOptions {
                 entry: Some(HashMap::from([(
                     "index".to_owned(),
@@ -106,7 +119,7 @@ fn try_from_rejects_unknown_enum_strings_across_all_entry_points() {
             },
         ),
         (
-            "magic",
+            "[firkin::config::invalid_value] invalid value `magic` for `workspace.entries`; expected one of: config, package-json",
             NapiOptions {
                 workspace: Some(NapiWorkspaceOptions { entries: Some("magic".to_owned()) }),
                 ..base_options(&dir)
@@ -114,30 +127,18 @@ fn try_from_rejects_unknown_enum_strings_across_all_entry_points() {
         ),
     ];
 
-    for (rejected_value, opts) in invalid_cases {
+    for (expected_reason, opts) in invalid_cases {
         let gen_err = generate(Some(opts.clone())).unwrap_err();
         assert_eq!(gen_err.status, Status::InvalidArg);
-        assert!(
-            gen_err.reason.contains(rejected_value),
-            "generate error `{}` should name `{rejected_value}`",
-            gen_err.reason
-        );
+        assert_eq!(gen_err.reason, expected_reason);
 
         let verify_err = verify(Some(opts.clone())).unwrap_err();
         assert_eq!(verify_err.status, Status::InvalidArg);
-        assert!(
-            verify_err.reason.contains(rejected_value),
-            "verify error `{}` should name `{rejected_value}`",
-            verify_err.reason
-        );
+        assert_eq!(verify_err.reason, expected_reason);
 
         let explain_err = explain(Some(opts), None).unwrap_err();
         assert_eq!(explain_err.status, Status::InvalidArg);
-        assert!(
-            explain_err.reason.contains(rejected_value),
-            "explain error `{}` should name `{rejected_value}`",
-            explain_err.reason
-        );
+        assert_eq!(explain_err.reason, expected_reason);
     }
 }
 
@@ -146,11 +147,19 @@ fn try_from_rejects_empty_paths_and_entry_names() {
     let empty_cwd =
         ParsedOptions::try_from(&NapiOptions { cwd: Some("   ".to_owned()), ..NapiOptions::default() }).unwrap_err();
     assert_eq!(empty_cwd.status, Status::InvalidArg);
+    assert_eq!(
+        empty_cwd.reason,
+        "[firkin::config::invalid_value] invalid value `   ` for `cwd`; expected one of: non-empty directory path"
+    );
 
     let dir = TempDir::new().unwrap();
     let empty_config =
         ParsedOptions::try_from(&NapiOptions { config: Some(String::new()), ..base_options(&dir) }).unwrap_err();
     assert_eq!(empty_config.status, Status::InvalidArg);
+    assert_eq!(
+        empty_config.reason,
+        "[firkin::config::invalid_value] invalid value `` for `config`; expected one of: non-empty config file path"
+    );
 
     let empty_entry_key = ParsedOptions::try_from(&NapiOptions {
         entries: Some(HashMap::from([(String::new(), "src/index.ts".to_owned())])),
@@ -158,6 +167,10 @@ fn try_from_rejects_empty_paths_and_entry_names() {
     })
     .unwrap_err();
     assert_eq!(empty_entry_key.status, Status::InvalidArg);
+    assert_eq!(
+        empty_entry_key.reason,
+        "[firkin::config::invalid_value] invalid value `` for `entries`; expected one of: non-empty entry name"
+    );
 
     let empty_entry_val = ParsedOptions::try_from(&NapiOptions {
         entries: Some(HashMap::from([("index".to_owned(), "  ".to_owned())])),
@@ -165,10 +178,14 @@ fn try_from_rejects_empty_paths_and_entry_names() {
     })
     .unwrap_err();
     assert_eq!(empty_entry_val.status, Status::InvalidArg);
+    assert_eq!(
+        empty_entry_val.reason,
+        "[firkin::config::invalid_value] invalid value `  ` for `entries.index`; expected one of: non-empty barrel output path"
+    );
 }
 
 #[test]
-fn generate_verify_explain_and_clear_cache_end_to_end() {
+fn generate_verify_explain_per_run_stats_and_clear_cache_end_to_end() {
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "tsconfig.json", r#"{ "compilerOptions": { "moduleResolution": "Bundler" } }"#);
     write_file(dir.path(), "src/alpha.ts", "export const Alpha = 1;\nexport type AlphaProps = { id: string };\n");
@@ -185,14 +202,15 @@ fn generate_verify_explain_and_clear_cache_end_to_end() {
     assert_eq!(first.entries[0].file, "src/index.ts");
     assert!(first.entries[0].changed);
     assert_eq!(first.entries[0].export_count, 2);
-    assert!(first.skipped_files.values().copied().sum::<u32>() >= 1);
-    assert!(first.stats.files_parsed >= 1);
+    assert_eq!(first.skipped_files.get("default floor (test/story/spec/.d.ts)"), Some(&1));
+    assert_eq!(first.stats, NapiRunStats { files_scanned: 1, files_parsed: 1, cache_hits: 0, resolvers_created: 1 });
 
+    // Second run reports per-run delta stats (0 freshly parsed, 1 cache hit, 0 new resolvers).
     let second = generate_with_session(&session, Some(&opts)).unwrap();
     assert_eq!(second.written, 0);
     assert_eq!(second.unchanged, 1);
     assert!(!second.entries[0].changed);
-    assert!(second.stats.cache_hits >= 1);
+    assert_eq!(second.stats, NapiRunStats { files_scanned: 1, files_parsed: 0, cache_hits: 1, resolvers_created: 0 });
 
     let verified = verify_with_session(&session, Some(&opts)).unwrap();
     assert!(verified.in_sync);
@@ -202,6 +220,7 @@ fn generate_verify_explain_and_clear_cache_end_to_end() {
     assert_eq!(verified.entries[0].diff, "");
     assert_eq!(verified.entries[0].missing_exports, Vec::<String>::new());
     assert_eq!(verified.entries[0].extra_exports, Vec::<String>::new());
+    assert_eq!(verified.stats, NapiRunStats { files_scanned: 1, files_parsed: 0, cache_hits: 1, resolvers_created: 0 });
 
     // Mutate barrel on disk to make it stale and confirm diff + missing/extra exports.
     write_file(dir.path(), "src/index.ts", "export { Ghost } from \"./alpha\";\n");
@@ -217,6 +236,8 @@ fn generate_verify_explain_and_clear_cache_end_to_end() {
     let explained = explain_with_session(&session, Some(&opts), Some("src/alpha.ts")).unwrap();
     assert_eq!(explained.tsconfig.as_deref(), Some("tsconfig.json"));
     assert_eq!(explained.matched_files, 1);
+    assert_eq!(explained.settings.len(), 6);
+    assert_eq!(explained.settings[5].setting, "exclude");
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].name, "index");
     assert_eq!(explained.entries[0].output, "src/index.ts");
@@ -227,18 +248,23 @@ fn generate_verify_explain_and_clear_cache_end_to_end() {
     assert!(fq.included);
     assert_eq!(fq.entry.as_deref(), Some("index"));
     assert_eq!(fq.barrel.as_deref(), Some("src/index.ts"));
+    assert_eq!(fq.diagnostics, None);
 
     let abs_excluded = dir.path().join("src/alpha.test.ts").to_string_lossy().into_owned();
     let explained_excluded = explain_with_session(&session, Some(&opts), Some(&abs_excluded)).unwrap();
     let fq_ex = explained_excluded.file_query.unwrap();
     assert_eq!(fq_ex.path, "src/alpha.test.ts");
     assert!(!fq_ex.included);
-    assert!(fq_ex.excluded_by.is_some());
+    assert_eq!(fq_ex.excluded_by.as_deref(), Some("default floor (test/story/spec/.d.ts)"));
 
-    // Clear cache and verify both session-level and global exported clear_cache work.
+    // Clear cache forces fresh parse and resolver load in the next per-run delta.
     session.clear_cache();
     let after_clear = generate_with_session(&session, Some(&opts)).unwrap();
     assert_eq!(after_clear.written, 1);
+    assert_eq!(
+        after_clear.stats,
+        NapiRunStats { files_scanned: 1, files_parsed: 1, cache_hits: 0, resolvers_created: 1 }
+    );
 
     clear_cache();
     let via_global = generate(Some(opts)).unwrap();
@@ -246,27 +272,29 @@ fn generate_verify_explain_and_clear_cache_end_to_end() {
 }
 
 #[test]
-fn verify_wire_result_includes_diagnostics() {
+fn verify_wire_result_and_explain_file_query_include_diagnostics() {
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/a.ts", "export const Dup = 1;\n");
     write_file(dir.path(), "src/b.ts", "export const Dup = 2;\n");
 
     let opts = base_options(&dir);
     let generated = generate(Some(opts.clone())).unwrap();
-    assert!(generated.diagnostics.iter().any(|d| d.code == "export.duplicate" && d.level == "warn"));
+    assert_eq!(generated.diagnostics.len(), 1);
+    assert_eq!(generated.diagnostics[0].code, "export.duplicate");
+    assert_eq!(generated.diagnostics[0].level, "warn");
 
-    let verified = verify(Some(opts)).unwrap();
+    let verified = verify(Some(opts.clone())).unwrap();
     assert!(verified.in_sync);
-    assert!(
-        verified.entries[0].diagnostics.iter().any(|d| d.code == "export.duplicate" && d.level == "warn"),
-        "verify entry diagnostics should include export.duplicate: {:?}",
-        verified.entries[0].diagnostics
-    );
-    assert!(
-        verified.diagnostics.iter().any(|d| d.code == "export.duplicate" && d.level == "warn"),
-        "verify top-level diagnostics should include export.duplicate: {:?}",
-        verified.diagnostics
-    );
+    assert_eq!(verified.entries[0].diagnostics.len(), 1);
+    assert_eq!(verified.entries[0].diagnostics[0].code, "export.duplicate");
+    assert_eq!(verified.diagnostics.len(), 1);
+    assert_eq!(verified.diagnostics[0].code, "export.duplicate");
+
+    let explained = explain(Some(opts), Some("src/b.ts".to_owned())).unwrap();
+    let fq = explained.file_query.unwrap();
+    let file_diags = fq.diagnostics.unwrap();
+    assert_eq!(file_diags.len(), 1);
+    assert_eq!(file_diags[0].code, "export.duplicate");
 }
 
 #[test]
@@ -276,45 +304,59 @@ fn every_option_changes_real_output() {
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/item.ts", "export const Item = 1;\nexport type ItemType = string;\n");
     generate(Some(NapiOptions { type_format: Some("declaration".to_owned()), ..base_options(&dir) })).unwrap();
-    let decl_out = read_file(dir.path(), "src/index.ts");
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { Item } from \"./item\";\nexport type { ItemType } from \"./item\";\n"
+    );
     generate(Some(NapiOptions { type_format: Some("modifier".to_owned()), ..base_options(&dir) })).unwrap();
-    let mod_out = read_file(dir.path(), "src/index.ts");
-    assert_ne!(decl_out, mod_out);
-    assert!(decl_out.contains("export type { ItemType }"));
-    assert!(mod_out.contains("export { Item, type ItemType }"));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { Item, type ItemType } from \"./item\";\n"
+    );
 
     // 2. stripInternal (false vs true)
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/api.ts", "export const Pub = 1;\n/** @internal */\nexport const Secret = 2;\n");
     generate(Some(NapiOptions { strip_internal: Some(false), ..base_options(&dir) })).unwrap();
-    let kept = read_file(dir.path(), "src/index.ts");
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { Pub, Secret } from \"./api\";\n"
+    );
     generate(Some(NapiOptions { strip_internal: Some(true), ..base_options(&dir) })).unwrap();
-    let stripped = read_file(dir.path(), "src/index.ts");
-    assert!(kept.contains("Secret"));
-    assert!(!stripped.contains("Secret"));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { Pub } from \"./api\";\n"
+    );
 
     // 3. specifierExtension ("none" vs "js" vs "ts")
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/mod.ts", "export const M = 1;\n");
     generate(Some(NapiOptions { specifier_extension: Some("none".to_owned()), ..base_options(&dir) })).unwrap();
-    let none_ext = read_file(dir.path(), "src/index.ts");
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { M } from \"./mod\";\n"
+    );
     generate(Some(NapiOptions { specifier_extension: Some("js".to_owned()), ..base_options(&dir) })).unwrap();
-    let js_ext = read_file(dir.path(), "src/index.ts");
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { M } from \"./mod.js\";\n"
+    );
     generate(Some(NapiOptions { specifier_extension: Some("ts".to_owned()), ..base_options(&dir) })).unwrap();
-    let ts_ext = read_file(dir.path(), "src/index.ts");
-    assert!(none_ext.contains("\"./mod\""));
-    assert!(js_ext.contains("\"./mod.js\""));
-    assert!(ts_ext.contains("\"./mod.ts\""));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { M } from \"./mod.ts\";\n"
+    );
 
     // 4. header (true vs false)
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/a.ts", "export const A = 1;\n");
     generate(Some(NapiOptions { header: Some(true), ..base_options(&dir) })).unwrap();
-    let with_header = read_file(dir.path(), "src/index.ts");
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { A } from \"./a\";\n"
+    );
     generate(Some(NapiOptions { header: Some(false), ..base_options(&dir) })).unwrap();
-    let without_header = read_file(dir.path(), "src/index.ts");
-    assert!(with_header.starts_with("// Generated by firkin. Do not edit.\n"));
-    assert!(!without_header.starts_with("// Generated by firkin."));
+    assert_eq!(read_file(dir.path(), "src/index.ts"), "export { A } from \"./a\";\n");
 
     // 5. cycles ("warn" vs "error" vs "off")
     let dir = TempDir::new().unwrap();
@@ -323,29 +365,39 @@ fn every_option_changes_real_output() {
     let warn_res = generate(Some(NapiOptions { cycles: Some("warn".to_owned()), ..base_options(&dir) })).unwrap();
     let err_res = generate(Some(NapiOptions { cycles: Some("error".to_owned()), ..base_options(&dir) })).unwrap();
     let off_res = generate(Some(NapiOptions { cycles: Some("off".to_owned()), ..base_options(&dir) })).unwrap();
-    assert!(warn_res.diagnostics.iter().any(|d| d.code == "cycle.barrel-self-import" && d.level == "warn"));
-    assert!(err_res.diagnostics.iter().any(|d| d.code == "cycle.barrel-self-import" && d.level == "error"));
-    assert!(!off_res.diagnostics.iter().any(|d| d.code == "cycle.barrel-self-import"));
+    assert_eq!(warn_res.diagnostics[0].code, "cycle.barrel-self-import");
+    assert_eq!(warn_res.diagnostics[0].level, "warn");
+    assert_eq!(err_res.diagnostics[0].code, "cycle.barrel-self-import");
+    assert_eq!(err_res.diagnostics[0].level, "error");
+    assert_eq!(off_res.diagnostics, Vec::new());
 
-    // 6. force (false refuses non-barrel overwrite, true overwrites)
+    // 6. force (false refuses non-barrel overwrite with stable code prefix, true overwrites)
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/a.ts", "export const A = 1;\n");
     write_file(dir.path(), "src/index.ts", "const handWritten = 42;\nconsole.log(handWritten);\n");
     let refused = generate(Some(NapiOptions { force: Some(false), ..base_options(&dir) })).unwrap_err();
-    assert!(refused.reason.contains("non-barrel"), "expected non-barrel error, got: {}", refused.reason);
+    assert_eq!(refused.status, Status::GenericFailure);
+    let canon_index = canonicalize_best_effort(&Utf8PathBuf::from(format!("{}/src/index.ts", dir_str(&dir))));
+    assert_eq!(
+        refused.reason,
+        format!("[firkin::write::non_barrel_target] refusing to overwrite non-barrel file {canon_index}")
+    );
     let forced = generate(Some(NapiOptions { force: Some(true), ..base_options(&dir) })).unwrap();
     assert_eq!(forced.written, 1);
 
-    // 7. enabled (false skips writing and verifying)
+    // 7. enabled (false skips writing/verifying and emits `project.disabled` info diagnostic)
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "src/a.ts", "export const A = 1;\n");
     let disabled_gen = generate(Some(NapiOptions { enabled: Some(false), ..base_options(&dir) })).unwrap();
     assert_eq!(disabled_gen.written, 0);
     assert_eq!(disabled_gen.entries.len(), 0);
+    assert_eq!(disabled_gen.diagnostics.len(), 1);
+    assert_eq!(disabled_gen.diagnostics[0].code, "project.disabled");
     assert!(!dir.path().join("src/index.ts").exists());
     let disabled_ver = verify(Some(NapiOptions { enabled: Some(false), ..base_options(&dir) })).unwrap();
     assert!(disabled_ver.in_sync);
     assert_eq!(disabled_ver.entries.len(), 0);
+    assert_eq!(disabled_ver.diagnostics[0].code, "project.disabled");
 
     // 8. tsconfig (switches auto specifierExtension via NodeNext + package type=module)
     let dir = TempDir::new().unwrap();
@@ -354,20 +406,22 @@ fn every_option_changes_real_output() {
     write_file(dir.path(), "tsconfig.node.json", r#"{ "compilerOptions": { "moduleResolution": "NodeNext" } }"#);
     write_file(dir.path(), "src/a.ts", "export const A = 1;\n");
     generate(Some(NapiOptions { tsconfig: Some("tsconfig.bundler.json".to_owned()), ..base_options(&dir) })).unwrap();
-    let bundler_out = read_file(dir.path(), "src/index.ts");
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { A } from \"./a\";\n"
+    );
     generate(Some(NapiOptions { tsconfig: Some("tsconfig.node.json".to_owned()), ..base_options(&dir) })).unwrap();
-    let node_out = read_file(dir.path(), "src/index.ts");
-    assert!(bundler_out.contains("\"./a\""));
-    assert!(node_out.contains("\"./a.js\""));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { A } from \"./a.js\";\n"
+    );
 
     // 9. config (explicit firkin.toml path)
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "alt-firkin.toml", "header = false\ntype_format = \"modifier\"\n");
     write_file(dir.path(), "src/a.ts", "export const A = 1;\nexport type AT = string;\n");
     generate(Some(NapiOptions { config: Some("alt-firkin.toml".to_owned()), ..base_options(&dir) })).unwrap();
-    let cfg_out = read_file(dir.path(), "src/index.ts");
-    assert!(!cfg_out.starts_with("// Generated"));
-    assert!(cfg_out.contains("export { A, type AT }"));
+    assert_eq!(read_file(dir.path(), "src/index.ts"), "export { A, type AT } from \"./a\";\n");
 
     // 10. entries & skip
     let dir = TempDir::new().unwrap();
@@ -386,24 +440,26 @@ fn every_option_changes_real_output() {
     assert_eq!(skipped.entries.len(), 1);
     assert_eq!(skipped.entries[0].name, "index");
     assert!(!dir.path().join("src/server/index.ts").exists());
-    let root_barrel = read_file(dir.path(), "src/index.ts");
-    assert!(root_barrel.contains("export { A }"));
-    assert!(!root_barrel.contains("export { S }"));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { A } from \"./a\";\n"
+    );
 
-    // 11. exclude (project-relative globs, including overriding firkin.toml)
+    // 11. exclude (project-relative globs, reporting programmatic provenance while keeping firkin.toml provenance for header)
     let dir = TempDir::new().unwrap();
     write_file(dir.path(), "firkin.toml", "header = false\n");
     write_file(dir.path(), "src/keep.ts", "export const Keep = 1;\n");
     write_file(dir.path(), "src/drop.ts", "export const Drop = 2;\n");
     generate(Some(NapiOptions { exclude: Some(vec!["**/drop.ts".to_owned()]), ..base_options(&dir) })).unwrap();
-    let excluded_out = read_file(dir.path(), "src/index.ts");
-    assert!(excluded_out.contains("Keep"));
-    assert!(!excluded_out.contains("Drop"));
-    // Provenance from firkin.toml must not leak any temp config path.
+    assert_eq!(read_file(dir.path(), "src/index.ts"), "export { Keep } from \"./keep\";\n");
     let exp = explain(Some(NapiOptions { exclude: Some(vec!["**/drop.ts".to_owned()]), ..base_options(&dir) }), None)
         .unwrap();
     let header_setting = exp.settings.iter().find(|s| s.setting == "header").unwrap();
-    assert!(header_setting.source.ends_with("firkin.toml"), "unexpected provenance: {}", header_setting.source);
+    let canon_cfg = canonicalize_best_effort(&Utf8PathBuf::from(format!("{}/firkin.toml", dir_str(&dir))));
+    assert_eq!(header_setting.source, canon_cfg.as_str());
+    let exclude_setting = exp.settings.iter().find(|s| s.setting == "exclude").unwrap();
+    assert_eq!(exclude_setting.value, "**/drop.ts");
+    assert_eq!(exclude_setting.source, "programmatic option");
 
     // 12. entry (per-entry depth and excludeDirs)
     let dir = TempDir::new().unwrap();
@@ -419,10 +475,10 @@ fn every_option_changes_real_output() {
         ..base_options(&dir)
     }))
     .unwrap();
-    let shallow_out = read_file(dir.path(), "src/index.ts");
-    assert!(shallow_out.contains("Top"));
-    assert!(!shallow_out.contains("Deep"));
-    assert!(!shallow_out.contains("Priv"));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { Top } from \"./top\";\n"
+    );
 
     generate(Some(NapiOptions {
         entry: Some(HashMap::from([(
@@ -432,14 +488,13 @@ fn every_option_changes_real_output() {
         ..base_options(&dir)
     }))
     .unwrap();
-    let excl_dir_out = read_file(dir.path(), "src/index.ts");
-    assert!(excl_dir_out.contains("Top"));
-    assert!(excl_dir_out.contains("Deep"));
-    assert!(!excl_dir_out.contains("Priv"));
+    assert_eq!(
+        read_file(dir.path(), "src/index.ts"),
+        "// Generated by firkin. Do not edit.\nexport { Deep } from \"./nested/deep\";\nexport { Top } from \"./top\";\n"
+    );
 
-    // 13. workspace.entries ("config" vs "package-json")
+    // 13. workspace.entries ("config" vs "package-json") never overwrites explicit `[entries]` in firkin.toml
     let dir = TempDir::new().unwrap();
-    write_file(dir.path(), "firkin.toml", "[entries]\nindex = \"src/from-toml.ts\"\n");
     write_file(dir.path(), "package.json", r#"{ "exports": { ".": "./src/from-pkg.ts" } }"#);
     write_file(dir.path(), "src/a.ts", "export const A = 1;\n");
     let cfg_mode = explain(
@@ -450,7 +505,7 @@ fn every_option_changes_real_output() {
         None,
     )
     .unwrap();
-    assert_eq!(cfg_mode.entries[0].output, "src/from-toml.ts");
+    assert_eq!(cfg_mode.entries[0].output, "src/index.ts");
 
     let pkg_mode = explain(
         Some(NapiOptions {
@@ -461,6 +516,22 @@ fn every_option_changes_real_output() {
     )
     .unwrap();
     assert_eq!(pkg_mode.entries[0].output, "src/from-pkg.ts");
+
+    // Once firkin.toml defines explicit `[entries]`, workspace.entries = "package-json" yields to it.
+    write_file(dir.path(), "firkin.toml", "[entries]\nindex = \"src/from-toml.ts\"\n");
+    let explicit_wins = explain(
+        Some(NapiOptions {
+            workspace: Some(NapiWorkspaceOptions { entries: Some("package-json".to_owned()) }),
+            ..base_options(&dir)
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(explicit_wins.entries[0].output, "src/from-toml.ts");
+
+    // 14. verbose: true exposes derived.* diagnostics
+    let verbose_res = generate(Some(NapiOptions { verbose: Some(true), ..base_options(&dir) })).unwrap();
+    assert!(verbose_res.diagnostics.iter().any(|d| d.code == "derived.specifier-extension"));
 }
 
 #[test]
@@ -481,7 +552,12 @@ fn explain_outside_territory_and_clear_cache_and_non_barrel_error() {
     assert!(!abs_outside.file_query.unwrap().included);
 
     let err = generate(Some(base_options(&dir))).unwrap_err();
-    assert!(err.reason.contains("refusing to overwrite non-barrel file"));
+    assert_eq!(err.status, Status::GenericFailure);
+    let canon_index = canonicalize_best_effort(&Utf8PathBuf::from(format!("{}/src/index.ts", dir_str(&dir))));
+    assert_eq!(
+        err.reason,
+        format!("[firkin::write::non_barrel_target] refusing to overwrite non-barrel file {canon_index}")
+    );
 }
 
 #[test]
@@ -499,21 +575,25 @@ fn explicit_missing_config_and_workspace_root_entries_mode_propagate() {
 
     let pkg_cwd = dir.path().join("packages/sdk").to_string_lossy().into_owned();
 
-    // Missing explicit config fails both with and without config overlay options.
+    // Missing explicit config fails with [firkin::io] both with and without extra overrides.
     let missing_direct = generate(Some(NapiOptions {
         cwd: Some(pkg_cwd.clone()),
         config: Some("missing.toml".to_owned()),
         ..NapiOptions::default()
-    }));
-    assert!(missing_direct.is_err());
+    }))
+    .unwrap_err();
+    assert_eq!(missing_direct.status, Status::GenericFailure);
+    assert!(missing_direct.reason.starts_with("[firkin::io] failed to read "));
 
     let missing_overlay = generate(Some(NapiOptions {
         cwd: Some(pkg_cwd.clone()),
         config: Some("missing.toml".to_owned()),
         exclude: Some(vec!["**/*.mock.ts".to_owned()]),
         ..NapiOptions::default()
-    }));
-    assert!(missing_overlay.is_err());
+    }))
+    .unwrap_err();
+    assert_eq!(missing_overlay.status, Status::GenericFailure);
+    assert!(missing_overlay.reason.starts_with("[firkin::io] failed to read "));
 
     // Workspace root `[workspace] entries = "package-json"` propagates to member packages.
     let explained = explain(Some(NapiOptions { cwd: Some(pkg_cwd.clone()), ..NapiOptions::default() }), None).unwrap();
@@ -566,12 +646,10 @@ fn default_entries_yield_to_firkin_toml_and_explain_normalizes_dotdot() {
     write_file(dir.path(), "src/alt/b.ts", "export const B = 2;\n");
 
     let fallback = HashMap::from([("alt".to_owned(), "src/alt/index.ts".to_owned())]);
-    // Without firkin.toml, default_entries wins over built-in src/index.ts.
     let res1 =
         explain(Some(NapiOptions { default_entries: Some(fallback.clone()), ..base_options(&dir) }), None).unwrap();
     assert_eq!(res1.entries[0].output, "src/alt/index.ts");
 
-    // With firkin.toml [entries], firkin.toml beats default_entries.
     write_file(dir.path(), "firkin.toml", "[entries]\nindex = \"src/index.ts\"\n");
     let res2 = explain(
         Some(NapiOptions { default_entries: Some(fallback), ..base_options(&dir) }),
@@ -583,22 +661,23 @@ fn default_entries_yield_to_firkin_toml_and_explain_normalizes_dotdot() {
     assert_eq!(fq.path, "src/a.ts");
     assert!(fq.included);
 
-    // Relative cwd resolves cleanly to an absolute path in ParsedOptions.
     let rel_parsed =
         ParsedOptions::try_from(&NapiOptions { cwd: Some(".".to_owned()), ..NapiOptions::default() }).unwrap();
     assert!(rel_parsed.cwd.is_absolute());
 
-    // firkin.toml `enabled = false` skips generate/verify unless JS options explicitly pass `enabled: true`.
+    // firkin.toml `enabled = false` skips generate/verify and emits `project.disabled` unless overridden.
     let disabled_dir = TempDir::new().unwrap();
     write_file(disabled_dir.path(), "firkin.toml", "enabled = false\n");
     write_file(disabled_dir.path(), "src/a.ts", "export const A = 1;\n");
     let skipped_gen = generate(Some(base_options(&disabled_dir))).unwrap();
     assert_eq!(skipped_gen.written, 0);
     assert_eq!(skipped_gen.entries.len(), 0);
+    assert_eq!(skipped_gen.diagnostics[0].code, "project.disabled");
     assert!(!disabled_dir.path().join("src/index.ts").exists());
     let skipped_ver = verify(Some(base_options(&disabled_dir))).unwrap();
     assert!(skipped_ver.in_sync);
     assert_eq!(skipped_ver.entries.len(), 0);
+    assert_eq!(skipped_ver.diagnostics[0].code, "project.disabled");
 
     let forced_enabled = generate(Some(NapiOptions { enabled: Some(true), ..base_options(&disabled_dir) })).unwrap();
     assert_eq!(forced_enabled.written, 1);

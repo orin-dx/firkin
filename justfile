@@ -98,6 +98,10 @@ verify-release version:
 mutants:
     cargo mutants --workspace
 
+# Criterion benchmarks across the workspace.
+bench:
+    cargo bench --workspace --locked
+
 # Public API SemVer check against the last published version. Not in `just ci` until a first release exists.
 check-api:
     cargo semver-checks check-release

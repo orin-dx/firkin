@@ -18,11 +18,11 @@ Every stage returns diagnostics instead of aborting. A failure in one entry prod
 
 ## Scanner
 
-Candidate files are `.ts` and `.tsx` files under the entry's source directory.
+Candidate files are `.ts`, `.tsx`, `.mts`, and `.cts` files under the entry's source directory.
 
 | Rule | Behavior |
 | --- | --- |
-| Default exclude patterns | File names matching `\.test\.`, `\.stories\.`, `\.spec\.` or `\.d\.ts$` are excluded. Matching is on the file name, not the path |
+| Default exclude patterns | File names matching `\.test\.`, `\.stories\.`, `\.spec\.`, `\.d\.ts$`, `\.d\.mts$`, or `\.d\.cts$` are excluded. Matching is on the file name, not the path |
 | User exclude patterns | Added to the defaults. An invalid pattern is reported as a warn diagnostic and ignored. Never dropped silently |
 | Default deny directories | `node_modules`, `.git`, `.svn`, `.hg`, `dist`, `build`, `out`, `target`, `.cache`, `.turbo`, `.moon`, `.next`, `.nuxt`, `.vite`, `coverage`. Not configurable. The scan root itself is exempt, so an entry can point inside `node_modules` on purpose |
 | Entry-level `exclude_dirs` | A directory-name component match at any depth. See [known gap](11-research-and-decisions.md#carried-over-known-gaps) 5 |
@@ -77,7 +77,7 @@ When enabled, an export preceded by a block comment containing `@internal` is om
 
 A process-lifetime cache (part of the unified `Session`) avoids re-parsing across entries, workspace projects, watch rebuilds and plugin invocations.
 
-- Key: canonical path plus the `strip_internal` flag (it changes the output).
+- Key: 3-tuple of `(canonical_path, strip_internal, Option<tsconfig_path>)` (both `@internal` stripping and tsconfig `paths` resolution affect the output).
 - Value: the export list and every transitively visited file with its `(mtime, len)` and BLAKE3 content hash computed from the bytes read.
 - Lookup validates each dependency: if `(mtime, len)` matches, take the fast path; otherwise re-read the file and compare the BLAKE3 hash. Any hash mismatch is a miss, so editing `helpers.ts` invalidates a facade that does `export * from "./helpers"`, while touch-only mtime bumps avoid re-parsing.
 - Recording the BLAKE3 hash from the read buffer closes the predecessor's read-then-stat race (resolves [open question 5](11-research-and-decisions.md#open-questions)).
@@ -88,7 +88,7 @@ A process-lifetime cache (part of the unified `Session`) avoids re-parsing acros
 Input is the per-file export lists for one entry plus the type format. Output is the barrel text and diagnostics.
 
 1. Sort files by relative path, ascending.
-2. For each file with exports, compute the specifier from the relative path: strip `.ts` or `.tsx`, then strip a trailing `/index` (unless the whole path is just `index`). The strip applies in every depth mode.
+2. For each file with exports, compute the specifier from the relative path: strip `.ts`, `.tsx`, `.mts`, or `.cts` (or rewrite to `.js`/`.mjs`/`.cjs` under `nodenext`), then strip a trailing `/index` when extensionless (unless the whole path is just `index`). The strip applies in every depth mode.
 3. Dedupe export names across files. The first file in sorted order wins. A later file exporting the same name is dropped.
 4. A duplicate raises a warn diagnostic (`Duplicate export "X" from "<losing>", already exported from "<winning>"`) unless the two paths look like a re-export chain: one path is a prefix directory of the other, or they share a parent and one basename is `index`.
 5. Emit per type format:
@@ -102,7 +102,7 @@ Input is the per-file export lists for one entry plus the type format. Output is
 
 ## Writer
 
-- **Safe overwrite guard (Changed).** Before overwriting an existing target file, parse it with OXC. If it contains hand-written non-export statements (anything other than comments, `export` declarations, and the generated header), refuse to overwrite and return an error diagnostic unless `--force` is set.
+- **Safe overwrite guard (Changed).** Before overwriting an existing target file, parse it with OXC. If it contains hand-written non-export statements (anything other than comments, `export` declarations, empty `export {};` markers, and the generated header), refuse to overwrite and return `FirkinError::NonBarrelTarget` unless `--force` is set.
 - Compare LF-normalized existing and new content. Equal means no write and `changed: false`. CRLF versus LF differences must not trigger a rewrite, since a spurious rewrite re-triggers watchers.
 - Create parent directories as needed.
 - **Changed.** Write atomically (temp file in the same directory, then rename), matching `callisto`'s file-write invariant.
@@ -129,7 +129,7 @@ For every other entry (a peer), compare directories by path component, never by 
 
 Both lists are sorted and deduped so serialized output is deterministic. A scan also drops the entry's own output file.
 
-**Changed.** The predecessor excluded by directory name at any depth, so a peer at `src/hooks/` also hid `src/utils/hooks/legacy.ts` from the parent. Monorepos make name collisions common. Use path-rooted exclusion (`exclude_subtree_paths`, exact paths under the source root) for peer boundaries. Keep name-based `exclude_dirs` for user configuration, documented as a component match.
+**Changed.** The predecessor excluded by directory name at any depth, so a peer at `src/hooks/` also hid `src/utils/hooks/legacy.ts` from the parent. Monorepos make name collisions common. Use path-rooted exclusion (`peer_excluded_subtrees`, exact paths under the source root) for peer boundaries. Keep name-based `exclude_dirs` for user configuration, documented as a component match.
 
 ## Diagnostics
 

@@ -43,5 +43,7 @@ export {
   type ViteModuleNode,
   type VitePlugin,
   type VitePluginRuntimeHooks,
+  type ViteResolvedConfig,
   type ViteUserConfig,
+  type ViteWatcher,
 } from "./vite-plugin.ts";

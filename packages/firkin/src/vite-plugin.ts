@@ -1,14 +1,11 @@
 import path from "node:path";
-import { loadNativeBinding } from "./loader.ts";
 import {
-  computeEntryScope,
-  isRelevantPluginChange,
-  logGenerateResult,
-  normalizeEntryMap,
-  scopeFromGenerateResult,
-  type BundlerEntryInput,
-} from "./territory.ts";
-import type { FirkinOptions, GenerateResult, NativeBinding } from "./types.ts";
+  createBundlerController,
+  type BundlerRunMode,
+  type BundlerRuntimeHooks,
+} from "./controller.ts";
+import { canonicalizeBestEffort, type BundlerEntryInput } from "./territory.ts";
+import type { FirkinOptions, GenerateResult } from "./types.ts";
 
 export type ViteLibEntry = BundlerEntryInput;
 
@@ -23,6 +20,10 @@ export interface ViteUserConfig {
   };
 }
 
+export interface ViteResolvedConfig extends ViteUserConfig {
+  command?: "build" | "serve";
+}
+
 export interface ViteModuleNode {
   id?: string | null;
   file?: string | null;
@@ -33,8 +34,13 @@ export interface ViteModuleGraph {
   invalidateModule(mod: ViteModuleNode): void;
 }
 
+export interface ViteWatcher {
+  on(event: string, listener: (file: string) => void): unknown;
+}
+
 export interface ViteDevServer {
   moduleGraph: ViteModuleGraph;
+  watcher?: ViteWatcher;
 }
 
 export interface ViteHmrContext {
@@ -46,83 +52,61 @@ export interface VitePlugin {
   name: string;
   enforce: "pre";
   config(config: ViteUserConfig): void;
+  configResolved(config: ViteResolvedConfig): void;
   configureServer(server: ViteDevServer): void;
   buildStart(): void;
   handleHotUpdate(ctx: ViteHmrContext): void;
 }
 
-export interface VitePluginRuntimeHooks {
-  binding?: NativeBinding;
-  stdout?: (line: string) => void;
-  stderr?: (line: string) => void;
+export type VitePluginRuntimeHooks = BundlerRuntimeHooks;
+
+function extractLibEntry(cfg: ViteUserConfig): ViteLibEntry | undefined {
+  const libConfig = cfg.build?.lib;
+  return libConfig && typeof libConfig === "object" ? libConfig.entry : undefined;
 }
 
 export function firkinPlugin(
   options: FirkinOptions = {},
   hooks?: VitePluginRuntimeHooks,
 ): VitePlugin {
-  const writeStdout =
-    hooks?.stdout ??
-    ((line: string): void => {
-      process.stdout.write(`${line}\n`);
-    });
-  const writeStderr =
-    hooks?.stderr ??
-    ((line: string): void => {
-      process.stderr.write(`${line}\n`);
-    });
-
-  let resolvedBinding: NativeBinding | undefined = hooks?.binding;
-  let configRoot: string | undefined;
-  let rootDir = path.resolve(options.cwd ?? process.cwd());
-  let fallbackEntries: Record<string, string> | undefined;
-  let scope = computeEntryScope(rootDir, options.entries);
+  const controller = createBundlerController(options, hooks);
+  let isServe = false;
   let server: ViteDevServer | undefined;
-
-  function getBinding(): NativeBinding {
-    if (resolvedBinding === undefined) {
-      resolvedBinding = loadNativeBinding();
-    }
-    return resolvedBinding;
-  }
 
   function invalidateChangedBarrels(result: GenerateResult): void {
     if (server === undefined) {
       return;
     }
+    const rootDir = controller.getRootDir();
+    const rawRootDir = controller.getRawRootDir();
     for (const entry of result.entries) {
       if (!entry.changed) {
         continue;
       }
-      const absFile = path.resolve(rootDir, entry.file);
-      const modules =
-        server.moduleGraph.getModulesByFile(absFile) ??
-        (entry.file !== absFile ? server.moduleGraph.getModulesByFile(entry.file) : undefined);
-      if (modules === undefined) {
-        continue;
-      }
-      for (const mod of modules) {
-        server.moduleGraph.invalidateModule(mod);
+      const candidates = new Set<string>([
+        path.resolve(rootDir, entry.file),
+        canonicalizeBestEffort(path.resolve(rootDir, entry.file)),
+        path.resolve(rawRootDir, entry.file),
+        entry.file,
+      ]);
+      const invalidated = new Set<ViteModuleNode>();
+      for (const candidate of candidates) {
+        const modules = server.moduleGraph.getModulesByFile(candidate);
+        if (modules === undefined) {
+          continue;
+        }
+        for (const mod of modules) {
+          if (!invalidated.has(mod)) {
+            invalidated.add(mod);
+            server.moduleGraph.invalidateModule(mod);
+          }
+        }
       }
     }
   }
 
-  function runGenerate(): void {
-    const callOptions: FirkinOptions = { ...options };
-    if (callOptions.cwd === undefined && configRoot !== undefined) {
-      callOptions.cwd = configRoot;
-    }
-    if (
-      callOptions.entries === undefined &&
-      callOptions.defaultEntries === undefined &&
-      fallbackEntries !== undefined
-    ) {
-      callOptions.defaultEntries = fallbackEntries;
-    }
-
-    const result = getBinding().generate(callOptions);
-    scope = scopeFromGenerateResult(rootDir, result, scope);
-    logGenerateResult(result, writeStdout, writeStderr);
+  function runAndInvalidate(mode: BundlerRunMode): void {
+    const result = controller.runGenerate(mode);
     invalidateChangedBarrels(result);
   }
 
@@ -131,34 +115,49 @@ export function firkinPlugin(
     enforce: "pre",
 
     config(userConfig: ViteUserConfig): void {
-      if (userConfig.root !== undefined) {
-        configRoot = path.resolve(userConfig.root);
-        if (options.cwd === undefined) {
-          rootDir = configRoot;
-        }
-      }
+      controller.configure({
+        root: userConfig.root,
+        fallbackEntry: extractLibEntry(userConfig),
+      });
+    },
 
-      const libConfig = userConfig.build?.lib;
-      const libEntry = libConfig && typeof libConfig === "object" ? libConfig.entry : undefined;
-      fallbackEntries = options.entries === undefined ? normalizeEntryMap(libEntry) : undefined;
-      scope = computeEntryScope(rootDir, options.entries ?? fallbackEntries);
+    configResolved(resolvedConfig: ViteResolvedConfig): void {
+      isServe = resolvedConfig.command === "serve";
+      controller.configure({
+        root: resolvedConfig.root,
+        fallbackEntry: extractLibEntry(resolvedConfig),
+      });
     },
 
     configureServer(devServer: ViteDevServer): void {
       server = devServer;
+      const onWatchEvent = (filePath: string): void => {
+        if (!controller.isRelevantChange(filePath)) {
+          return;
+        }
+        try {
+          runAndInvalidate("serve");
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          controller.logError(message);
+        }
+      };
+      devServer.watcher?.on("add", onWatchEvent);
+      devServer.watcher?.on("unlink", onWatchEvent);
     },
 
     buildStart(): void {
-      runGenerate();
+      const mode: BundlerRunMode = isServe || server !== undefined ? "serve" : "build";
+      runAndInvalidate(mode);
     },
 
     handleHotUpdate(ctx: ViteHmrContext): void {
       // Refresh server reference because some hosts invoke HMR without calling configureServer.
       server = ctx.server;
-      if (!isRelevantPluginChange(ctx.file, scope, rootDir)) {
+      if (!controller.isRelevantChange(ctx.file)) {
         return;
       }
-      runGenerate();
+      runAndInvalidate("serve");
     },
   };
 }

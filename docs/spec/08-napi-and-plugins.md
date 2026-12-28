@@ -6,7 +6,7 @@
 crates/firkin          library and CLI (feature `cli`)
 crates/firkin-napi     cdylib, the only crate allowed `unsafe` at the FFI edge (no CLI deps)
 packages/firkin        npm: plugins, NAPI loader, thin launcher for the native `firkin` bin
-packages/platform/*    generated platform packages (`.node` addon + native `firkin` binary)
+packages/firkin/npm/*  platform packages (`.node` addon + native `firkin` binary)
 ```
 
 `unsafe_code` is `deny` workspace-wide. `napi-derive` injects `#[allow(unsafe_code)]` in its glue, which is why the workspace uses `deny` and not `forbid`.
@@ -17,7 +17,7 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 
 1. Flat options object: primitives, strings, string lists, and maps of those. No JSON-string options.
 2. One `TryFrom<NapiOptions>` for the library options. Every entry point uses it, so validation applies everywhere. An unrecognized enum string is an error naming the value. It is never mapped to a default (the predecessor mapped any unknown `typeFormat` to the default).
-3. Every entry point runs inside the panic-containment helper. A panic across the FFI edge in a long-lived dev server takes down the host process, so containment is load-bearing. Use the suite's shared helper; do not write a second mechanism. See `caliper` ADR 0005 and the `michi-core` NAPI support. Spike 0.3 confirms the API.
+3. Every entry point runs inside `#[napi(catch_unwind)]` panic containment. A panic across the FFI edge in a long-lived dev server takes down the host process, so containment is load-bearing.
 4. Errors reach JavaScript only as a resolved value or a proper `Error`. No opaque crash, no native panic message.
 5. Every option the library reads has a test showing it changes output, and every option the binding accepts is read. This is the lesson of the predecessor's worst regression: a rename in the JS-to-Rust mapping hard-coded per-entry configuration to `None`, and plugin users' per-entry depth and excluded directories were silently ignored until output diverged. A property test over every option, asserting the output changes, is the guard.
 6. Output crosses as JSON text or a plain object produced from wire types, never by serializing core types.
@@ -26,9 +26,10 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 
 | Function | Returns |
 | --- | --- |
-| `generate(options)` | Results per project, per entry |
-| `verify(options)` | Verify results with diagnostics (the predecessor's TypeScript type omitted `diagnostics` from verify results; model them) |
-| `explain(options, path?)` | The explain data |
+| `generate(options)` | Results per entry plus summary counts, diagnostics, and session stats |
+| `verify(options)` | Verify results per entry with `inSync`, diff, missing/extra exports, diagnostics, and stats |
+| `explain(options, path?)` | Config provenance, resolved entries, excluded counts, and optional single-file decision |
+| `clearCache()` | Clears the shared process-lifetime `ParseCache` and `ResolverCache` |
 
 Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`) makes repeated calls from a dev server cheap. The CLI is not exposed through NAPI (`run(argv)` is omitted), keeping `crates/firkin-napi` free of CLI dependencies (`clap`, terminal formatting) and smaller to build and ship.
 
@@ -41,11 +42,11 @@ Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`
 
 Shipping the native `firkin` binary in each `@orin-dx/firkin-<platform>` package alongside the `.node` addon eliminates Node startup overhead for CLI invocations and keeps `crates/firkin-napi` free of CLI dependencies (resolves [open question 6](11-research-and-decisions.md#open-questions)).
 
-Targets match the sibling repos' macOS and Linux four-target set. The loader resolves the platform package with `createRequire`, checks the exported functions exist, and throws an error that names the missing package and the fix. A conformance test uses the same lookup function as production (the predecessor's two lookups drifted and the regression escaped CI).
+Targets match the sibling repos' macOS and Linux four-target set. The loader resolves the platform package with `createRequire`, checks the exported functions (`generate`, `verify`, `explain`, `clearCache`) exist, and throws an error that names the missing package and the fix. The `firkin` / `frk` bin launcher (`packages/firkin/bin/firkin.mjs`) also honors `FIRKIN_BIN` to point directly at a local or custom binary path. A conformance test uses the same lookup function as production.
 
-Build with `tsdown`. `engines.node` follows the sibling repos' minimum; the predecessor required Node 24. Releases go through Callisto (`.github/workflows/callisto-release.yml` is already in the scaffold), which coordinates the platform packages.
+Build with `tsdown`. `engines.node` requires `>=22`. Releases go through Callisto (`.github/workflows/callisto-release.yml`), which coordinates the platform packages under `packages/firkin/npm/*`.
 
-Peer dependencies: `vite >=5` and `rolldown` (both optional).
+Peer dependencies: `vite >=5` and `rolldown >=1.0.0-beta.1` (both optional).
 
 ## Plugin options
 
@@ -55,11 +56,11 @@ The options object has the same keys as `firkin.toml`, camelCased ([06](06-confi
 
 Name `firkin`, `enforce: "pre"`.
 
-- `config`: read `build.lib.entry`. Normalize: a string becomes `{ index }`; an array becomes `{ index, entry1, entry2, ... }`; a record passes through. Compute the unique parent directories of the entries (entry territories).
-- `configureServer`: keep the dev server reference.
-- `buildStart`: run generate, log results, invalidate changed barrels in the module graph. No-op invalidation when there is no server (build mode).
-- `handleHotUpdate`: refresh the server reference (some hosts skip `configureServer`), return early if the changed file is outside every territory, otherwise run generate and invalidate. This is the incremental dev-loop hook.
-- Territory check compares by path component with `path.sep`, so `src/foo` never matches `src/foobar`.
+- `config` and `configResolved`: read `root` and `build.lib.entry`. Normalize `build.lib.entry` into low-precedence fallback entries (`defaultEntries`): a string becomes `{ index }`; an array becomes `{ index, entry1, entry2, ... }`; a record passes through. Compute entry territories from the resolved entry parent directories.
+- `configureServer`: keep the dev server reference and subscribe to watcher `add` and `unlink` events so creating or deleting source files inside a territory regenerates barrels immediately.
+- `buildStart`: run generate, log results, invalidate changed barrels in the module graph, and fail the build when error-level diagnostics fire (such as `cycles = "error"` or parse errors). No-op invalidation when there is no server (build mode).
+- `handleHotUpdate`: refresh the server reference (some hosts skip `configureServer`), return early if the changed file is outside every territory and relevant config scope, otherwise run generate and invalidate.
+- Territory check compares by path component with `path.sep`, so `src/foo` never matches `src/foobar`, and ignores self-edits to generated barrel outputs.
 - `invalidateChangedBarrels` invalidates the modules of each result with `changed: true`, so the next import serves fresh content without waiting on the file watcher.
 
 ## Rolldown plugin
@@ -67,15 +68,15 @@ Name `firkin`, `enforce: "pre"`.
 Name `firkin`.
 
 - `buildStart` (`order: "pre"`): normalize `input` the same way, recompute territories. If nothing relevant changed since the last run, return.
-- `watchChange`: set a pending flag only when the changed id is under a territory. Vite config edits, README changes and downstream consumers never set it.
+- `watchChange`: set a pending flag only when the changed id is under a territory or relevant config file. Vite config edits, README changes and downstream consumers never set it.
 - The pending flag starts true, so the first build always runs.
-- Snapshot the flag, clear it, run generate. If generate throws, restore the snapshot so the next `buildStart` retries. Without the restore, one failure silently suppresses every later run until another relevant change.
+- Snapshot the flag, clear it, run generate. If generate throws (or fails on error diagnostics), restore the snapshot so the next `buildStart` retries.
 
-Territory helpers are duplicated between the two plugins on purpose: a bundler would copy a shared internal module into both outputs anyway.
+Shared entry-scope matching, logging, and plugin execution logic live in `packages/firkin/src/territory.ts` and `packages/firkin/src/controller.ts`, shared by both the Vite and Rolldown plugins.
 
 ## Plugin tests
 
-Mock the native loader. Cover: plugin shape; entry normalization for string, array, record and absent input; options forwarded verbatim; logging; the territory boundary; hot-update gating; build mode with no server; the throw-restore behavior; multi-entry territory triggers.
+Both unit tests (mocked native loader) and real bundler end-to-end tests (`vite` and `rolldown`) cover: plugin shape; `config`/`configResolved` entry normalization for string, array, record and absent input; options forwarded verbatim; logging; territory boundaries; `add`/`unlink` and `handleHotUpdate` gating; error-diagnostic build failure; build mode with no server; throw-restore behavior; and multi-entry territory triggers.
 
 ## Logging
 

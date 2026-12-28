@@ -103,6 +103,127 @@ fn find_workspace_root_detects_moon_pnpm_and_package_json_with_priority() {
     fs::write(solo_root.join("package.json"), r#"{ "name": "solo", "description": "mentions workspaces in text" }"#)
         .unwrap();
     assert_eq!(find_workspace_root(&solo_root), None);
+
+    // Invalid or empty workspaces shapes (`false`, `[]`, `{}`, `{ "packages": [] }`) are rejected.
+    for invalid in [
+        r#"{ "workspaces": false }"#,
+        r#"{ "workspaces": [] }"#,
+        r#"{ "workspaces": {} }"#,
+        r#"{ "workspaces": { "packages": [] } }"#,
+    ] {
+        fs::write(solo_root.join("package.json"), invalid).unwrap();
+        assert_eq!(find_workspace_root(&solo_root), None, "should reject {invalid}");
+    }
+
+    // Yarn object `{ "packages": ["packages/*"] }` is accepted.
+    fs::write(solo_root.join("package.json"), r#"{ "workspaces": { "packages": ["packages/*"] } }"#).unwrap();
+    let yarn_ws = find_workspace_root(&solo_root).unwrap();
+    assert_eq!(yarn_ws.kind, WorkspaceKind::PackageJson);
+}
+
+#[test]
+fn discover_projects_respects_manifest_member_globs_exclusions_and_custom_tsconfig() {
+    let (_tmp, root) = temp_utf8_dir();
+    fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "# workspace packages\npackages:\n  - 'packages/*'\n  - '!packages/ignored'\n",
+    )
+    .unwrap();
+
+    // Included member with custom tsconfig filename (no literal `tsconfig.json`), enabled via `firkin.toml`.
+    let custom_ts = root.join("packages/custom-ts");
+    fs::create_dir_all(custom_ts.join("src")).unwrap();
+    fs::write(custom_ts.join("package.json"), r#"{ "name": "custom-ts" }"#).unwrap();
+    fs::write(custom_ts.join("tsconfig.build.json"), "{}\n").unwrap();
+    fs::write(custom_ts.join("firkin.toml"), "tsconfig = \"tsconfig.build.json\"\n").unwrap();
+
+    // Excluded by `!packages/ignored` in pnpm-workspace.yaml.
+    let ignored = root.join("packages/ignored");
+    create_base_project(&ignored, r#"{ "name": "ignored", "main": "dist/index.js" }"#);
+    fs::create_dir_all(ignored.join("src")).unwrap();
+
+    // Outside member globs (`examples/demo` is not in `packages/*`).
+    let example = root.join("examples/demo");
+    create_base_project(&example, r#"{ "name": "demo", "main": "dist/index.js" }"#);
+    fs::create_dir_all(example.join("src")).unwrap();
+
+    let discovered = discover_projects(&root, false).unwrap();
+    assert_eq!(discovered.projects, vec![custom_ts]);
+    assert_eq!(discovered.skipped_disabled, 0);
+    assert_eq!(discovered.skipped_non_library, 0);
+    assert_eq!(discovered.diagnostics, Vec::new());
+
+    // Invalid glob pattern in pnpm-workspace.yaml surfaces a diagnostic instead of failing silently.
+    fs::write(root.join("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n  - '[unclosed'\n").unwrap();
+    let with_bad_glob = discover_projects(&root, false).unwrap();
+    assert_eq!(with_bad_glob.diagnostics.len(), 1);
+    assert_eq!(with_bad_glob.diagnostics[0].code, "workspace.invalid-glob");
+}
+
+#[test]
+fn discover_projects_parses_inline_pnpm_yaml_and_moon_map_and_complex_fallback() {
+    // 1. Inline array + comments + trailing unrelated section in pnpm-workspace.yaml.
+    let (_tmp, pnpm_root) = temp_utf8_dir();
+    fs::write(
+        pnpm_root.join("pnpm-workspace.yaml"),
+        "packages: ['libs/*', \"!libs/excluded\"] # inline comment\ncatalog:\n  react: ^19.0.0\n",
+    )
+    .unwrap();
+    let kept = pnpm_root.join("libs/core");
+    create_base_project(&kept, r#"{ "name": "core", "types": "./dist/index.d.ts" }"#);
+    fs::create_dir_all(kept.join("src")).unwrap();
+    let excluded = pnpm_root.join("libs/excluded");
+    create_base_project(&excluded, r#"{ "name": "excluded", "main": "./dist/index.js" }"#);
+    fs::create_dir_all(excluded.join("src")).unwrap();
+    let outside = pnpm_root.join("apps/web");
+    create_base_project(&outside, r#"{ "name": "web", "main": "./dist/index.js" }"#);
+    fs::create_dir_all(outside.join("src")).unwrap();
+
+    let pnpm_disc = discover_projects(&pnpm_root, false).unwrap();
+    assert_eq!(pnpm_disc.projects, vec![kept]);
+
+    // 2. `.moon/workspace.yml` key-to-path project map constrains discovery to declared paths.
+    let (_tmp2, moon_root) = temp_utf8_dir();
+    fs::create_dir_all(moon_root.join(".moon")).unwrap();
+    fs::write(
+        moon_root.join(".moon/workspace.yml"),
+        "# moon workspace\nprojects:\n  ui: 'packages/ui' # UI library\n  sdk: \"packages/sdk\"\n",
+    )
+    .unwrap();
+    let ui = moon_root.join("packages/ui");
+    create_base_project(&ui, r#"{ "name": "ui", "main": "dist/index.js" }"#);
+    fs::create_dir_all(ui.join("src")).unwrap();
+    let extra = moon_root.join("packages/unlisted");
+    create_base_project(&extra, r#"{ "name": "unlisted", "main": "dist/index.js" }"#);
+    fs::create_dir_all(extra.join("src")).unwrap();
+
+    let moon_map_disc = discover_projects(&moon_root, false).unwrap();
+    assert_eq!(moon_map_disc.projects, vec![ui.clone()]);
+
+    // 3. `.moon/workspace.yml` structured `globs:` / `sources:` falls back safely to full walk without dropping `sources:`.
+    let web = moon_root.join("apps/web");
+    create_base_project(&web, r#"{ "name": "web", "main": "dist/index.js" }"#);
+    fs::create_dir_all(web.join("src")).unwrap();
+    fs::write(
+        moon_root.join(".moon/workspace.yml"),
+        "projects:\n  globs:\n    - 'packages/*'\n  sources:\n    web: 'apps/web'\n",
+    )
+    .unwrap();
+    let moon_fallback_disc = discover_projects(&moon_root, false).unwrap();
+    assert_eq!(moon_fallback_disc.projects, vec![web, ui, extra]);
+
+    // 4. Zero-indent YAML sequence in `pnpm-workspace.yaml` still applies `!` negation globs.
+    let (_tmp3, zero_indent_root) = temp_utf8_dir();
+    fs::write(zero_indent_root.join("pnpm-workspace.yaml"), "packages:\n- 'packages/*'\n- '!packages/excluded'\n")
+        .unwrap();
+    let pkg_ok = zero_indent_root.join("packages/ok");
+    create_base_project(&pkg_ok, r#"{ "name": "ok", "main": "dist/index.js" }"#);
+    fs::create_dir_all(pkg_ok.join("src")).unwrap();
+    let pkg_ex = zero_indent_root.join("packages/excluded");
+    create_base_project(&pkg_ex, r#"{ "name": "excluded", "main": "dist/index.js" }"#);
+    fs::create_dir_all(pkg_ex.join("src")).unwrap();
+    let zero_indent_disc = discover_projects(&zero_indent_root, false).unwrap();
+    assert_eq!(zero_indent_disc.projects, vec![pkg_ok]);
 }
 
 #[test]

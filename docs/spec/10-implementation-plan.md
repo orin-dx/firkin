@@ -1,6 +1,19 @@
 # 10. Implementation plan
 
-Order of work, who owns which files, and when each milestone is done. Written for several agents working in parallel lanes.
+Order of work, milestone status, and acceptance criteria. Milestones M0 through M7 are implemented for v0.1; items explicitly deferred past v0.1 (`follow = "workspace"` and `firkin.toml` `extends`) are marked below.
+
+## Milestone summary
+
+| Milestone | Scope | Status |
+| --- | --- | --- |
+| M0 | Workspace scaffold, spikes, ADRs 0001–0003, brand assets, `firkin` and `frk` bin targets | Done |
+| M1 | Baseline parity: scanner, analyzer, `ParseCache`, generator, atomic writer, OXC verify, CLI, michi output | Done |
+| M2 | `oxc_resolver` tsconfig loader, `globset` file set, `stripInternal`, `paths`, `firkin.toml`, `firkin schema`, `firkin explain` | Done |
+| M3 | Specifier extension auto-detection (`tsc` oracle verified), Level 1 & 1b cycle diagnostics, silent-drop diagnostics | Done |
+| M4 | `crates/firkin-napi` bindings (`generate`, `verify`, `explain`, `clearCache`), `@orin-dx/firkin` Vite/Rolldown plugins, native bin launcher | Done |
+| M5 | Callisto release wiring, 4-target native archives + platform npm packages (`packages/firkin/npm/*`), proto plugin, release verification | Done |
+| M6 | Monorepo discovery (`.moon/workspace.yml`, `pnpm-workspace.yaml`, `package.json#workspaces`), shared `Session`, `--workspace`, collision check, `entries = "package-json"` | Done (`follow = "workspace"` deferred past v0.1) |
+| M7 | `firkin watch`, `firkin init`, mutation testing pass, real bundler E2E, tarball install verification | Done (`firkin.toml` `extends` deferred past v0.1) |
 
 ## Rules for every lane
 
@@ -10,7 +23,7 @@ Order of work, who owns which files, and when each milestone is done. Written fo
 - A milestone is done when its acceptance list passes and `just ci` passes. Report what was not verified.
 - Modules are declared in `lib.rs` when implemented, and a dependency is added to a crate only when code uses it.
 
-## Milestone 0: scaffold and spikes
+## Milestone 0: scaffold and spikes (Done)
 
 Owner: lead.
 
@@ -31,7 +44,7 @@ Scaffold items that must land in M0, found in the 2026-12-25 review:
 - Brand assets: the Orin DX brand library (`orin-dx-site/brand`) has the firkin marks in `tools/` but no hero image, social card or repo description. Add firkin to `REPOS` in `source/scripts/github/readme_hero.py` and `github_assets.py` and to `github/about/plan.py`, run them, copy `hero-dark.png` and `hero-light.png` into `assets/brand/` here, and put the hero block from the sibling READMEs at the top of `README.md`. Upload the social card by hand (repo Settings, General, Social preview).
 - Update the stale "planned, no code" page for firkin in the `pages` repo (`docs/research/tools/firkin.md`) once the repo exists.
 
-## M1: baseline parity
+## M1: baseline parity (Done)
 
 Goal: everything in [02](02-baseline-behavior.md), plus the CLI, with no tsconfig reading yet (tsconfig is faked by a plain `exclude` list).
 
@@ -53,7 +66,7 @@ Acceptance:
 - `firkin generate` and `firkin verify` work on all fixtures with documented exit codes.
 - `cargo bench` full_pipeline recorded as the new baseline.
 
-## M2: tsconfig
+## M2: tsconfig (Done)
 
 Depends on spike 0.1 and 0.4.
 
@@ -69,7 +82,7 @@ Depends on spike 0.1 and 0.4.
 
 Acceptance: file sets equal `tsc --listFilesOnly` on every tsconfig fixture; `explain` prints the source of each value.
 
-## M3: specifiers and cycles
+## M3: specifiers and cycles (Done)
 
 | Deliverable | Notes |
 | --- | --- |
@@ -81,21 +94,21 @@ Acceptance: file sets equal `tsc --listFilesOnly` on every tsconfig fixture; `ex
 
 Acceptance: cycle fixtures agree with `oxlint import/no-cycle` where it flags; every silent drop in the table has a fixture asserting its diagnostic.
 
-## M4: NAPI and plugins
+## M4: NAPI and plugins (Done)
 
 Depends on M1 (M3 optional for the first cut).
 
 Owner lanes: `crates/firkin-napi` (Rust), `packages/firkin` (TypeScript).
 
-Acceptance: boundary tests in [09](09-testing.md#boundary-tests-napi-and-plugins); a Vite lib build and a Rolldown build generate a barrel on first build and on save; the `firkin` bin shim returns the same exit codes as the Rust CLI.
+Acceptance: boundary tests in [09](09-testing.md#boundary-e2e-and-packaging-tests-napi-and-plugins); a Vite lib build and a Rolldown build generate a barrel on first build and on save; the `firkin` bin shim returns the same exit codes as the Rust CLI.
 
-## M5: release wiring
+## M5: release wiring (Done)
 
 `callisto.toml` packages for the crate and the npm packages; release workflow producing the four platform archives and the `.node` addons; proto plugin; `.sha256` assets. Depends on M4.
 
 Acceptance: a dry-run release (`callisto release --dry-run`) lists every package; `just verify-release` passes against a pre-release.
 
-## M6: monorepo
+## M6: monorepo (Done; `follow = "workspace"` deferred past v0.1)
 
 Depends on M2 and M4.
 
@@ -105,16 +118,16 @@ Depends on M2 and M4.
 | Shared cache and resolver across projects | |
 | `--workspace` for `generate`, `verify`, `explain` | |
 | `workspace.output-collision` check | |
-| `follow = "workspace"` | Needs spike 6.1: mapping `package.json` `exports` back to source files |
-| `entries = "package-json"` | Needs the same spike |
+| `follow = "workspace"` | Deferred past v0.1 |
+| `entries = "package-json"` | Shipped opt-in via `entries = "package-json"` / `[workspace] entries = "package-json"` |
 | `monorepo-moon` fixture and `workspace_verify_50_projects` bench | |
 | Documented moon task file | [05](05-monorepo.md#moon-tasks) |
 
 Acceptance: a 3-project fixture runs in one process with a shared cache (observable in a debug counter); output order is independent of walk order and thread count.
 
-## M7: watch, init, polish
+## M7: watch, init, polish (Done)
 
-`firkin watch`, `firkin init`, drop or keep `exclude_regex` (open question 4), SemVer check from the first release, mutation testing pass.
+`firkin watch`, `firkin init`, `exclude_regex` dropped in favor of globs, `tsc` CI oracle, real Vite/Rolldown E2E and clean tarball install tests, and mutation testing pass. SemVer API check activates after the first published release.
 
 ## Brief template for a sister agent
 

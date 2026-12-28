@@ -1,6 +1,6 @@
 # 09. Testing
 
-Stack follows the sibling repos: `cargo nextest` plus `cargo test --doc`, `insta` for snapshots, `proptest`, `rstest`, `tempfile`, `trycmd` for CLI specs, `criterion` for benches. Line coverage gate: 90%, owned by the `coverage` recipe default in the `justfile`.
+Stack follows the sibling repos: `cargo nextest` plus `cargo test --doc`, `insta` for snapshots, `proptest`, `rstest`, `tempfile`, Rust CLI/pipeline integration tests (`crates/firkin/tests/`), `node --test` for NAPI and bundler E2E tests (`packages/firkin/test/`), and `criterion` for benches. Line coverage gate: 90%, owned by the `coverage` recipe default in the `justfile`.
 
 Rules (from `AGENTS.md`):
 
@@ -16,7 +16,7 @@ Layout: `fixtures/<name>/src/**`, optional `entries.json` or `firkin.toml`, gold
 
 ### New fixtures
 
-Required by this spec. Each has a tsconfig that makes the behavior observable, and an expected `tsc --noEmit` pass.
+Implemented in Rust integration tests and fixtures. Each has a tsconfig that makes the behavior observable, and an expected `tsc --noEmit` pass.
 
 | Fixture | Proves |
 | --- | --- |
@@ -45,7 +45,7 @@ From the predecessor, kept:
 
 Scanner:
 1. Output is sorted.
-2. Only `.ts` and `.tsx` paths appear.
+2. Only `.ts`, `.tsx`, `.mts`, and `.cts` paths appear.
 3. `shallow` emits only depth-1 paths.
 4. `shallow` is a subset of `recursive`.
 5. On a tree with no index files, `directory-modules` equals `recursive`.
@@ -76,36 +76,39 @@ Path strategies exclude reserved names (`node_modules`, `dist`, `target`, `index
 | `tsgo` (TS 7.1) / `tsc` `--noEmit` on generated output | Specifier correctness, type-only export correctness |
 | `oxlint` with `import/no-cycle` | Cycle diagnostics agree on the cycle fixtures |
 
-TS 7.1 (`tsgo`) is the fast local dev oracle for TypeScript checks, cutting fixture verification latency compared to JS `tsc`. Oracles are dev-only, pinned by version in the test harness, and skipped with a printed message when the tool is absent. In CI they are required (a skip in CI is a failure), mirroring the predecessor's `REQUIRE_NATIVE` gate.
+TS 7.1 (`tsgo`) / `tsc` is the dev and CI oracle for TypeScript checks. In CI, the `tsc` oracle check runs against generated barrels so specifier or file-set regressions fail the build.
 
-## Boundary tests (NAPI and plugins)
+## Boundary, E2E, and packaging tests (NAPI and plugins)
 
 - Field mapping: for every option, JavaScript value in, expected Rust option out, no rename drift.
 - Behavior: with the real addon, each option changes the output it claims to.
-- Determinism across two calls.
+- Determinism across two calls and cache reset via `clearCache()`.
 - Golden match for `simple-package` through the addon.
 - Platform lookup shared between production and test code.
+- Real Vite and Rolldown E2E builds verifying barrel generation, HMR/`add`/`unlink` updates, and error-diagnostic build failure.
+- Clean tarball install verification (`npm pack` / `pnpm pack` installed into a clean directory exercising both the native `firkin`/`frk` CLI launcher and the NAPI addon).
 
 Plugin tests are in [08](08-napi-and-plugins.md#plugin-tests).
 
-## CLI specs
+## CLI integration tests
 
-`trycmd` executable Markdown for `generate`, `verify`, `explain`, `init`, `schema`, unknown flags and exit codes. The format snapshot tests cover text, JSON and TOON renderings of one result each, plus a differential test that all three contain the same facts.
+Rust integration tests in `crates/firkin/tests/` drive the real `firkin` binary across `generate`, `verify`, `explain`, `watch`, `init`, `schema`, unknown flags, and exit codes (`0`, `1`, `2`). Format tests cover `text`, `json`, and `toon` renderings, structured `michi` error output, and parity across formats.
 
 ## Benchmarks
 
-`criterion`, `harness = false`, four groups carried over:
+`criterion`, `harness = false`, five benchmark groups in `crates/firkin/benches/pipeline.rs`:
 
-| Bench | Shape | Predecessor median |
-| --- | --- | --- |
-| `scanner_small_tree` | about 20 files | 246 microseconds |
-| `scanner_large_tree` | about 500 files | 1.30 ms |
-| `generator_dedup_hot` | 100 files, 500 symbols | 93 microseconds |
-| `full_pipeline` | about 235 files, warm cache, `write_if_changed` short-circuits | 3.63 ms |
+| Bench | Shape | Predecessor median | `firkin` median |
+| --- | --- | --- | --- |
+| `scanner_small_tree` | 20 files | 246 us | 222 us |
+| `scanner_large_tree` | 500 files | 1.30 ms | 896 us |
+| `generator_dedup_hot` | 100 files, 500 symbols | 93 us | 104 us |
+| `full_pipeline` | 235 files, warm cache | 3.63 ms | 2.17 ms |
+| `workspace_verify_50_projects` | 50 packages, 400 files, warm cache | — | 3.99 ms |
 
-Those numbers are from one machine (macOS arm64, release with LTO). Re-baseline on the same machine class before treating any of them as a target.
+Those numbers are from macOS arm64 (release with LTO). See [docs/benchmarks.md](../benchmarks.md) for full cold CLI and competitor measurements.
 
-Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pull request. Not CI-gated until a stable runner class exists. Add `workspace_verify_50_projects` for the monorepo target in [01](01-product-and-scope.md#success-criteria).
+Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pull request. Not CI-gated until a stable runner class exists.
 
 ## Real-world corpus
 

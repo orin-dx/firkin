@@ -1,18 +1,20 @@
-//! Monorepo workspace root detection, project discovery, and cross-project collision checks.
+//! Monorepo workspace root detection, manifest-aware project discovery, and cross-project collision checks.
 
 use std::collections::hash_map::Entry;
 use std::fmt;
 use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 use serde_json::Value as JsonValue;
 
-use crate::config::{load_firkin_toml, normalize_lexical};
+use crate::config::{load_firkin_toml, package_json_workspaces_globs};
 use crate::error::{FirkinError, Result};
+use crate::file_io::{is_ts_project_dir, normalize_lexical};
 use crate::scanner::DEFAULT_DENY_DIRS;
-use crate::types::ProjectPlan;
+use crate::types::{Diagnostic, DiagnosticLevel, ProjectPlan};
 
 /// Monorepo workspace manager detected at a workspace root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,12 +57,14 @@ pub struct DiscoveredProjects {
     pub skipped_disabled: usize,
     /// Number of candidate projects skipped because they do not qualify as library projects.
     pub skipped_non_library: usize,
+    /// Diagnostics emitted during workspace traversal (walk errors, non-UTF-8 paths, invalid member globs).
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Walks up from `start_dir` to locate the nearest workspace root.
 ///
 /// Within each directory, markers are checked in priority order: `.moon/workspace.yml`,
-/// `pnpm-workspace.yaml`, and `package.json` containing a `workspaces` field.
+/// `pnpm-workspace.yaml`, and `package.json` containing a non-empty `workspaces` definition.
 /// Relative `start_dir` paths are resolved against the current working directory first.
 pub fn find_workspace_root(start_dir: &Utf8Path) -> Option<WorkspaceRoot> {
     let owned;
@@ -78,12 +82,16 @@ pub fn find_workspace_root(start_dir: &Utf8Path) -> Option<WorkspaceRoot> {
     None
 }
 
-/// Discovers TypeScript projects under `workspace_root`, skipping denied directories and
-/// applying `firkin.toml` opt-out and library heuristics.
+/// Discovers TypeScript projects under `workspace_root`, respecting workspace manifest member
+/// globs (`pnpm-workspace.yaml`, `package.json#workspaces`, `.moon/workspace.yml`), skipping
+/// denied directories, and applying `firkin.toml` opt-out and library heuristics.
 pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool) -> Result<DiscoveredProjects> {
     let mut projects = Vec::new();
     let mut skipped_disabled = 0usize;
     let mut skipped_non_library = 0usize;
+    let mut diagnostics = Vec::new();
+
+    let member_matcher = load_workspace_member_matcher(workspace_root, &mut diagnostics);
 
     let mut builder = WalkBuilder::new(workspace_root.as_std_path());
     builder.filter_entry(|entry| {
@@ -95,30 +103,59 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
             return false;
         }
         let Some(name) = entry.file_name().to_str() else {
-            return false;
+            // Let non-UTF-8 directories reach the loop below so they surface as a diagnostic.
+            return true;
         };
         !DEFAULT_DENY_DIRS.contains(&name)
     });
 
     for result in builder.build() {
-        let Ok(entry) = result else {
-            continue;
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(err) => {
+                diagnostics.push(Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "workspace.walk-error",
+                    format!("failed to read directory during workspace discovery: {err}"),
+                    None,
+                ));
+                continue;
+            }
         };
         let is_root = entry.depth() == 0;
         if !entry.file_type().is_some_and(|ft| ft.is_dir()) {
             continue;
         }
-        let Ok(dir) = Utf8PathBuf::from_path_buf(entry.into_path()) else {
-            continue;
+        let dir = match Utf8PathBuf::from_path_buf(entry.into_path()) {
+            Ok(dir) => dir,
+            Err(raw) => {
+                diagnostics.push(Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "workspace.non-utf8-path",
+                    format!("skipped non-UTF-8 directory `{}` during workspace discovery", raw.to_string_lossy()),
+                    None,
+                ));
+                continue;
+            }
         };
 
-        if !dir.join("package.json").is_file() || !dir.join("tsconfig.json").is_file() {
+        if !is_root
+            && let Some(matcher) = &member_matcher
+            && let Ok(rel) = dir.strip_prefix(workspace_root)
+            && !matcher.is_match(rel)
+        {
             continue;
         }
 
         let firkin_toml_path = dir.join("firkin.toml");
         let has_firkin_toml = firkin_toml_path.is_file();
         let has_src = dir.join("src").is_dir();
+
+        // Allow projects with an explicit `firkin.toml` even when they use a custom tsconfig
+        // filename (such as `tsconfig.build.json`) instead of literal `tsconfig.json`.
+        if !has_firkin_toml && !is_ts_project_dir(&dir) {
+            continue;
+        }
 
         if is_root && !has_firkin_toml && !has_src {
             continue;
@@ -152,8 +189,10 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
     }
 
     projects.sort();
+    Diagnostic::sort_deterministic(&mut diagnostics);
+    diagnostics.dedup();
 
-    Ok(DiscoveredProjects { projects, skipped_disabled, skipped_non_library })
+    Ok(DiscoveredProjects { projects, skipped_disabled, skipped_non_library, diagnostics })
 }
 
 /// Returns [`WorkspaceRoot`] when `cwd` should auto-enable workspace mode.
@@ -204,6 +243,222 @@ pub fn check_output_collisions(plans: &[ProjectPlan]) -> Result<()> {
     Ok(())
 }
 
+struct WorkspaceMemberMatcher {
+    includes: GlobSet,
+    excludes: GlobSet,
+}
+
+impl WorkspaceMemberMatcher {
+    fn is_match(&self, rel: &Utf8Path) -> bool {
+        let normalized = normalize_lexical(rel);
+        let path_str = normalized.as_str().trim_start_matches("./").trim_end_matches('/');
+        if path_str.is_empty() {
+            return false;
+        }
+        self.includes.is_match(path_str) && !self.excludes.is_match(path_str)
+    }
+}
+
+fn load_workspace_member_matcher(
+    workspace_root: &Utf8Path,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<WorkspaceMemberMatcher> {
+    let ws = detect_workspace_at(workspace_root)?;
+    let raw_patterns = match ws.kind {
+        WorkspaceKind::Pnpm => parse_yaml_list_for_key(&ws.marker_path, "packages")?,
+        WorkspaceKind::PackageJson => {
+            let content = fs::read_to_string(&ws.marker_path).ok()?;
+            let value: JsonValue = serde_json::from_str(&content).ok()?;
+            package_json_workspaces_globs(&value)?
+        }
+        WorkspaceKind::Moon => parse_moon_workspace_projects(&ws.marker_path)?,
+    };
+
+    build_member_matcher(&ws.marker_path, &raw_patterns, diagnostics)
+}
+
+fn build_member_matcher(
+    marker_path: &Utf8Path,
+    patterns: &[String],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<WorkspaceMemberMatcher> {
+    let mut includes = GlobSetBuilder::new();
+    let mut excludes = GlobSetBuilder::new();
+    let mut has_include = false;
+
+    for raw in patterns {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (is_exclude, body) = match trimmed.strip_prefix('!') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, trimmed),
+        };
+        let normalized = body.trim_start_matches("./").trim_end_matches('/');
+        if normalized.is_empty() {
+            continue;
+        }
+        match GlobBuilder::new(normalized).literal_separator(true).build() {
+            Ok(glob) => {
+                if is_exclude {
+                    excludes.add(glob);
+                } else {
+                    includes.add(glob);
+                    has_include = true;
+                }
+            }
+            Err(err) => {
+                diagnostics.push(Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "workspace.invalid-glob",
+                    format!("ignoring invalid workspace member glob `{raw}`: {err}"),
+                    Some(marker_path.to_owned()),
+                ));
+            }
+        }
+    }
+
+    if !has_include {
+        return None;
+    }
+
+    let includes = includes.build().ok()?;
+    let excludes = excludes.build().ok()?;
+    Some(WorkspaceMemberMatcher { includes, excludes })
+}
+
+/// Parses a top-level YAML sequence for `target_key` (supporting inline `[...]` arrays and block `- item` lists).
+fn parse_yaml_list_for_key(path: &Utf8Path, target_key: &str) -> Option<Vec<String>> {
+    let content = fs::read_to_string(path).ok()?;
+    let mut items = Vec::new();
+    let mut in_section = false;
+    let key_prefix = format!("{target_key}:");
+
+    for raw_line in content.lines() {
+        let line = strip_yaml_comment(raw_line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let indent = raw_line.len() - raw_line.trim_start().len();
+        if indent == 0 {
+            if in_section && (trimmed == "-" || trimmed.starts_with("- ")) {
+                let item = trimmed.strip_prefix('-').unwrap_or("");
+                let cleaned = unquote_yaml_scalar(item.trim());
+                if !cleaned.is_empty() {
+                    items.push(cleaned);
+                }
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix(&key_prefix) {
+                let rest = rest.trim();
+                if let Some(inline) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    for part in inline.split(',') {
+                        let cleaned = unquote_yaml_scalar(part.trim());
+                        if !cleaned.is_empty() {
+                            items.push(cleaned);
+                        }
+                    }
+                    return (!items.is_empty()).then_some(items);
+                }
+                in_section = true;
+            } else {
+                in_section = false;
+            }
+            continue;
+        }
+
+        if in_section {
+            // Non-sequence child under the target key means this section is a YAML mapping, not a list.
+            let item = trimmed.strip_prefix('-')?;
+            let cleaned = unquote_yaml_scalar(item.trim());
+            if !cleaned.is_empty() {
+                items.push(cleaned);
+            }
+        }
+    }
+
+    (!items.is_empty()).then_some(items)
+}
+
+/// Parses `.moon/workspace.yml` `projects:` when written as a list, inline array, or simple key-to-path map.
+fn parse_moon_workspace_projects(path: &Utf8Path) -> Option<Vec<String>> {
+    if let Some(list) = parse_yaml_list_for_key(path, "projects") {
+        return Some(list);
+    }
+
+    let content = fs::read_to_string(path).ok()?;
+    let mut items = Vec::new();
+    let mut in_projects = false;
+    let mut section_indent: Option<usize> = None;
+
+    for raw_line in content.lines() {
+        let line = strip_yaml_comment(raw_line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = raw_line.len() - raw_line.trim_start().len();
+        if indent == 0 {
+            in_projects = trimmed == "projects:";
+            section_indent = None;
+            continue;
+        }
+        if !in_projects {
+            continue;
+        }
+        let target_indent = *section_indent.get_or_insert(indent);
+        if indent != target_indent {
+            continue;
+        }
+        if let Some((key, val)) = trimmed.split_once(':') {
+            let key = key.trim();
+            let val = val.trim();
+            // Skip moon `globs:` / `sources:` structured sub-sections so we fall back safely if complex.
+            if (key == "globs" || key == "sources") && val.is_empty() {
+                return None;
+            }
+            let cleaned = unquote_yaml_scalar(val);
+            if !cleaned.is_empty() {
+                items.push(cleaned);
+            }
+        }
+    }
+
+    (!items.is_empty()).then_some(items)
+}
+
+fn strip_yaml_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let bytes = line.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'#' if !in_single && !in_double && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) => {
+                return &line[..idx];
+            }
+            _ => {}
+        }
+    }
+    line
+}
+
+fn unquote_yaml_scalar(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+    {
+        trimmed[1..trimmed.len() - 1].to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn detect_workspace_at(dir: &Utf8Path) -> Option<WorkspaceRoot> {
     let moon = dir.join(".moon/workspace.yml");
     if moon.is_file() {
@@ -230,7 +485,7 @@ fn package_json_has_workspaces(path: &Utf8Path) -> bool {
     let Ok(value) = serde_json::from_str::<JsonValue>(&content) else {
         return false;
     };
-    value.as_object().and_then(|obj| obj.get("workspaces")).is_some_and(|v| !v.is_null())
+    package_json_workspaces_globs(&value).is_some()
 }
 
 fn is_library_project(dir: &Utf8Path) -> bool {
@@ -250,7 +505,7 @@ fn package_json_has_library_entry(path: &Utf8Path) -> bool {
     let Some(obj) = value.as_object() else {
         return false;
     };
-    let fields = ["exports", "main", "module"];
+    let fields = ["exports", "main", "module", "types", "typings"];
     fields.iter().any(|field| obj.get(*field).is_some_and(|v| !v.is_null()))
 }
 
