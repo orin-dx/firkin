@@ -12,13 +12,26 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { Worker } from "node:worker_threads";
 
-import { firkinPlugin, firkinRolldownPlugin } from "../src/index.ts";
+const USE_DIST = process.env.FIRKIN_TEST_DIST === "1";
+const { firkinPlugin, firkinRolldownPlugin } = await import(
+  USE_DIST ? "../dist/index.js" : "../src/index.ts"
+);
 
 const require = createRequire(import.meta.url);
 const DEFAULT_ADDON_PATH = "/tmp/firkin-native-test/firkin.node";
 
 let cachedBinding;
+let cachedAddonPath;
+
+function isNativeRequired() {
+  if (process.env.FIRKIN_REQUIRE_NATIVE === "1") {
+    return true;
+  }
+  const ci = process.env.CI;
+  return ci !== undefined && ci !== "" && ci !== "0" && ci !== "false";
+}
 
 function resolveAddonPath() {
   const configured = process.env.FIRKIN_NATIVE_ADDON;
@@ -31,18 +44,20 @@ function resolveAddonPath() {
 
 function loadBindingOrSkip(t) {
   if (cachedBinding !== undefined) {
-    return cachedBinding;
+    return { binding: cachedBinding, addonPath: cachedAddonPath };
   }
 
   const addonPath = resolveAddonPath();
   if (addonPath === null) {
-    if (process.env.FIRKIN_REQUIRE_NATIVE === "1") {
-      const expected = process.env.FIRKIN_NATIVE_ADDON || DEFAULT_ADDON_PATH;
+    const expected = process.env.FIRKIN_NATIVE_ADDON || DEFAULT_ADDON_PATH;
+    if (isNativeRequired()) {
       assert.fail(
-        `FIRKIN_REQUIRE_NATIVE=1 is set, but native .node addon was not found at ${expected}`,
+        `Native .node addon is required (CI or FIRKIN_REQUIRE_NATIVE=1), but was not found at ${expected}. Set FIRKIN_NATIVE_ADDON to the built .node path.`,
       );
     }
-    t.skip("native .node addon not built; set FIRKIN_NATIVE_ADDON");
+    const reason = `SKIPPED native-e2e: native .node addon not found at ${expected}; set FIRKIN_NATIVE_ADDON=<path> to run`;
+    process.stderr.write(`${reason}\n`);
+    t.skip(reason);
     return null;
   }
 
@@ -55,7 +70,8 @@ function loadBindingOrSkip(t) {
     );
   }
   cachedBinding = loaded;
-  return cachedBinding;
+  cachedAddonPath = addonPath;
+  return { binding: cachedBinding, addonPath: cachedAddonPath };
 }
 
 function withTempProject(files, fn) {
@@ -74,10 +90,11 @@ function withTempProject(files, fn) {
 
 describe("native firkin-napi addon end-to-end", () => {
   it("native generate + verify + explain + clearCache roundtrip", (t) => {
-    const binding = loadBindingOrSkip(t);
-    if (binding === null) {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
       return;
     }
+    const { binding } = loaded;
 
     withTempProject(
       {
@@ -184,11 +201,299 @@ describe("native firkin-napi addon end-to-end", () => {
     );
   });
 
-  it("native option validation rejects unknown enum strings without crashing Node", (t) => {
-    const binding = loadBindingOrSkip(t);
-    if (binding === null) {
+  it("exercises every NapiOptions field across the real JS-to-Rust FFI boundary", (t) => {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
       return;
     }
+    const { binding } = loaded;
+
+    // 1. cwd, config, tsconfig, typeFormat, stripInternal, specifierExtension, cycles, header,
+    //    force, exclude, skip, entries, entry: { depth, excludeDirs }
+    withTempProject(
+      {
+        "custom-firkin.toml": "header = true\n",
+        "tsconfig.custom.json": `${JSON.stringify(
+          {
+            compilerOptions: {
+              module: "esnext",
+              moduleResolution: "bundler",
+            },
+          },
+          null,
+          2,
+        )}\n`,
+        "src/index.ts": "const handcrafted = 42;\nexport default handcrafted;\n",
+        "src/widget.ts": [
+          'import { indexRef } from "./index";',
+          "export const Widget = () => indexRef;",
+          "export type WidgetProps = { id: string };",
+          "/** @internal */",
+          "export const SecretWidget = 1;",
+          "",
+        ].join("\n"),
+        "src/widget.stories.ts": "export const WidgetStory = 1;\n",
+        "src/nested/deep.ts": "export const DeepVal = 1;\n",
+        "src/ignored_dir/skipme.ts": "export const IgnoredDirVal = 1;\n",
+        "src/skipped/owned.ts": "export const OwnedVal = 1;\n",
+      },
+      (cwd) => {
+        // Without force, hand-written non-barrel src/index.ts is rejected.
+        assert.throws(() =>
+          binding.generate({
+            cwd,
+            config: "custom-firkin.toml",
+            tsconfig: "tsconfig.custom.json",
+            force: false,
+          }),
+        );
+
+        // With every explicit override set:
+        const res = binding.generate({
+          cwd,
+          config: "custom-firkin.toml",
+          tsconfig: "tsconfig.custom.json",
+          typeFormat: "modifier",
+          stripInternal: true,
+          specifierExtension: "js",
+          cycles: "error",
+          header: false,
+          force: true,
+          enabled: true,
+          exclude: ["**/*.stories.ts"],
+          skip: ["skipped"],
+          entries: {
+            index: "src/index.ts",
+            skipped: "src/skipped/index.ts",
+          },
+          entry: {
+            index: {
+              depth: "shallow",
+              excludeDirs: ["ignored_dir"],
+            },
+          },
+        });
+
+        assert.equal(res.written, 1);
+        assert.equal(res.entries.length, 1);
+        assert.equal(res.entries[0].name, "index");
+        assert.equal(res.entries[0].file, "src/index.ts");
+        assert.equal(existsSync(path.join(cwd, "src/skipped/index.ts")), false);
+
+        const content = readFileSync(path.join(cwd, "src/index.ts"), "utf8");
+        assert.equal(
+          content,
+          'export { Widget, type WidgetProps } from "./widget.js";\n',
+        );
+        // cycles: "error" must emit an error-level diagnostic for src/widget.ts importing ./index.
+        assert.equal(
+          res.diagnostics.some((d) => d.level === "error" && d.code.startsWith("cycle")),
+          true,
+          `expected cycle error diagnostic, got: ${JSON.stringify(res.diagnostics)}`,
+        );
+
+        // Verify explain reflects custom tsconfig, shallow depth, excludeDirs, and skipped entry.
+        const explained = binding.explain({
+          cwd,
+          config: "custom-firkin.toml",
+          tsconfig: "tsconfig.custom.json",
+          typeFormat: "modifier",
+          stripInternal: true,
+          specifierExtension: "js",
+          cycles: "error",
+          header: false,
+          exclude: ["**/*.stories.ts"],
+          skip: ["skipped"],
+          entries: {
+            index: "src/index.ts",
+            skipped: "src/skipped/index.ts",
+          },
+          entry: {
+            index: {
+              depth: "recursive",
+              excludeDirs: ["ignored_dir"],
+            },
+          },
+        });
+        assert.equal(explained.tsconfig, "tsconfig.custom.json");
+        assert.equal(
+          explained.entries.some((e) => e.name === "skipped" && e.skipped === true),
+          true,
+        );
+        // With depth: recursive and excludeDirs: ["ignored_dir"], nested/deep.ts is included while ignored_dir is not.
+        const deepExplain = binding.explain(
+          {
+            cwd,
+            exclude: ["**/*.stories.ts"],
+            entry: { index: { depth: "recursive", excludeDirs: ["ignored_dir"] } },
+          },
+          "src/ignored_dir/skipme.ts",
+        );
+        assert.equal(deepExplain.fileQuery?.included, false);
+      },
+    );
+
+    // 2. enabled: false skips generation and verification completely.
+    withTempProject(
+      {
+        "src/a.ts": "export const A = 1;\n",
+      },
+      (cwd) => {
+        const gen = binding.generate({ cwd, enabled: false });
+        assert.equal(gen.written, 0);
+        assert.equal(gen.entries.length, 0);
+        assert.equal(existsSync(path.join(cwd, "src/index.ts")), false);
+
+        const ver = binding.verify({ cwd, enabled: false });
+        assert.equal(ver.inSync, true);
+        assert.equal(ver.entries.length, 0);
+      },
+    );
+
+    // 3. defaultEntries fallback when neither entries nor firkin.toml [entries] is declared.
+    withTempProject(
+      {
+        "src/alt/item.ts": "export const AltItem = 1;\n",
+      },
+      (cwd) => {
+        const gen = binding.generate({
+          cwd,
+          header: false,
+          defaultEntries: { alt: "src/alt/index.ts" },
+        });
+        assert.equal(gen.written, 1);
+        assert.equal(gen.entries[0].file, "src/alt/index.ts");
+        assert.equal(
+          readFileSync(path.join(cwd, "src/alt/index.ts"), "utf8"),
+          'export { AltItem } from "./item";\n',
+        );
+      },
+    );
+
+    // 4. workspace: { entries: "package-json" } discovers entries from package.json exports.
+    withTempProject(
+      {
+        "package.json": `${JSON.stringify(
+          {
+            name: "pkg-json-entries",
+            type: "module",
+            exports: {
+              ".": "./src/main/index.ts",
+              "./icons": "./src/icons/index.ts",
+            },
+          },
+          null,
+          2,
+        )}\n`,
+        "src/main/core.ts": "export const Core = 1;\n",
+        "src/icons/star.ts": "export const Star = 2;\n",
+      },
+      (cwd) => {
+        const gen = binding.generate({
+          cwd,
+          header: false,
+          workspace: { entries: "package-json" },
+        });
+        assert.equal(gen.written, 2);
+        assert.equal(
+          readFileSync(path.join(cwd, "src/main/index.ts"), "utf8"),
+          'export { Core } from "./core";\n',
+        );
+        assert.equal(
+          readFileSync(path.join(cwd, "src/icons/index.ts"), "utf8"),
+          'export { Star } from "./star";\n',
+        );
+      },
+    );
+  });
+
+  it("handles concurrent generate/verify/explain calls across worker_threads against the shared native addon", async (t) => {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
+      return;
+    }
+    const { addonPath } = loaded;
+
+    const baseDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "firkin-workers-")));
+    try {
+      const workerCount = 4;
+      const workerScript = `
+        const { parentPort, workerData } = require("node:worker_threads");
+        const { readFileSync } = require("node:fs");
+        const path = require("node:path");
+        const binding = require(workerData.addonPath);
+        const results = [];
+        for (let iter = 0; iter < 5; iter += 1) {
+          const gen = binding.generate({ cwd: workerData.cwd, header: false });
+          const ver = binding.verify({ cwd: workerData.cwd, header: false });
+          const exp = binding.explain({ cwd: workerData.cwd, header: false }, "src/mod.ts");
+          const content = readFileSync(path.join(workerData.cwd, "src/index.ts"), "utf8");
+          results.push({
+            written: gen.written,
+            inSync: ver.inSync,
+            matchedFiles: exp.matchedFiles,
+            included: exp.fileQuery?.included ?? false,
+            content,
+          });
+        }
+        parentPort.postMessage(results);
+      `;
+
+      const promises = [];
+      for (let i = 0; i < workerCount; i += 1) {
+        const cwd = path.join(baseDir, `proj-${i}`);
+        mkdirSync(path.join(cwd, "src"), { recursive: true });
+        writeFileSync(
+          path.join(cwd, "src/mod.ts"),
+          `export const WorkerSymbol${i} = ${i};\n`,
+          "utf8",
+        );
+
+        promises.push(
+          new Promise((resolve, reject) => {
+            const worker = new Worker(workerScript, {
+              eval: true,
+              workerData: { addonPath, cwd, index: i },
+            });
+            let message;
+            worker.on("message", (msg) => {
+              message = msg;
+            });
+            worker.on("error", reject);
+            worker.on("exit", (code) => {
+              if (code !== 0) {
+                reject(new Error(`worker ${i} exited with code ${code}`));
+              } else {
+                resolve({ index: i, results: message });
+              }
+            });
+          }),
+        );
+      }
+
+      const outcomes = await Promise.all(promises);
+      assert.equal(outcomes.length, workerCount);
+      for (const { index, results } of outcomes) {
+        assert.equal(results.length, 5);
+        assert.equal(results[0].written, 1);
+        for (const r of results) {
+          assert.equal(r.inSync, true);
+          assert.equal(r.matchedFiles, 1);
+          assert.equal(r.included, true);
+          assert.equal(r.content, `export { WorkerSymbol${index} } from "./mod";\n`);
+        }
+      }
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("native option validation rejects unknown enum strings without crashing Node", (t) => {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
+      return;
+    }
+    const { binding } = loaded;
 
     withTempProject(
       {
@@ -218,10 +523,11 @@ describe("native firkin-napi addon end-to-end", () => {
   });
 
   it("Vite plugin + real native addon", (t) => {
-    const binding = loadBindingOrSkip(t);
-    if (binding === null) {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
       return;
     }
+    const { binding } = loaded;
 
     withTempProject(
       {
@@ -254,7 +560,11 @@ describe("native firkin-napi addon end-to-end", () => {
           },
         );
 
-        plugin.config({ root: cwd, build: { lib: { entry: "src/index.ts" } } });
+        plugin.configResolved({
+          root: cwd,
+          command: "serve",
+          build: { lib: { entry: "src/index.ts" } },
+        });
         plugin.configureServer(server);
         plugin.buildStart();
 
@@ -293,10 +603,11 @@ describe("native firkin-napi addon end-to-end", () => {
   });
 
   it("Rolldown plugin + real native addon", (t) => {
-    const binding = loadBindingOrSkip(t);
-    if (binding === null) {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
       return;
     }
+    const { binding } = loaded;
 
     withTempProject(
       {
@@ -352,10 +663,11 @@ describe("native firkin-napi addon end-to-end", () => {
   });
 
   it("Vite and Rolldown plugins respect firkin.toml precedence over bundler entries and watch resolved territories", (t) => {
-    const binding = loadBindingOrSkip(t);
-    if (binding === null) {
+    const loaded = loadBindingOrSkip(t);
+    if (loaded === null) {
       return;
     }
+    const { binding } = loaded;
 
     withTempProject(
       {

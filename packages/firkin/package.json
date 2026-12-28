@@ -68,11 +68,14 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "rolldown": "^1.6.0",
     "tsdown": "^0.23.13",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "vite": "^8.4.6"
   },
   "scripts": {
     "build": "tsdown",
+    "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   }
 }
