@@ -151,6 +151,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: rust
+        run: |
+          version=$(sed -n 's/^rust = "\(.*\)"/\1/p' .prototools)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: orin-dx/actions/setup-rust@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -158,27 +166,25 @@ jobs:
         with:
           version: "11.9.0"
       - run: node scripts/check-packaging.mjs
-      - run: node --test packages/firkin/test/plugins.test.mjs
-      - name: Build and verify npm package
+      - name: Install, typecheck, build, and test JS package
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @orin-dx/firkin build
+          pnpm --filter @orin-dx/firkin run typecheck
+          pnpm --filter @orin-dx/firkin run build
           for file in dist/index.js dist/index.d.ts dist/vite-plugin.js dist/vite-plugin.d.ts dist/rolldown-plugin.js dist/rolldown-plugin.d.ts; do
             test -f "packages/firkin/$file" || { echo "::error::missing built JS artifact packages/firkin/$file"; exit 1; }
           done
-          node --input-type=module -e '
-            import assert from "node:assert/strict";
-            import * as main from "./packages/firkin/dist/index.js";
-            import * as vite from "./packages/firkin/dist/vite-plugin.js";
-            import * as roll from "./packages/firkin/dist/rolldown-plugin.js";
-            assert.equal(typeof main.firkinPlugin, "function");
-            assert.equal(typeof main.firkinRolldownPlugin, "function");
-            assert.equal(typeof main.resolveNativeBinaryPath, "function");
-            assert.equal(typeof vite.firkinPlugin, "function");
-            assert.equal(typeof roll.firkinRolldownPlugin, "function");
-          '
-          pnpm --filter @orin-dx/firkin pack --dry-run
+          node --test packages/firkin/test/plugins.test.mjs
+          FIRKIN_TEST_DIST=1 node --test packages/firkin/test/plugins.test.mjs
+      - name: Build native addon and run NAPI, bundler, and clean-install E2E
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p firkin --bin firkin -p firkin-napi
+          cp target/release/libfirkin_napi.so "$RUNNER_TEMP/firkin_napi.node"
+          FIRKIN_NATIVE_ADDON="$RUNNER_TEMP/firkin_napi.node" FIRKIN_REQUIRE_NATIVE=1 node --test packages/firkin/test/native-e2e.test.mjs
+          FIRKIN_NATIVE_ADDON="$RUNNER_TEMP/firkin_napi.node" FIRKIN_REQUIRE_NATIVE=1 FIRKIN_TEST_DIST=1 node --test packages/firkin/test/bundlers-e2e.test.mjs
+          node scripts/test-pack-install.mjs --addon "$RUNNER_TEMP/firkin_napi.node" --bin target/release/firkin
 
   # The one check to require in branch protection.
   ci:
