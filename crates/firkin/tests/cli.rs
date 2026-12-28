@@ -1108,13 +1108,14 @@ fn cli_supports_all_alias_moon_workspace_output_collision_and_explain_file_diagn
 #[cfg(unix)]
 #[test]
 fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
+    use std::io::Read;
     use std::time::{Duration, Instant};
 
     let (_dir, root) = temp_root();
     write(&root, "tsconfig.json", "{}\n");
     write(&root, "src/a.ts", "export const Alpha = 1;\n");
 
-    let child = Command::new(env!("CARGO_BIN_EXE_firkin"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_firkin"))
         .args(["watch", "--debounce-ms", "40", "--cwd", root.as_str()])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1122,11 +1123,26 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
         .spawn()
         .unwrap();
 
+    // The initial barrel is written before the watcher registers its paths; the first report on stdout comes after,
+    // so wait for that before changing files.
+    let mut stdout = child.stdout.take().unwrap();
+    let (first_output_tx, first_output_rx) = std::sync::mpsc::channel();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        let mut buf = [0_u8; 4096];
+        while let Ok(n) = stdout.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if collected.is_empty() && first_output_tx.send(()).is_err() {
+                break;
+            }
+            collected.extend_from_slice(&buf[..n]);
+        }
+        collected
+    });
+    assert!(first_output_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "watch subprocess printed no initial report");
     let barrel = root.join("src/index.ts");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && !barrel.is_file() {
-        std::thread::sleep(Duration::from_millis(25));
-    }
     assert!(barrel.is_file(), "watch subprocess did not generate initial barrel");
 
     write(&root, "src/b.ts", "export const Beta = 2;\n");
@@ -1148,11 +1164,12 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
     assert!(kill_status.success());
 
     let output = child.wait_with_output().unwrap();
+    let stdout = stdout_reader.join().unwrap();
     assert_eq!(
         output.status.code(),
         Some(0),
         "watch should exit 0 on SIGINT; stdout={}, stderr={}",
-        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 }
