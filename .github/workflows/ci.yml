@@ -180,7 +180,7 @@ jobs:
       - name: Build native addon and run NAPI, bundler, and clean-install E2E
         run: |
           set -euo pipefail
-          cargo build --release --locked -p firkin --bin firkin -p firkin-napi
+          cargo build --release --locked -p firkin -p firkin-napi
           cp target/release/libfirkin_napi.so "$RUNNER_TEMP/firkin_napi.node"
           FIRKIN_NATIVE_ADDON="$RUNNER_TEMP/firkin_napi.node" FIRKIN_REQUIRE_NATIVE=1 node --test packages/firkin/test/native-e2e.test.mjs
           FIRKIN_NATIVE_ADDON="$RUNNER_TEMP/firkin_napi.node" FIRKIN_REQUIRE_NATIVE=1 FIRKIN_TEST_DIST=1 node --test packages/firkin/test/bundlers-e2e.test.mjs
