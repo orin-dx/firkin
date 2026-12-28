@@ -1,28 +1,52 @@
 # firkin Guide
 
-Practical reference for setting up, customizing, and running `firkin` in single packages, monorepos, CI, and bundlers.
+Practical reference for installing, configuring, and running `firkin` in single packages, monorepos, CI, and bundlers.
+
+## Install
+
+**npm / pnpm** (includes the `firkin` and `frk` CLI binaries plus the Vite and Rolldown plugins; requires Node `>= 22`):
+
+```bash
+npm install -D @orin-dx/firkin
+# or
+pnpm add -D @orin-dx/firkin
+```
+
+**Standalone native binary** (no Node required) via [proto](https://moonrepo.dev/proto) — add to `.prototools` and run `proto install firkin`:
+
+```toml
+[plugins.tools]
+firkin = "https://raw.githubusercontent.com/orin-dx/firkin/main/proto/firkin.toml"
+```
+
+Prebuilt archives (`firkin-<target>.tar.gz`) are also published on [GitHub Releases](https://github.com/orin-dx/firkin/releases).
+
+**Supported platforms:** macOS (`arm64`, `x64`) and Linux glibc `>= 2.28` (`x64`, `arm64`). Windows is not supported.
 
 ## Zero-config defaults
 
 Running `firkin` with no `firkin.toml` reads your nearest `tsconfig.json` and `package.json`:
 
-- **File set:** matches `tsconfig.json` `files`, `include`, `exclude` (through `extends` chains, array `extends`, and `${configDir}`), plus `outDir`/`declarationDir` exclusions, intersected with the entry source directory and a built-in floor excluding `*.test.*`, `*.stories.*`, `*.spec.*`, and `*.d.ts`.
-- **Import specifiers:** under `moduleResolution: "nodenext"` or `"node16"` with `"type": "module"`, writes `./button.js` (and `./icons/payments/index.js` for directory modules). Under `bundler`, CommonJS, or default `esnext`, writes `./button`.
+- **Source extensions:** scans `.ts`, `.tsx`, `.mts`, and `.cts` files under each entry's source directory.
+- **File set:** matches `tsconfig.json` `files`, `include`, and `exclude` (through `extends` chains, array `extends`, and `${configDir}`), plus `outDir` and `declarationDir` exclusions, intersected with the entry source directory.
+- **Built-in exclusion floor:** excludes file names containing `.test.`, `.stories.`, or `.spec.`, and files ending with `.d.ts`, `.d.mts`, or `.d.cts`.
+- **Default ignored directories:** skips `node_modules`, `.git`, `.svn`, `.hg`, `dist`, `build`, `out`, `target`, `.cache`, `.turbo`, `.moon`, `.next`, `.nuxt`, `.vite`, and `coverage` (unless an entry's scan root explicitly points inside one).
+- **Import specifiers:** under `moduleResolution: "nodenext"`, `"node20"`, `"node18"`, or `"node16"` with `"type": "module"` (or `.mts` files), writes `./button.js` (and `./icons/payments/index.js` for directory modules). Under `bundler`, CommonJS, or default `esnext`, writes `./button`.
 - **`@internal` stripping:** enabled automatically when `compilerOptions.stripInternal` is `true`.
 - **Entries:** defaults to `index = "src/index.ts"` so hand-written subpath modules in `package.json` `exports` stay untouched; opt into `package.json` entry derivation with `entries = "package-json"` or `[workspace] entries = "package-json"`.
-- **Overwrite safety:** inspects existing barrel files with OXC and refuses to overwrite hand-written non-barrel code unless `--force` is passed.
+- **Overwrite safety:** inspects existing barrel files with OXC and refuses to overwrite hand-written non-barrel code unless `--force` is passed. Empty `export {};` files are treated as valid barrels.
 
-Run `firkin explain` anytime to see every derived value and its source, or `firkin explain <file>` to see why a specific file is included or excluded.
+Run `firkin explain` anytime to inspect every derived value and its source, or `firkin explain <file>` to see why a specific file is included or excluded.
 
 ## Interactive setup (`firkin init`)
 
-`firkin init` inspects your project first and only asks about choices `tsconfig.json` cannot answer (multiple tsconfigs, confirming or skipping discovered entries, `directory-modules` when nested `index.ts(x)` files exist, and cycle severity). It writes only non-default overrides to `firkin.toml`.
+`firkin init` inspects your project first and asks only about choices `tsconfig.json` cannot answer (multiple tsconfigs, confirming or skipping entries discovered from `package.json#exports`, `directory-modules` when nested `index.ts(x)` files exist, and cycle severity). It writes only non-default overrides to `firkin.toml`.
 
 For CI or coding agents, run `firkin init --yes` to accept detected defaults non-interactively.
 
 ## Configuration (`firkin.toml`)
 
-All keys are optional. Unknown keys and invalid enum values are rejected with suggestions rather than silently defaulted.
+All keys are optional. Unknown keys and invalid enum values are errors with suggestions rather than silent defaults.
 
 ```toml
 tsconfig = "tsconfig.build.json"   # default: nearest tsconfig.json
@@ -51,9 +75,21 @@ entries = "config"                 # config | package-json
 cycles = "error"
 ```
 
-Precedence: CLI flags > project `firkin.toml` > workspace root `[defaults]` > `tsconfig.json` > built-in default.
+Precedence: CLI flags (or plugin options) > project `firkin.toml` > workspace root `[defaults]` > `tsconfig.json` > built-in default.
 
-Run `firkin schema` to emit the Draft 2020-12 JSON Schema for editor completion (e.g., Taplo).
+`[defaults]` in a workspace root `firkin.toml` accepts eight keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, and `entries`. List keys such as `exclude` replace the inherited list rather than merging with it.
+
+### Editor completion (Taplo / VS Code)
+
+Generate the Draft 2020-12 JSON Schema and point `firkin.toml` at it:
+
+```bash
+firkin schema > firkin.schema.json
+```
+
+```toml
+#:schema ./firkin.schema.json
+```
 
 ## Multi-entry peer boundaries and `directory-modules`
 
@@ -67,10 +103,11 @@ In `directory-modules` mode, scanning stops at any subdirectory containing `inde
 
 ## Barrel-induced cycle diagnostics
 
-`firkin` reports two classes of cycles that barrels create (leaving general import cycles to `oxlint`'s `import/no-cycle`):
+`firkin` reports cycles that barrels create (leaving general import cycles to `oxlint`'s `import/no-cycle`):
 
 1. **`cycle.export-star`:** a loop encountered while following transitive `export *` chains, printed once per distinct cycle with the full chain.
-2. **`cycle.barrel-self-import`:** a file inside a barrel's territory importing its own or a peer's barrel. Runtime imports are `warn` (or `error` when `cycles = "error"`); erased `import type` statements are `info`.
+2. **`cycle.barrel-self-import`:** a file inside a barrel's territory importing its own barrel. Runtime imports are `warn` (or `error` when `cycles = "error"`); erased `import type` statements are `info`.
+3. **`cycle.peer-barrel-import`:** a file importing a sibling peer barrel within the same package.
 
 ## Monorepo and moon
 
@@ -81,9 +118,18 @@ firkin generate --workspace
 firkin verify --workspace
 ```
 
-When you run `firkin` at a workspace root (`.moon/workspace.yml`, `pnpm-workspace.yaml`, or root `package.json` `workspaces`) that has no `src/` directory of its own, workspace mode activates automatically. All discovered projects run in one process sharing a single parse cache and per-tsconfig resolver cache.
+When you run `firkin` at a workspace root (`.moon/workspace.yml`, `pnpm-workspace.yaml`, or root `package.json` with `workspaces`) that has no `src/` directory or `[entries]` of its own, workspace mode activates automatically. All discovered projects run in one process sharing a single parse cache and per-tsconfig resolver cache.
 
-To wire into moon (`.moon/tasks/typescript.yml`):
+### Workspace discovery rules
+
+- **Workspace markers:** checked in priority order: `.moon/workspace.yml`, `pnpm-workspace.yaml`, then root `package.json` `workspaces`.
+- **Member selection:** when `pnpm-workspace.yaml` (`packages`) or `package.json` (`workspaces`) declares member globs, discovery respects those patterns (including negation globs); otherwise it walks the tree skipping default ignored directories.
+- **Which packages run:** a directory with both `package.json` and `tsconfig.json` is included when it has a `firkin.toml` (unless `enabled = false`), when root `firkin.toml` defines `[defaults]`, or when it passes the library heuristic (has `src/index.ts`/`src/index.tsx` or `package.json` `exports`, `main`, or `module`). Apps without a barrel opt out cleanly with `enabled = false`.
+- **Zero-config vs `firkin init` on `package.json#exports`:** zero-config `firkin` defaults to `src/index.ts` and ignores `package.json#exports` unless you opt in with `entries = "package-json"` (per project or under `[workspace]` / `[defaults]`). By contrast, `firkin init` inspects `package.json#exports` and offers to write the mapped entries explicitly into `[entries]`.
+
+### moon tasks
+
+Add `.moon/tasks/typescript.yml`:
 
 ```yaml
 tasks:
@@ -101,7 +147,7 @@ tasks:
 
 ## Bundler plugins (Vite and Rolldown)
 
-`@orin-dx/firkin` ships prebuilt NAPI-RS bindings alongside first-class Vite and Rolldown plugins that share a process-lifetime `Session` cache:
+`@orin-dx/firkin` ships prebuilt NAPI-RS bindings alongside Vite and Rolldown plugins that share a process-lifetime `Session` cache:
 
 ```ts
 // vite.config.ts
@@ -109,7 +155,7 @@ import { defineConfig } from "vite";
 import { firkinPlugin } from "@orin-dx/firkin/vite-plugin";
 
 export default defineConfig({
-  plugins: [firkinPlugin()],
+  plugins: [firkinPlugin({ cycles: "error" })],
   build: { lib: { entry: "src/index.ts" } },
 });
 ```
@@ -125,25 +171,141 @@ export default defineConfig({
 });
 ```
 
-Plugins automatically inherit entry points from `build.lib.entry` or `input`, ignore self-edits to generated barrels, and regenerate when source files inside an entry territory or `tsconfig*.json` / `firkin.toml` / `package.json` change. Pass any `firkin.toml` key camelCased (`typeFormat`, `stripInternal`, `specifierExtension`, `cycles`, `header`, `entries`, `entry`, `exclude`, `skip`, `force`).
+Plugins inherit entry points from `build.lib.entry` (via `config` and `configResolved` in Vite) or `input` (in Rolldown) when `entries` is not configured in options or `firkin.toml`. During Vite dev, the plugin regenerates on edits, file additions (`add`), and removals (`unlink`) inside entry territories or config files (`tsconfig*.json`, `firkin.toml`, `package.json`), ignores self-edits to generated barrels, and fails the build when error-level diagnostics fire.
 
-## CI verification and agent output
+### Plugin options (`FirkinOptions`)
+
+| Option | Type | Notes |
+| --- | --- | --- |
+| `cwd` | `string` | Project root directory (defaults to Vite `root` or `process.cwd()`) |
+| `config` | `string` | Explicit path to `firkin.toml` |
+| `tsconfig` | `string` | Explicit path to `tsconfig.json` |
+| `typeFormat` | `"declaration" \| "modifier"` | Type export syntax |
+| `stripInternal` | `boolean` | Override `tsconfig.json` `stripInternal` |
+| `specifierExtension` | `"auto" \| "none" \| "js" \| "ts"` | Relative specifier extension style |
+| `cycles` | `"warn" \| "error" \| "off"` | Barrel cycle severity |
+| `header` | `boolean` | Prepend `// Generated by firkin. Do not edit.` |
+| `force` | `boolean` | CLI/plugin option only (not a `firkin.toml` key); overrides the non-barrel overwrite guard |
+| `enabled` | `boolean` | Set `false` to disable generation |
+| `exclude` | `string[]` | Project-relative exclude globs (replaces inherited list) |
+| `skip` | `string[]` | Entry names skipped while keeping peer boundaries |
+| `entries` | `Record<string, string>` | Explicit entry map; overrides `firkin.toml` `[entries]` |
+| `entry` | `Record<string, { depth?, excludeDirs? }>` | Per-entry `depth` (`"recursive" \| "shallow" \| "directory-modules"`) and `excludeDirs` |
+| `workspace` | `{ entries?: "config" \| "package-json" }` | Maps to `entries = "package-json"` / `[workspace] entries = "package-json"` in `firkin.toml` |
+
+## CI verification, explain, and agent output
 
 `firkin verify` (or `firkin generate --check`) writes nothing and exits `1` if any barrel is stale or any error-level diagnostic fires (`0` when clean, `2` on usage or config error).
 
-```bash
-firkin verify --format text   # human-readable diff (+ missing / - extra exports)
-firkin verify --format json   # stable camelCase JSON
-firkin verify --format toon   # bounded, counted TOON output for coding agents
+Stale verify output:
+
+```text
+$ firkin verify
+stale src/index.ts
+  + Tooltip
+  - OldButton
+help: firkin generate to update
+```
+
+GitHub Actions CI check:
+
+```yaml
+- name: Verify barrels
+  run: npx firkin verify --workspace
+```
+
+`firkin explain` prints resolved settings (including `exclude` and per-entry `depth`), provenance, and any file diagnostics; `firkin explain <path>` answers why a single file is included or excluded:
+
+```text
+$ firkin explain
+tsconfig: tsconfig.json (extends tsconfig.base.json)
+type_format: declaration (default)
+strip_internal: true (tsconfig compilerOptions.stripInternal)
+specifier_extension: js (tsconfig moduleResolution=nodenext, package.json type=module)
+cycles: warn (default)
+header: true (default)
+exclude: **/__fixtures__/** (firkin.toml)
+entries: index=src/index.ts [depth=recursive] (default)
+files: 14 matched, 3 excluded (default-floor 2, user-exclude 1)
+```
+
+```text
+$ firkin explain src/button.test.tsx
+file: src/button.test.tsx
+status: excluded (default-floor)
+detail: matches built-in test/story/spec/.d.ts exclusion
+```
+
+For coding agents, `--format toon` emits bounded, counted TOON via [michi](https://github.com/orin-dx/michi), and `--format json` / `--format toon` render structured errors on failure:
+
+```text
+$ firkin --format toon
+barrels[2]{file,status,exports}:
+  src/index.ts,wrote,12
+  src/server.ts,unchanged,4
+summary:
+  written: 1
+  unchanged: 1
+  skipped: 3
 ```
 
 ## CLI reference
 
+Both `firkin` and its short alias `frk` accept the same subcommands and flags.
+
+### Subcommands
+
 | Command | Purpose |
 | --- | --- |
-| `firkin generate` (default) | Generate barrels and atomically write only those whose LF-normalized content changed |
+| `firkin generate` (default) | Generate barrels and atomically write only those whose LF-normalized content changed (`--check` aliases `verify`) |
 | `firkin verify` | Verify barrels against disk using OXC without writing |
 | `firkin explain [PATH]` | Print resolved settings with provenance, or explain one file |
 | `firkin watch` | Watch entry territories (`--debounce-ms`, default `75`) and regenerate on change |
-| `firkin init [--yes]` | Inspect project and write a minimal `firkin.toml` |
+| `firkin init [--yes]` | Inspect project and write a minimal `firkin.toml` (`-y` / `--yes` skips prompts) |
 | `firkin schema` | Print Draft 2020-12 JSON Schema for `firkin.toml` |
+
+### Flags
+
+| Flag | Applies to | Meaning |
+| --- | --- | --- |
+| `--cwd <dir>` | All | Project directory (default: current directory) |
+| `--workspace` / `--all` | All | Run across all discovered workspace projects |
+| `--root <dir>` | All | Explicit workspace root override |
+| `--config <path>` | All | Explicit `firkin.toml` path |
+| `--tsconfig <path>` | All | Explicit `tsconfig.json` path |
+| `--entry <name=path>` | All | Add or override an entry (repeatable) |
+| `--skip <name>` | All | Skip an entry while keeping its peer boundary (repeatable) |
+| `--type-format <declaration\|modifier>` | All | Type export syntax |
+| `--strip-internal` / `--no-strip-internal` | All | Override `tsconfig.json` `stripInternal` |
+| `--specifier-extension <auto\|none\|js\|ts>` | All | Specifier extension style |
+| `--cycles <warn\|error\|off>` | All | Cycle diagnostic severity |
+| `--header` / `--no-header` | All | Include or omit the generated header comment |
+| `--force` | `generate`, `init` | Overwrite non-barrel targets (or existing `firkin.toml` in `init`) |
+| `--check` | `generate` | Verify without writing (alias for `firkin verify`) |
+| `--debounce-ms <ms>` | `watch` | Debounce window after the last file change (default `75`) |
+| `--yes` / `-y` | `init` | Accept detected defaults non-interactively |
+| `--format <text\|json\|toon>` | All | Output format (default `text`) |
+| `--limit <n>` | All | Maximum rows before truncating with a counted hint (default `50`) |
+| `--verbose` | All | Include `derived.*` info diagnostics and session telemetry |
+| `--quiet` | All | Print errors only |
+
+## Troubleshooting diagnostics
+
+| Code / Error | Why it happened | How to fix it |
+| --- | --- | --- |
+| `NonBarrelTarget` (`firkin::write::non_barrel_target`) | The target barrel file contains hand-written statements besides exports, comments, or `export {};`. | Move the hand-written code into a sibling module, add the entry name to `skip`, or pass `--force` once to replace it. |
+| `cycle.export-star` | Two or more files form a recursive `export *` loop (`a.ts -> b.ts -> a.ts`). | Replace one of the `export *` statements with explicit named re-exports or break the shared dependency into a leaf module. |
+| `cycle.barrel-self-import` | A file inside an entry's territory imports its own barrel (`../index`). | Import the target sibling module directly (`./theme`) instead of going through the barrel, or use `import type` if only types are needed. |
+| `export.duplicate` | Two scanned files export the same symbol name outside a re-export chain; the first file in sorted path order wins. | Rename one export, exclude the unwanted file via `exclude` or `tsconfig.json`, or mark internal helpers with `/** @internal */`. |
+| `star.unresolved` | A file contains `export * from "<pkg>"` where `<pkg>` is a bare/external or cross-package specifier that `firkin` does not expand. | Replace `export *` with explicit named re-exports from that package so `firkin` can list them. |
+| `star.missing-target` | A relative or alias `export * from "./missing"` target does not exist on disk. | Fix the broken import path or remove the stale re-export. |
+| `export.specifier-collision` | Two source files map to the same generated module specifier (for example `foo.ts` and `foo.tsx` under extensionless output, or `foo.ts` and `foo/index.ts`). | Rename or remove one of the colliding files, or switch to a mode with explicit extensions. |
+| `export.unsupported-assignment` | A file uses CommonJS `export = ...`, which cannot be re-exported as named ESM exports. | Convert the module to ESM `export` declarations, or exclude it in `firkin.toml`. |
+| `entries.unmapped` | With `entries = "package-json"`, a `package.json` `exports` subpath could not be mapped unambiguously back to a `.ts`/`.tsx` source file. | Declare explicit paths under `[entries]` in `firkin.toml` or align `outDir`/`rootDir` in `tsconfig.json`. |
+
+## Migrating from barrelsby, ctix, or barrelify
+
+1. **Remove the old tool and config:** uninstall `barrelsby`, `ctix`, or `barrelify` and delete `.barrelsby.json`, `.ctirc`, or `// AUTO-BARREL` comments.
+2. **Generate minimal config:** run `firkin init` (or skip it entirely if a single `src/index.ts` matches your package). Most `include`/`exclude` and extension settings already come from `tsconfig.json`.
+3. **Replace existing barrels once:** run `firkin`. If an existing `src/index.ts` contains hand-written statements that trigger `NonBarrelTarget`, move that logic into a sibling module or run `firkin --force` once to replace it cleanly.
+4. **Update CI and bundler hooks:** replace the old generation check in CI with `firkin verify` (or `firkin verify --workspace` in monorepos), and optionally add `firkinPlugin()` or `firkinRolldownPlugin()` for automatic dev updates.

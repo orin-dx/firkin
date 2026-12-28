@@ -41,7 +41,7 @@ TypeScript's rules, which firkin must match:
 - `exclude` filters only what `include` matched. A file named in `files` stays.
 - `references` do not inherit; each referenced project has its own file set.
 
-firkin intersects that set with the entry's source directory, then applies the scanner's default floor from [02](02-baseline-behavior.md#scanner) (tests, stories, specs, `.d.ts`). Glob matching uses the `ignore` crate's override engine, with the gitignore-style differences noted in the test plan.
+firkin intersects that set with the entry's source directory, then applies the scanner's default floor from [02](02-baseline-behavior.md#scanner) (tests, stories, specs, `.d.ts`, `.d.mts`, `.d.cts`). Glob matching compiles TypeScript `include` and `exclude` patterns with `globset`.
 
 Which tsconfig applies to a directory: the nearest `tsconfig.json` at or above the entry source directory, or the one named by `tsconfig` in `firkin.toml`. A project with several configs (`tsconfig.build.json`) sets `tsconfig` explicitly.
 
@@ -68,8 +68,8 @@ The predecessor wrote extensionless relative specifiers (`export * from "./butto
 | --- | --- | --- |
 | `bundler` | Extensionless allowed | `./button` |
 | `node`, `node10`, `classic` (legacy; removed in TS 7.0) | Extensionless | `./button` |
-| `node16`, `nodenext` and the file is ESM (`type: module`, or `.mts`) | Extension required, written as the output extension | `./button.js` |
-| `node16`, `nodenext` and the file is CJS | Extensionless allowed | `./button` |
+| `node16`, `node18`, `node20`, `nodenext` and the file is ESM (`type: module`, or `.mts`) | Extension required, written as the output extension | `./button.js` (`.mjs` for `.mts`) |
+| `node16`, `node18`, `node20`, `nodenext` and the file is CJS (or `.cts`) | Extensionless allowed (`.cjs` for explicit `.cts` output) | `./button` |
 
 Overrides:
 
@@ -77,9 +77,9 @@ Overrides:
 - `rewriteRelativeImportExtensions: true` (TypeScript 5.7) lets source keep `.ts` and rewrites on emit. Treat like `allowImportingTsExtensions` for availability.
 - `directory-modules` boundaries write `./icons/payments/index.js` under nodenext, since directory imports are not resolved there. Under `bundler` they write `./icons/payments`.
 
-`specifier_extension = "auto" | "none" | "js" | "ts"`, default `auto`. In `auto`, firkin picks from the table and says which row it used in an info diagnostic. This is the highest-value tsconfig-aware behavior because a wrong choice breaks the build in a way that is hard to read.
+`specifier_extension = "auto" | "none" | "js" | "ts"`, default `auto`. In `auto`, firkin picks from the table and records which row it used in a `derived.specifier-extension` info diagnostic.
 
-**Confidence.** The table is written from the TypeScript module-resolution documentation. Fixtures must confirm it against `tsc` before M2 closes ([09](09-testing.md#new-fixtures)).
+**Verification.** The table is verified against TypeScript 7.1.2 `tsc --noEmit` across `nodenext`, `node16`, `bundler`, and CommonJS fixtures ([09](09-testing.md#new-fixtures)).
 
 ## Aliases for star re-exports
 
@@ -90,9 +90,7 @@ Overrides:
 Responsibility is split cleanly behind one Rust tsconfig loader function in `crates/firkin` ([ADR 0001](../adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md)):
 
 - **`oxc_resolver`** owns `extends` chain resolution (`extended_paths()`), `paths`, and module resolution (including package-style `extends` from `node_modules` and `${configDir}`).
-- **firkin's single Rust tsconfig loader** walks that resolved chain to read and merge the additional compiler and file-set fields (`include`, `exclude`, `files`, `outDir`, `declarationDir`, `rootDir`, `stripInternal`, `module`, `moduleResolution`, `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`, `allowJs`, `contentMappers`) using TypeScript's inheritance rules and TS 7.0/7.1 defaults.
-
-Spike 0.1 confirms the exact `oxc_resolver` field exposure at the pinned version so firkin does not duplicate fields `oxc_resolver` already surfaces.
+- **firkin's single Rust tsconfig loader** walks that resolved chain to read and merge the additional compiler and file-set fields (`include`, `exclude`, `files`, `outDir`, `declarationDir`, `rootDir`, `stripInternal`, `module`, `moduleResolution`, `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`, `allowJs`, `contentMappers`) using TypeScript's inheritance rules, `globset` matchers, and TS 7.0/7.1 defaults.
 
 ## Oracles
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks that a published release is complete and usable: tag, GitHub release, crates.io, attestation, and the binary.
+# Checks that a published release is complete and usable: tag, GitHub release, npm packages, attestation, and the binary.
 # Usage: scripts/verify-release.sh <version>   (for example 0.4.0)
 set -uo pipefail
 

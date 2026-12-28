@@ -16,7 +16,7 @@ What firkin believes, and why. See [ARCHITECTURE.md](ARCHITECTURE.md) for how th
 
 **Verify is first class.** `firkin verify` is the CI gate. A stale barrel fails the build with a diff that says what is missing and what is extra.
 
-**Arena lifetime containment.** No AST node born from the parser's allocator escapes a per-file analysis. Every field of an analysis result is owned, so it crosses threads.
+**Thread-safe parallel analysis.** Each file's analysis produces self-contained owned data, so files parse in parallel across CPU cores and cached results stay reusable across watch rebuilds and bundler sessions.
 
 **Graceful degradation.** A file with syntax errors reports the parse error and does not abort the run. One failing project in a workspace does not stop the others.
 

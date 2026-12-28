@@ -6,15 +6,15 @@ firkin reports cycles that a barrel creates or takes part in. General import cyc
 
 | Level | Detects | Cost | Status |
 | --- | --- | --- | --- |
-| 1 | `export *` cycle met while following star re-exports | None beyond the existing visited-set | Build in M3 |
-| 1b | A file inside a barrel's territory that imports from that barrel (directly or through another barrel) | One resolved import list per file; the module record already holds the imports | Build in M3 |
+| 1 | `export *` cycle met while following star re-exports | None beyond the existing visited-set | Shipped |
+| 1b | A file inside a barrel's territory that imports its own barrel or a peer barrel | One resolved import list per file; the module record already holds the imports | Shipped |
 | 2 | Any import cycle in the package | A full module graph over every scanned file | Not built. Point users to `import/no-cycle`. Revisit only on demand |
 
 Level 1b is the barrel cycle people hit in practice: `components/Button.tsx` imports `{ useTheme } from "../index"`, the barrel re-exports `Button`, and bundlers or test runners hit a half-initialized module. It is cheap to find because firkin already knows the barrel's output path and every file under it.
 
 ## Level 1: export-star cycle
 
-The analyzer already guards the recursion with a visited set, and a revisit returned an empty list. Keep the guard. Add a call stack (`Vec<Utf8PathBuf>`) threaded through the recursion. On revisit, emit:
+The analyzer guards recursion with a visited set and a call stack (`Vec<Utf8PathBuf>`) threaded through transitive `export *` resolution. On revisit, emit:
 
 ```
 [warn] src/hooks/index.ts: export * cycle: src/hooks/index.ts -> src/utils/index.ts -> src/hooks/index.ts
@@ -22,15 +22,15 @@ The analyzer already guards the recursion with a visited set, and a revisit retu
 
 Code `cycle.export-star`. Structured fields: `chain` (ordered list of paths). Every file in the chain contributes no names beyond the cut point, and the message says so. One diagnostic per distinct cycle, deduplicated by the sorted set of files so parallel analysis does not print it once per entry file.
 
-## Level 1b: barrel self-import
+## Level 1b: barrel self-import and peer barrel import
 
-For each analyzed file, resolve each import and re-export specifier with `oxc_resolver` (tsconfig attached). If a specifier resolves to an entry's output path, or to a directory whose index is an entry's output path, emit:
+For each analyzed file, resolve each import and re-export specifier with `oxc_resolver` (tsconfig attached). If a specifier resolves to the file's own entry barrel (or a directory whose index is that barrel), emit `cycle.barrel-self-import`:
 
 ```
 [warn] src/components/Button.tsx: imports its own barrel src/index.ts (import { useTheme } from "../index"). Import ./theme directly.
 ```
 
-Code `cycle.barrel-self-import`. Fields: `file`, `barrel`, `specifier`. Only imports whose resolved target is the file's own entry barrel or a peer's barrel count. Type-only imports (`import type`) are erased at emit and do not create runtime cycles: report them as `info`, not `warn`.
+If a specifier resolves to a sibling peer entry's barrel within the same package, emit `cycle.peer-barrel-import`. Both carry fields `file`, `barrel`, and `specifier`. Type-only imports (`import type`) are erased at emit and do not create runtime cycles: report them as `info`, not `warn`.
 
 Severity is configurable: `cycles = "warn" | "error" | "off"` in `firkin.toml`, default `warn`. `error` makes `generate` and `verify` exit 1, for CI.
 
@@ -40,17 +40,16 @@ Use `michi-graph`, not `petgraph`. It is already in the suite (`callisto` uses i
 
 ## Silent drops to fix
 
-The predecessor lost information in places the source spec shows. Each becomes a diagnostic.
+The predecessor lost information in places the source spec shows. Each is surfaced as a diagnostic.
 
 | Where | Predecessor behavior | firkin |
 | --- | --- | --- |
-| `export * from "pkg"` (bare specifier) | Names omitted; no diagnostic in the source that was reviewed | warn `star.unresolved`: names from `pkg` cannot be listed. Lists the specifier. With a resolver and a workspace package, resolve it ([05](05-monorepo.md#cross-package-star-re-exports)) |
+| `export * from "pkg"` (bare specifier) | Names omitted; no diagnostic | warn `star.unresolved`: names from `pkg` cannot be listed. Lists the specifier |
 | `export * from "./missing"` | Empty list | warn `star.missing-target` with the specifier and the resolved path tried |
 | Star re-export cycle | Empty list | `cycle.export-star` (above) |
-| Duplicate name across files | Warn, first path wins | Keep. Add the winning path in a structured field |
-| Skipped files (defaults, patterns, tsconfig) | Not counted | `explain` reports counts per reason. `generate` prints one info line with the total |
-| Invalid exclude pattern | Warn | Keep |
-| Duplicate-warning attribution | Reported against the later file even when it is the true definition site | Open (known gap 9). Report both paths |
+| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields |
+| Skipped files (defaults, patterns, tsconfig) | Not counted | `explain` reports counts per reason; `generate` prints the total skipped count |
+| Invalid exclude pattern | Warn | warn `scan.invalid-pattern` |
 
 ## Diagnostic model
 
@@ -59,7 +58,7 @@ Diagnostic { level, code, message, file?, fields? }
 ```
 
 - `level`: `error`, `warn`, `info`.
-- `code`: stable, dotted, lowercase (`cycle.export-star`, `star.unresolved`, `scan.invalid-pattern`, `tsconfig.derived`). Codes are permanent after 1.0, so add few and broad ones.
+- `code`: stable, dotted, lowercase (`cycle.export-star`, `star.unresolved`, `scan.invalid-pattern`, `derived.specifier-extension`). Codes are permanent after 1.0, so add few and broad ones.
 - `message`: one sentence naming the cause and the fix.
 - `fields`: a small ordered map (`BTreeMap`) of structured values, for agents and JSON output.
 
@@ -67,4 +66,35 @@ Core diagnostics are plain data. The output layer renders them through michi ([0
 
 Ordering: diagnostics sort by file path, then code, then message. Determinism applies to diagnostics as much as to barrel text.
 
-Diagnostics that explain a derived choice are `info` with code prefix `derived.` (for example `derived.specifier-extension`). They print only with `--verbose` or in `explain`, so the default output stays short.
+Diagnostics that explain a derived choice are `info` with code prefix `derived.` (such as `derived.specifier-extension` and `derived.lazy-barrel`). They print only with `--verbose` or in `explain`, so default output stays short. The earlier draft code `tsconfig.derived` is retired in favor of `derived.*`.
+
+## Implemented diagnostic catalog
+
+| Code | Default level | Meaning |
+| --- | --- | --- |
+| `cycle.export-star` | `warn` / `error` | Recursive `export *` loop encountered while following transitive star re-exports |
+| `cycle.barrel-self-import` | `warn` / `error` / `info` | File imports its own entry barrel (`info` for erased `import type`) |
+| `cycle.peer-barrel-import` | `warn` / `error` / `info` | File imports a peer entry's barrel (`info` for erased `import type`) |
+| `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
+| `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
+| `entries.unmapped` | `warn` | A `package.json` `exports` key could not be mapped unambiguously to a source file under `entries = "package-json"` |
+| `export.duplicate` | `warn` | Two scanned files export the same symbol name outside a re-export chain |
+| `export.specifier-collision` | `warn` | Two source files resolve to the same generated module specifier |
+| `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
+| `io.read-error` | `error` | Source file could not be read during analysis |
+| `parse.syntax-error` | `error` | OXC parser reported syntax errors in a source file |
+| `scan.empty-tsconfig-match` | `warn` | `tsconfig.json` `include`/`files` matched zero files in the entry's source directory |
+| `scan.invalid-pattern` | `warn` | User-supplied exclude glob failed to compile |
+| `scan.missing-source-dir` | `warn` | Entry's source directory does not exist on disk |
+| `scan.nested-project` | `info` | Scanner skipped a nested project directory containing its own `package.json` and `tsconfig.json` |
+| `scan.non-utf8-path` | `warn` | Scanner skipped a filesystem path that is not valid UTF-8 |
+| `scan.walk-error` | `warn` | Filesystem walk error encountered while scanning; scanning continues |
+| `star.missing-target` | `warn` | Relative or alias `export *` target does not exist on disk |
+| `star.unresolved` | `warn` | Bare or external `export *` specifier cannot be enumerated |
+| `tsconfig.allow-js` | `info` | `tsconfig.json` enables `allowJs`, while `.js`/`.jsx` files are not scanned |
+| `tsconfig.content-mappers` | `info` | `tsconfig.json` defines `contentMappers`, while mapped non-TypeScript assets are not scanned |
+| `tsconfig.diagnostic` | `warn` | Warning or invalid glob reported while loading `tsconfig.json` |
+| `watch.cycle-error` | `error` | Watch rebuild failed for a project |
+| `watch.notify-error` | `warn` | File-watcher backend reported an error event |
+| `workspace.project-error` | `error` | One workspace project failed to plan or execute; sibling projects continue |
+| `workspace.skipped-projects` | `info` | Summary count of projects skipped during workspace discovery (`enabled = false` or non-library heuristic) |

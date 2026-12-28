@@ -8,11 +8,11 @@ Design rule from the suite: commands are workflows, not library calls. An agent 
 
 | Command | Does |
 | --- | --- |
-| `firkin generate` (default) | Regenerate barrels, write what changed, report diagnostics |
-| `firkin verify` | Same pipeline, writes nothing, exits 1 if any barrel is stale. `generate --check` is an alias |
-| `firkin explain [PATH]` | Why a file is in or out of a barrel, which tsconfig and settings applied and where each value came from |
-| `firkin watch` | Regenerate on change under entry territories |
-| `firkin init` | Detect project layout first, confirm only judgment calls interactively (`--yes` skips prompts), and write minimal `firkin.toml` overrides only |
+| `firkin generate [--check]` (default) | Regenerate barrels, write what changed, report diagnostics (`--check` aliases `verify`) |
+| `firkin verify` | Same pipeline, writes nothing, exits 1 if any barrel is stale |
+| `firkin explain [PATH]` | Why a file is in or out of a barrel, which tsconfig and settings applied (`depth`, `exclude`, provenance), and any file diagnostics |
+| `firkin watch [--debounce-ms <ms>]` | Regenerate on change under entry territories (default debounce `75` ms) |
+| `firkin init [--yes]` | Detect project layout first, confirm only judgment calls interactively (`--yes` skips prompts), and write minimal `firkin.toml` overrides only |
 | `firkin schema` | Print the JSON Schema for `firkin.toml` |
 
 Every command takes the common flags below. `frk` is the same binary under a short name.
@@ -25,16 +25,21 @@ Every command takes the common flags below. `frk` is the same binary under a sho
 | `--workspace` / `--all` | Every project under the workspace root ([05](05-monorepo.md)); auto-enabled at a workspace root with no `src/` |
 | `--root <dir>` | Workspace root override |
 | `--config <path>` | Use this `firkin.toml` |
+| `--tsconfig <path>` | Use this `tsconfig.json` |
 | `--entry <name=path>` | Add or override an entry, repeatable |
 | `--skip <name>` | Skip an entry, repeatable |
 | `--type-format <declaration\|modifier>` | |
 | `--strip-internal` / `--no-strip-internal` | Override the derived default |
 | `--specifier-extension <auto\|none\|js\|ts>` | |
 | `--cycles <warn\|error\|off>` | |
+| `--header` / `--no-header` | Include or omit the generated header comment |
 | `--force` | Overwrite an existing target file even if it contains hand-written non-export statements (overrides the non-barrel overwrite guard) |
+| `--check` | Verify without writing (`generate` subcommand; alias for `firkin verify`) |
+| `--debounce-ms <ms>` | Debounce window after the last change (`watch` subcommand, default `75`) |
 | `--yes` / `-y` | Accept detected defaults without prompting (`init`, for non-interactive shells and coding agents) |
 | `--format <text\|json\|toon>` | Output format (default `text`; `toon` for agents) |
-| `--verbose` | Include `derived.*` info diagnostics and stack traces on error |
+| `--limit <n>` | Maximum list rows shown before truncating with a counted hint (default `50`) |
+| `--verbose` | Include `derived.*` info diagnostics and session telemetry |
 | `--quiet` | Errors only |
 
 Unknown flags are errors. A typo such as `--tyype-format` must not be accepted.
@@ -82,18 +87,21 @@ Rules:
 
 ## `explain`
 
-`firkin explain` with no path prints the resolved configuration with the source of each value:
+`firkin explain` with no path prints the resolved configuration (including `exclude` and per-entry `depth`) with the source of each value, plus any relevant diagnostics:
 
 ```
 tsconfig: tsconfig.build.json (extends @org/tsconfig/library.json)
 type_format: declaration (default)
-strip_internal: true (tsconfig stripInternal)
+strip_internal: true (tsconfig compilerOptions.stripInternal)
 specifier_extension: js (moduleResolution nodenext, package type module)
-entries: index=src/index.ts (firkin.toml)
-files: 214 matched, 31 excluded (tests 12, stories 9, tsconfig exclude 10)
+cycles: warn (default)
+header: true (default)
+exclude: **/__fixtures__/** (firkin.toml)
+entries: index=src/index.ts [depth=recursive] (firkin.toml)
+files: 214 matched, 31 excluded (default-floor 21, tsconfig 10)
 ```
 
-`firkin explain <path>` answers one file: included or excluded, which rule decided, and which barrel exports it.
+`firkin explain <path>` answers one file: included or excluded, which rule decided, which barrel exports it, and any diagnostics affecting that file.
 
 ## `init`
 
@@ -106,4 +114,4 @@ files: 214 matched, 31 excluded (tests 12, stories 9, tsconfig exclude 10)
 
 ## Errors
 
-User-facing errors derive `miette::Diagnostic` with a code and a fix, as in `callisto`. Library errors use one `thiserror` enum `FirkinError` composed with `#[from]` and `#[source]`. File I/O failures are a structured `FileIoError` variant, not a string.
+User-facing errors derive `miette::Diagnostic` with a code and a fix, as in `callisto`. In `--format json` and `--format toon`, CLI errors are rendered as structured `michi` error responses carrying code, message, and hint so scripts and coding agents parse failures without scraping terminal text. Library errors use one `thiserror` enum `FirkinError` composed with `#[from]` and `#[source]`. File I/O failures are a structured `FileIoError` variant, not a string.
