@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ36WES2XTMRNHY2HGFPESS",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T19:49:45.775347Z",
+  "branch": "fix/core-semantics-and-oracles",
+  "checkpoints_count": 6,
+  "files_touched": [
+    ".github/workflows/ci.yml"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "60897c1c6aa4",
+  "previous_checkpoint_id": "01MAXFF1X75ZW6FWHS8TQEB4Q6",
+  "checkpoint_transcript_start": 1592,
+  "transcript_lines_at_start": 1592,
+  "token_usage": {
+    "input_tokens": 1115854,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 28931073,
+    "output_tokens": 132008,
+    "api_call_count": 119
+  },
+  "session_token_usage": {
+    "input_tokens": 8139158,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 176280302,
+    "output_tokens": 692198,
+    "api_call_count": 665
+  },
+  "redaction": {
+    "replacements": 172,
+    "layers": {
+      "betterleaks": 8,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 161,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 18
+  }
+}

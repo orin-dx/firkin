@@ -1,0 +1,23 @@
+All merged
+
+---
+
+Are we setup with callisto for releasing? Are we ready for a release or what do we implement in parallel next?
+
+---
+
+Check what's in main and parallelize the next few stages of work to get us a first release asap, including changesets, etc
+
+---
+
+Continue the work that was interrupted please
+
+---
+
+We need to do a thorough review and analysis of our codebase, our architecutre and our semantic models. We want to understand where we missed issues, where there are gaps based on
+  our planned functionality, where testing is innapropriate or insufficient and where documentation is not user-focused. Let's be very thorough, not rushing or chasing number. We
+  want high-quality, simple and elegant without over-engineering.
+
+---
+
+Let's hold and work on all of the necessary waves. Do as much in parallel as possible but be mindful of not creating blindspots and other problems

@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ36WES2XTMRNHY2HGFPESS",
+  "strategy": "manual-commit",
+  "branch": "fix/core-semantics-and-oracles",
+  "checkpoints_count": 6,
+  "files_touched": [
+    ".github/workflows/ci.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1115854,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 28931073,
+    "output_tokens": 132008,
+    "api_call_count": 119
+  },
+  "redaction": {
+    "replacements": 172,
+    "layers": {
+      "betterleaks": 8,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 161,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "dbeec94fb423ac125d1912d8b6e6cb531062c13c"
+  ]
+}
