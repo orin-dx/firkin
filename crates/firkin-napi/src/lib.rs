@@ -14,10 +14,8 @@ use firkin::config::{
     CliOverrides, EntriesToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml, load_workspace_defaults,
 };
 use firkin::error::FirkinError;
-use firkin::file_io::{
-    FileIoError, FileIoOp, canonicalize_utf8, into_utf8_path, normalize_project_relative, resolve_path,
-};
-use firkin::session::aggregate_excluded_counts;
+use firkin::file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, rel_display, resolve_path};
+use firkin::session::{aggregate_excluded_counts, explain_file_decision};
 use firkin::types::{
     CyclePolicy, DepthMode, Diagnostic, EntryGenerateResult, EntryVerifyResult, ProjectPlan, Provenanced, RunStats,
     SpecifierExtension, TypeFormat, ValueSource,
@@ -516,6 +514,19 @@ fn parse_entry_overrides(
     Ok(parsed)
 }
 
+fn is_project_enabled(parsed: &ParsedOptions) -> Result<bool, FirkinError> {
+    if let Some(enabled) = parsed.enabled {
+        return Ok(enabled);
+    }
+    let project_root = canonicalize_best_effort(&parsed.cwd);
+    let toml = if let Some(explicit) = &parsed.explicit_config {
+        Some(load_explicit_firkin_toml(explicit)?)
+    } else {
+        load_firkin_toml(&project_root.join("firkin.toml"))?
+    };
+    Ok(toml.and_then(|cfg| cfg.enabled).unwrap_or(true))
+}
+
 pub(crate) fn generate_with_session(
     session: &Session,
     options: Option<&NapiOptions>,
@@ -523,7 +534,7 @@ pub(crate) fn generate_with_session(
     let default_options = NapiOptions::default();
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
 
-    if parsed.enabled == Some(false) {
+    if !is_project_enabled(&parsed).map_err(|err| firkin_err_to_napi(&err))? {
         return Ok(NapiGenerateResult {
             entries: Vec::new(),
             written: 0,
@@ -545,7 +556,7 @@ pub(crate) fn verify_with_session(session: &Session, options: Option<&NapiOption
     let default_options = NapiOptions::default();
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
 
-    if parsed.enabled == Some(false) {
+    if !is_project_enabled(&parsed).map_err(|err| firkin_err_to_napi(&err))? {
         return Ok(NapiVerifyResult {
             in_sync: true,
             entries: Vec::new(),
@@ -575,7 +586,7 @@ pub(crate) fn explain_with_session(
 }
 
 fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<ProjectPlan, FirkinError> {
-    let project_root = canonicalize_utf8(&parsed.cwd).unwrap_or_else(|_| parsed.cwd.clone());
+    let project_root = canonicalize_best_effort(&parsed.cwd);
     let ws_defaults =
         find_workspace_root(&project_root).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
     let ws_defaults_ref = ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
@@ -802,29 +813,19 @@ fn build_explain_result(plan: &ProjectPlan, query_path: Option<&Utf8Path>) -> Na
 }
 
 fn explain_single_file(plan: &ProjectPlan, query: &Utf8Path) -> NapiFileExplain {
-    let rel = normalize_project_relative(&plan.project_root, query);
-
-    for entry in &plan.entries {
-        if let Some(decision) = entry.file_decisions.iter().find(|decision| decision.path == rel) {
-            let included = decision.entry.is_some();
-            return NapiFileExplain {
-                path: rel.to_string(),
-                included,
-                entry: decision.entry.clone(),
-                barrel: included.then(|| rel_display(&entry.output_path, &plan.project_root)),
-                excluded_by: decision.excluded_by.as_ref().map(ToString::to_string),
-                detail: decision.detail.clone(),
-            };
-        }
-    }
-
+    let (decision, barrel) = explain_file_decision(plan, query);
+    let included = decision.entry.is_some();
     NapiFileExplain {
-        path: rel.to_string(),
-        included: false,
-        entry: None,
-        barrel: None,
-        excluded_by: Some("outside all entry territories".to_owned()),
-        detail: None,
+        path: decision.path.to_string(),
+        included,
+        entry: decision.entry,
+        barrel: barrel.map(|b| rel_display(&b, &plan.project_root)),
+        excluded_by: if included {
+            None
+        } else {
+            Some(decision.excluded_by.map_or_else(|| "outside all entry territories".to_owned(), |r| r.to_string()))
+        },
+        detail: decision.detail,
     }
 }
 
@@ -849,10 +850,6 @@ fn convert_stats(stats: &RunStats) -> NapiRunStats {
         cache_hits: to_u32(stats.cache_hits),
         resolvers_created: to_u32(stats.resolvers_created),
     }
-}
-
-fn rel_display(path: &Utf8Path, base: &Utf8Path) -> String {
-    path.strip_prefix(base).map_or_else(|_| path.as_str().to_owned(), |rel| rel.as_str().to_owned())
 }
 
 fn to_u32(value: usize) -> u32 {

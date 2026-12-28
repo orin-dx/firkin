@@ -587,4 +587,20 @@ fn default_entries_yield_to_firkin_toml_and_explain_normalizes_dotdot() {
     let rel_parsed =
         ParsedOptions::try_from(&NapiOptions { cwd: Some(".".to_owned()), ..NapiOptions::default() }).unwrap();
     assert!(rel_parsed.cwd.is_absolute());
+
+    // firkin.toml `enabled = false` skips generate/verify unless JS options explicitly pass `enabled: true`.
+    let disabled_dir = TempDir::new().unwrap();
+    write_file(disabled_dir.path(), "firkin.toml", "enabled = false\n");
+    write_file(disabled_dir.path(), "src/a.ts", "export const A = 1;\n");
+    let skipped_gen = generate(Some(base_options(&disabled_dir))).unwrap();
+    assert_eq!(skipped_gen.written, 0);
+    assert_eq!(skipped_gen.entries.len(), 0);
+    assert!(!disabled_dir.path().join("src/index.ts").exists());
+    let skipped_ver = verify(Some(base_options(&disabled_dir))).unwrap();
+    assert!(skipped_ver.in_sync);
+    assert_eq!(skipped_ver.entries.len(), 0);
+
+    let forced_enabled = generate(Some(NapiOptions { enabled: Some(true), ..base_options(&disabled_dir) })).unwrap();
+    assert_eq!(forced_enabled.written, 1);
+    assert!(disabled_dir.path().join("src/index.ts").is_file());
 }
