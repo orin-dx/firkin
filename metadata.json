@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ10X355GTA0MV1E2198ZC8",
+  "strategy": "manual-commit",
+  "branch": "subagent-JS-Plugins---Bundlers-E2E-Implementer-self-51c87c56-firkin",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "packages/firkin/package.json",
+    "packages/firkin/src/controller.ts",
+    "packages/firkin/src/index.ts",
+    "packages/firkin/src/rolldown-plugin.ts",
+    "packages/firkin/src/territory.ts",
+    "packages/firkin/src/vite-plugin.ts",
+    "packages/firkin/test/bundlers-e2e.test.mjs",
+    "packages/firkin/test/native-e2e.test.mjs",
+    "packages/firkin/test/plugins.test.mjs",
+    "pnpm-lock.yaml",
+    "scripts/test-pack-install.mjs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 205131,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3996861,
+    "output_tokens": 70344,
+    "api_call_count": 39
+  },
+  "redaction": {
+    "replacements": 45,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 43,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "300a0a66da627c901ecc92e1cb59c36833325029"
+  ]
+}
