@@ -1,0 +1,134 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZE8P7KN6DAJEKNXVGQYCXG",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T23:03:03.368074Z",
+  "branch": "chore/tooling-moon-pnpm-just",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml",
+    "callisto.toml",
+    "scripts/verify-release.sh"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "463b7c656cd6",
+  "previous_checkpoint_id": "01MAZDSZ0SXEF20W681KFZZ70Q",
+  "checkpoint_transcript_start": 4428,
+  "transcript_lines_at_start": 4428,
+  "compact_transcript_start": 310,
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 37068,
+    "cache_read_tokens": 5323939,
+    "output_tokens": 12843,
+    "api_call_count": 37,
+    "subagent_tokens": {
+      "input_tokens": 62,
+      "cache_creation_tokens": 106658,
+      "cache_read_tokens": 2809977,
+      "output_tokens": 15538,
+      "api_call_count": 31
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 618,
+    "cache_creation_tokens": 477089,
+    "cache_read_tokens": 61457450,
+    "output_tokens": 125662,
+    "api_call_count": 309,
+    "subagent_tokens": {
+      "input_tokens": 130,
+      "cache_creation_tokens": 228633,
+      "cache_read_tokens": 5733329,
+      "output_tokens": 28173,
+      "api_call_count": 65
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 144,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 144,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 12
+  },
+  "summary": {
+    "intent": "Get PR #15 (chore/tooling-moon-pnpm-just) on firkin passing full CI on Rust 1.101.0, and make use of all features Callisto offers by auditing firkin's release setup against Callisto 0.23.0.",
+    "outcome": "Local `just ci` passed on Rust 1.101.0 (coverage 90.24%), the branch was pushed and #15 retargeted to main, and CI was still running. The Callisto audit led to a commit that switches release detection to `callisto release pending`, adds workflow-level concurrency, and collapses the four artifact blocks into `[release] targets`.",
+    "learnings": {
+      "repo": [
+        "The mise shim ignores RUSTUP_TOOLCHAIN, so pinning a toolchain requires putting ~/.cargo/bin (rustup's cargo) first in PATH; an earlier '1.101' run had actually used 1.100.",
+        "callisto resolves through ~/.proto/shims; PATH order matters (proto shims first for callisto, cargo bin for rustup).",
+        "Callisto 0.23.0 has no reusable workflow_call release workflow; the only way to get the 0.23 workflow is `callisto init --workflow` (needs the origin remote set to the GitHub URL in a throwaway clone), and the composite actions are callisto-action, callisto-validate and setup-callisto.",
+        "firkin's old release gate (diff-tree on HEAD^..HEAD for .callisto/release-decision.json) never retried failed releases and missed release commits that weren't the push tip; `callisto release pending` fixes both.",
+        "firkin's custom build jobs are still needed: Callisto does not provide the zig/glibc 2.28 floor, the CLI binary inside npm platform packages, reproducible tarballs, or cross builds.",
+        "scripts/check-packaging.mjs, test-pack-install.mjs and check-drift.sh are not replaced by Callisto; check-drift.sh stays because Callisto's actions pin by commit.",
+        "`callisto status --check --strict` did not fail on the platform-package warning even though --help says it should (possible upstream bug), so --strict adds nothing for that case.",
+        "`status --check --since` would fail this branch because changesets only name cargo/firkin, not @orin-dx/firkin or firkin; the 0.23 validate action has no `since` input (only callisto main has it).",
+        "scripts/verify-release.sh counted `[[release.artifact]]` blocks for expected asset count and was changed to count entries in `targets`.",
+        "The release workflow's orchestration (orchestration-revision) stays on github.sha while build/pack/execute jobs check out needs.plan.outputs.source."
+      ],
+      "code": [
+        {
+          "path": ".github/workflows/callisto-release.yml",
+          "line": 43,
+          "end_line": 52,
+          "finding": "Old release-decision step used a HEAD^ diff-tree check; replaced by a 'Find the release to publish' step using `callisto --format json release pending | jq -r '.pending[0].source // empty'` plus a detached checkout, exposing a `source` output."
+        },
+        {
+          "path": ".github/workflows/callisto-release.yml",
+          "line": 343,
+          "finding": "Job-level `concurrency` on execute was removed and replaced by a workflow-level group `callisto-release` with cancel-in-progress false, since `release pending` relies on serialized runs."
+        },
+        {
+          "path": "callisto.toml",
+          "line": 23,
+          "end_line": 41,
+          "finding": "Four [[release.artifact]] blocks replaced with `targets = [...]` and `asset-name = \"firkin-{target}.tar.gz\"`; the dry run still produced the same four assets."
+        },
+        {
+          "path": "scripts/verify-release.sh",
+          "line": 12,
+          "finding": "expected_assets now derives from the `targets` list in callisto.toml instead of counting [[release.artifact]] blocks."
+        }
+      ],
+      "workflow": [
+        "Reproduce the CI Node job locally in a fresh full-history clone with PR env vars (GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_BASE_REF, etc.) before pushing.",
+        "Delegating a read-only comparison audit to a background agent while continuing CI work in the foreground worked well.",
+        "Subagent findings were treated as input, and the changes were verified locally (dry run, zizmor, check-drift, just checks) before committing.",
+        "Generating the vendor's reference output in a throwaway clone and diffing against the hand-written workflow is an effective way to find gaps."
+      ]
+    },
+    "friction": [
+      "The mise shim silently ignored RUSTUP_TOOLCHAIN, causing a wrong-toolchain CI run that had to be redone.",
+      "`callisto init --workflow --yes` initially failed or produced nothing useful in the clone until the origin remote URL was set and the existing workflow file was removed.",
+      "An initial python replace changed all github.sha refs including one that should remain, requiring a follow-up sed fix on line 45.",
+      "An earlier CI run on the PR had failed and needed investigation to tell it apart from the current run.",
+      "Commands were run twice with and without the `rtk` wrapper, which looks like duplicated effort."
+    ],
+    "open_items": [
+      "PR #15 CI was still running at the end of the session; results had not yet been confirmed.",
+      "Optional `workflow_dispatch` input `release_source_sha` for manual recovery was deliberately skipped.",
+      "Consider `status --check --since` and a callisto-validate `since` input after bumping beyond 0.23.0; it would require severity-none changesets for tooling PRs.",
+      "Trim verify-release.sh checks (tag, published release, npm version) that execute and `release pending` now cover; deferred as optional.",
+      "Possibly report upstream that `status --check --strict` doesn't fail on the platform-package warning.",
+      "Re-run `callisto init --workflow` and compare after the next Callisto bump (main is about 100 commits ahead of the 6e77bc1 pin).",
+      "Tokenless npm OIDC publishing is not adopted yet; revisit once Callisto verifies it against real registries.",
+      "The new release workflow behavior (release pending, source checkout) is untested in a real release run."
+    ]
+  }
+}

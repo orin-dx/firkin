@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KP6VYVTT9vFaFosVeTzwM5",
+  "agent_id": "afe902a128fe34e8d",
+  "subagent_type": "general-purpose",
+  "task_description": "Audit Callisto feature usage",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 106658,
+    "cache_read_tokens": 2809977,
+    "output_tokens": 15538,
+    "api_call_count": 31
+  },
+  "started_at": "2026-12-28T14:55:46.282302-08:00",
+  "completed_at": "2026-12-28T15:00:23.86737-08:00"
+}

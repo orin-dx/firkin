@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZE8P7KN6DAJEKNXVGQYCXG",
+  "strategy": "manual-commit",
+  "branch": "chore/tooling-moon-pnpm-just",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml",
+    "callisto.toml",
+    "scripts/verify-release.sh"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 37068,
+    "cache_read_tokens": 5323939,
+    "output_tokens": 12843,
+    "api_call_count": 37,
+    "subagent_tokens": {
+      "input_tokens": 62,
+      "cache_creation_tokens": 106658,
+      "cache_read_tokens": 2809977,
+      "output_tokens": 15538,
+      "api_call_count": 31
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 144,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 144,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d6698b8bec10c635d1c3b9c936b716a676ac6d40"
+  ]
+}
