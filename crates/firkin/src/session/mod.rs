@@ -15,13 +15,16 @@ use crate::config::{
     resolve_project_settings, uses_package_json_entries,
 };
 use crate::error::{FirkinError, Result};
-use crate::file_io::{self, ContentHash, FileStamp, canonicalize_utf8, read_snapshot, read_stamp};
+use crate::file_io::{
+    self, ContentHash, FileStamp, canonicalize_best_effort, canonicalize_utf8, normalize_project_relative,
+    read_snapshot, read_stamp,
+};
 use crate::generator::{GenerateOptions, generate_barrel};
-use crate::scanner::{ScanRequest, scan_entry};
+use crate::scanner::{DEFAULT_DENY_DIRS, ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
 use crate::types::{
-    Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, ProjectPlan,
-    RunStats,
+    DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason,
+    FileDecision, ProjectPlan, RunStats,
 };
 use crate::verify::verify_entry;
 use crate::workspace::check_output_collisions;
@@ -256,6 +259,7 @@ impl Session {
             let analyze_ctx = AnalyzeContext {
                 cache: &self.cache,
                 resolver: resolver_ref,
+                tsconfig_key: loaded_tsconfig.as_ref().map(|t| t.0.path.as_path()),
                 strip_internal: settings.strip_internal.value,
                 cycle_policy: settings.cycles.value,
                 barrel_targets: &barrel_targets,
@@ -458,6 +462,153 @@ pub fn aggregate_excluded_counts(plan: &ProjectPlan) -> BTreeMap<ExcludeReason, 
         }
     }
     totals
+}
+
+/// Explains why a single file path is included in or excluded from `plan`, returning the
+/// resolved [`FileDecision`] and (when included) the owning barrel's output path.
+///
+/// Covers both per-file decisions recorded during scanning and directory-pruned, skipped-entry,
+/// depth-boundary, nested-project, and non-TypeScript files that the walker skipped early.
+#[must_use]
+pub fn explain_file_decision(plan: &ProjectPlan, query: &Utf8Path) -> (FileDecision, Option<Utf8PathBuf>) {
+    let rel = normalize_project_relative(&plan.project_root, query);
+
+    for entry in &plan.entries {
+        if let Some(dec) = entry.file_decisions.iter().find(|d| d.path == rel) {
+            let barrel = dec.entry.is_some().then(|| entry.output_path.clone());
+            return (dec.clone(), barrel);
+        }
+    }
+
+    let abs = canonicalize_best_effort(&if rel.is_absolute() { rel.clone() } else { plan.project_root.join(&rel) });
+
+    // Pick the deepest configured entry whose source_dir contains `abs` so nested peer entries
+    // (including skipped ones) are attributed accurately.
+    let owner = plan
+        .settings
+        .entries
+        .value
+        .iter()
+        .filter_map(|entry| {
+            let src_dir = canonicalize_best_effort(&entry.source_dir);
+            let rel_from_src = abs.strip_prefix(&src_dir).ok()?;
+            if rel_from_src.as_str().is_empty() {
+                return None;
+            }
+            Some((entry, src_dir, rel_from_src.to_path_buf()))
+        })
+        .max_by_key(|(_, src_dir, _)| src_dir.components().count());
+
+    let Some((entry, src_dir, rel_from_src)) = owner else {
+        return (FileDecision { path: rel, entry: None, excluded_by: None, detail: None }, None);
+    };
+
+    if entry.skipped {
+        return (
+            FileDecision {
+                path: rel,
+                entry: None,
+                excluded_by: Some(ExcludeReason::PeerBoundary),
+                detail: Some(format!("entry `{}` is skipped", entry.name)),
+            },
+            None,
+        );
+    }
+
+    let canon_output = canonicalize_best_effort(&entry.output_path);
+    if abs == canon_output {
+        return (
+            FileDecision {
+                path: rel,
+                entry: None,
+                excluded_by: Some(ExcludeReason::SelfOutput),
+                detail: Some(entry.name.clone()),
+            },
+            None,
+        );
+    }
+
+    if let Some(parent_rel) = rel_from_src.parent() {
+        let mut cur_dir = src_dir.clone();
+        for comp in parent_rel.components() {
+            let camino::Utf8Component::Normal(seg) = comp else {
+                continue;
+            };
+            if DEFAULT_DENY_DIRS.contains(&seg) {
+                return (
+                    FileDecision {
+                        path: rel,
+                        entry: None,
+                        excluded_by: Some(ExcludeReason::DenyDir),
+                        detail: Some(seg.to_owned()),
+                    },
+                    None,
+                );
+            }
+            if entry.exclude_dirs.iter().any(|d| d == seg) {
+                return (
+                    FileDecision {
+                        path: rel,
+                        entry: None,
+                        excluded_by: Some(ExcludeReason::EntryExcludeDir),
+                        detail: Some(seg.to_owned()),
+                    },
+                    None,
+                );
+            }
+            cur_dir.push(seg);
+            if cur_dir.join("package.json").is_file() && cur_dir.join("tsconfig.json").is_file() {
+                return (
+                    FileDecision {
+                        path: rel,
+                        entry: None,
+                        excluded_by: Some(ExcludeReason::NestedProject),
+                        detail: Some(seg.to_owned()),
+                    },
+                    None,
+                );
+            }
+            if entry.depth == DepthMode::DirectoryModules
+                && (cur_dir.join("index.ts").is_file() || cur_dir.join("index.tsx").is_file())
+            {
+                return (
+                    FileDecision {
+                        path: rel,
+                        entry: None,
+                        excluded_by: Some(ExcludeReason::DepthBoundary),
+                        detail: Some(format!("stopped at directory module `{seg}`")),
+                    },
+                    None,
+                );
+            }
+        }
+        if entry.depth == DepthMode::Shallow && !parent_rel.as_str().is_empty() {
+            return (
+                FileDecision {
+                    path: rel,
+                    entry: None,
+                    excluded_by: Some(ExcludeReason::DepthBoundary),
+                    detail: Some("entry depth is shallow".to_owned()),
+                },
+                None,
+            );
+        }
+    }
+
+    let is_ts = matches!(abs.extension(), Some("ts" | "tsx"));
+    if !is_ts {
+        return (
+            FileDecision {
+                path: rel,
+                entry: None,
+                excluded_by: Some(ExcludeReason::UnsupportedExtension),
+                detail: abs.extension().map(|ext| format!(".{ext}")),
+            },
+            None,
+        );
+    }
+
+    (FileDecision { path: rel, entry: None, excluded_by: None, detail: None }, None)
 }
 
 #[cfg(test)]

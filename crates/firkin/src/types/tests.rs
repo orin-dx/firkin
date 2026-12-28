@@ -88,6 +88,7 @@ fn display_implementations_cover_all_domain_types() {
         ExcludeReason::PeerBoundary,
         ExcludeReason::SelfOutput,
         ExcludeReason::NestedProject,
+        ExcludeReason::DepthBoundary,
         ExcludeReason::UnsupportedExtension,
     ];
     for reason in reasons {

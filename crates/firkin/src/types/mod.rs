@@ -380,6 +380,8 @@ pub enum ExcludeReason {
     SelfOutput,
     /// Inside a nested project directory (has its own `package.json` and `tsconfig.json`).
     NestedProject,
+    /// Stopped by entry depth configuration (`shallow` or `directory-modules`).
+    DepthBoundary,
     /// Non-TypeScript file extension.
     UnsupportedExtension,
 }
@@ -395,6 +397,7 @@ impl fmt::Display for ExcludeReason {
             Self::PeerBoundary => f.write_str("peer entry boundary"),
             Self::SelfOutput => f.write_str("entry output file"),
             Self::NestedProject => f.write_str("nested project"),
+            Self::DepthBoundary => f.write_str("entry depth boundary"),
             Self::UnsupportedExtension => f.write_str("unsupported extension"),
         }
     }

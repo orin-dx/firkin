@@ -234,10 +234,9 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
     assert!(!truncated.contains("/external/index.ts"));
     assert!(truncated.contains("help: showing 2 of 3 barrels; pass --limit 3"));
     assert!(truncated.contains("summary: 1 written, 2 unchanged, 3 files skipped"));
-    assert!(truncated.contains("warn src/server.ts: imports its own barrel"));
-    assert!(truncated.contains("warn project-wide warning"));
+    // Diagnostics also obey opts.limit, prioritizing errors first with a counted truncation hint.
     assert!(truncated.contains("error src/broken.ts: cycle detected"));
-    assert!(truncated.contains("info non-derived note"));
+    assert!(truncated.contains("help: showing 2 of 4 diagnostics; pass --limit 4"));
     assert!(!truncated.contains("derived specifier note"));
     assert!(truncated.contains("help: firkin explain src/server.ts"));
     assert!(!truncated.contains("stats:"));
@@ -250,6 +249,9 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
         RenderOptions { format: RenderFormat::Text, verbose: true, quiet: false, limit: 50 },
     );
     assert!(verbose.contains("unchanged /external/index.ts (0 exports)"));
+    assert!(verbose.contains("warn src/server.ts: imports its own barrel"));
+    assert!(verbose.contains("warn project-wide warning"));
+    assert!(verbose.contains("info non-derived note"));
     assert!(verbose.contains("info derived specifier note"));
     assert!(verbose.contains("stats: scanned=10, parsed=7, cache_hits=3, resolvers=2"));
 
@@ -484,7 +486,7 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
     let stale_3 = sample_verify_entry("gamma", base.join("src/gamma.ts"), false, vec!["G".to_owned()], Vec::new());
     let limited_text = render_verify(
         &base,
-        &[ok_1, ok_2, stale_3],
+        &[ok_1.clone(), ok_2.clone(), stale_3.clone()],
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Text, verbose: false, quiet: false, limit: 2 },
@@ -493,6 +495,30 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
     assert!(limited_text.contains("ok src/alpha.ts"));
     assert!(!limited_text.contains("ok src/beta.ts"));
     assert!(limited_text.contains("help: showing 2 of 3 barrels; pass --limit 3"));
+
+    // TOON verify also prioritizes stale entries and includes summary counts when truncated.
+    let limited_toon = render_verify(
+        &base,
+        &[ok_1, ok_2, stale_3.clone()],
+        &[],
+        &RunStats::default(),
+        RenderOptions { format: RenderFormat::Toon, verbose: false, quiet: false, limit: 1 },
+    );
+    assert!(limited_toon.contains("src/gamma.ts,stale,1,0"));
+    assert!(limited_toon.contains("inSync: false"));
+    assert!(limited_toon.contains("stale: 1"));
+    assert!(limited_toon.contains("ok: 2"));
+
+    // Quiet verify still emits a truncation count if stale barrels were capped by --limit.
+    let stale_4 = sample_verify_entry("delta", base.join("src/delta.ts"), false, vec!["D".to_owned()], Vec::new());
+    let quiet_truncated = render_verify(
+        &base,
+        &[stale_3, stale_4],
+        &[],
+        &RunStats::default(),
+        RenderOptions { format: RenderFormat::Text, verbose: false, quiet: true, limit: 1 },
+    );
+    assert!(quiet_truncated.contains("help: showing 1 of 2 barrels; pass --limit 2"));
 }
 
 #[test]

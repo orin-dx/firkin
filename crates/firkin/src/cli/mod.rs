@@ -250,8 +250,44 @@ fn resolve_cwd(common: &CommonArgs) -> crate::error::Result<Utf8PathBuf> {
 }
 
 enum ExecutionTarget {
-    Single { project_root: Utf8PathBuf, workspace_root: Option<Utf8PathBuf>, explicit_config: Option<Utf8PathBuf> },
-    Workspace { workspace_root: Utf8PathBuf, projects: Vec<Utf8PathBuf>, auto_detected_marker: Option<Utf8PathBuf> },
+    Single {
+        project_root: Utf8PathBuf,
+        workspace_root: Option<Utf8PathBuf>,
+        explicit_config: Option<Utf8PathBuf>,
+    },
+    Workspace {
+        workspace_root: Utf8PathBuf,
+        projects: Vec<Utf8PathBuf>,
+        skipped_disabled: usize,
+        skipped_non_library: usize,
+        auto_detected_marker: Option<Utf8PathBuf>,
+    },
+}
+
+fn skipped_projects_diagnostic(skipped_disabled: usize, skipped_non_library: usize) -> Option<Diagnostic> {
+    if skipped_disabled == 0 && skipped_non_library == 0 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if skipped_disabled > 0 {
+        parts.push(format!("{skipped_disabled} disabled"));
+    }
+    if skipped_non_library > 0 {
+        parts.push(format!("{skipped_non_library} non-library"));
+    }
+    let mut diag = Diagnostic::new(
+        DiagnosticLevel::Info,
+        "workspace.skipped-projects",
+        format!("skipped {} project(s)", parts.join(", ")),
+        None,
+    );
+    if skipped_disabled > 0 {
+        diag = diag.with_field("disabled", skipped_disabled.to_string());
+    }
+    if skipped_non_library > 0 {
+        diag = diag.with_field("nonLibrary", skipped_non_library.to_string());
+    }
+    Some(diag)
 }
 
 fn resolve_workspace_root(
@@ -297,6 +333,8 @@ fn resolve_execution_target(
         return Ok(ExecutionTarget::Workspace {
             workspace_root: ws_root,
             projects: discovered.projects,
+            skipped_disabled: discovered.skipped_disabled,
+            skipped_non_library: discovered.skipped_non_library,
             auto_detected_marker,
         });
     }
@@ -360,14 +398,14 @@ fn run_explain<W: std::io::Write>(
 ) -> crate::error::Result<ExitCode> {
     let session = Session::new();
     match resolve_execution_target(cwd, common, overrides)? {
-        ExecutionTarget::Workspace { workspace_root, projects, .. } => {
+        ExecutionTarget::Workspace { workspace_root, projects, skipped_disabled, skipped_non_library, .. } => {
             let ws_defaults = load_workspace_defaults(&workspace_root)?;
             if let Some(query) = query_path {
                 let query_abs =
                     if query.is_absolute() { resolve_path(query)? } else { resolve_path(&cwd.join(query))? };
                 let owner = projects
                     .iter()
-                    .map(|p| crate::file_io::canonicalize_utf8(p).unwrap_or_else(|_| p.clone()))
+                    .map(|p| crate::file_io::canonicalize_best_effort(p))
                     .filter(|root| query_abs.starts_with(root))
                     .max_by_key(|root| root.components().count());
 
@@ -389,14 +427,17 @@ fn run_explain<W: std::io::Write>(
                 return Ok(ExitCode::SUCCESS);
             }
 
-            let (plans, plan_errors) = session.plan_workspace_isolated(
+            let (plans, mut plan_diags) = session.plan_workspace_isolated(
                 &projects,
                 ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
                 overrides,
             )?;
-            let rendered = render_explain_workspace(&workspace_root, &plans, &plan_errors, render_opts);
+            if let Some(skipped_diag) = skipped_projects_diagnostic(skipped_disabled, skipped_non_library) {
+                plan_diags.push(skipped_diag);
+            }
+            let rendered = render_explain_workspace(&workspace_root, &plans, &plan_diags, render_opts);
             write_block(stdout, &rendered)?;
-            Ok(if has_error_diagnostic(&plan_errors) { ExitCode::from(1) } else { ExitCode::SUCCESS })
+            Ok(if has_error_diagnostic(&plan_diags) { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
         ExecutionTarget::Single { project_root, workspace_root, explicit_config } => {
             let ws_defaults = workspace_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
@@ -424,7 +465,13 @@ fn run_pipeline<W: std::io::Write>(
     let session = Session::new();
 
     match resolve_execution_target(cwd, common, overrides)? {
-        ExecutionTarget::Workspace { workspace_root, projects, auto_detected_marker } => {
+        ExecutionTarget::Workspace {
+            workspace_root,
+            projects,
+            skipped_disabled,
+            skipped_non_library,
+            auto_detected_marker,
+        } => {
             if let Some(marker) = auto_detected_marker
                 && render_opts.format == RenderFormat::Text
                 && !render_opts.quiet
@@ -437,6 +484,9 @@ fn run_pipeline<W: std::io::Write>(
                 ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
                 overrides,
             )?;
+            if let Some(skipped_diag) = skipped_projects_diagnostic(skipped_disabled, skipped_non_library) {
+                all_project_diags.push(skipped_diag);
+            }
             let stats = session.stats();
 
             for plan in &plans {
@@ -555,16 +605,22 @@ fn run_watch_with_stop<W: std::io::Write>(
     stdout: &mut W,
 ) -> crate::error::Result<ExitCode> {
     let session = Session::new();
-    let (base_dir, projects, ws_root, explicit_config) = match resolve_execution_target(cwd, common, overrides)? {
-        ExecutionTarget::Workspace { workspace_root, projects, .. } => {
-            (workspace_root.clone(), projects, Some(workspace_root), None)
-        }
-        ExecutionTarget::Single { project_root, workspace_root, explicit_config } => {
-            (project_root.clone(), vec![project_root], workspace_root, explicit_config)
-        }
-    };
+    let (base_dir, projects, ws_root, explicit_config, skipped_diag) =
+        match resolve_execution_target(cwd, common, overrides)? {
+            ExecutionTarget::Workspace { workspace_root, projects, skipped_disabled, skipped_non_library, .. } => (
+                workspace_root.clone(),
+                projects,
+                Some(workspace_root),
+                None,
+                skipped_projects_diagnostic(skipped_disabled, skipped_non_library),
+            ),
+            ExecutionTarget::Single { project_root, workspace_root, explicit_config } => {
+                (project_root.clone(), vec![project_root], workspace_root, explicit_config, None)
+            }
+        };
 
-    let base_dir = crate::file_io::canonicalize_utf8(&base_dir).unwrap_or(base_dir);
+    let base_dir = crate::file_io::canonicalize_best_effort(&base_dir);
+    let mut initial_cycle = true;
     watch_projects(
         &session,
         &projects,
@@ -574,7 +630,12 @@ fn run_watch_with_stop<W: std::io::Write>(
         opts,
         stop,
         |results, diags| {
-            let rendered = render_generate(&base_dir, results, diags, &session.stats(), render_opts);
+            let mut combined = diags.to_vec();
+            if initial_cycle && let Some(skipped) = &skipped_diag {
+                combined.push(skipped.clone());
+            }
+            initial_cycle = false;
+            let rendered = render_generate(&base_dir, results, &combined, &session.stats(), render_opts);
             drop(write_block(stdout, &rendered));
             drop(stdout.flush());
         },

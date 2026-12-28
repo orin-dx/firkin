@@ -377,6 +377,9 @@ fn verify_stale_formats_snapshot_and_differential_parity() {
     verify[2]{file,status,missing,extra}:
       src/index.ts,ok,0,0
       src/ui/index.ts,stale,1,1
+    inSync: false
+    stale: 1
+    ok: 1
     diagnostics[1]{level,code,file,message}:
       warn,cycle.barrel-self-import,src/ui/tooltip.ts,component imports its own barrel
     help[1]: firkin generate to update
@@ -471,12 +474,21 @@ fn assert_explain_project(plan: &ProjectPlan) {
     insta::assert_snapshot!(
         toon,
         @r#"
+    tsconfig: tsconfig.build.json
+    tsconfigExtends: tsconfig.base.json
+    matchedFiles: 1
+    excludedFiles: 3
     settings[5]{setting,value,source}:
       type_format,declaration,default
       strip_internal,"true",tsconfig (compilerOptions.stripInternal)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
+    entries[2]{name,output,depth,skipped}:
+      index,src/index.ts,recursive,false
+      hooks,src/hooks/index.ts,shallow,true
+    "default floor (test/story/spec/.d.ts)": 2
+    "firkin.toml exclude": 1
     "#
     );
 
@@ -580,15 +592,25 @@ fn assert_explain_included_file(plan: &ProjectPlan) {
     insta::assert_snapshot!(
         toon,
         @r#"
+    tsconfig: tsconfig.build.json
+    tsconfigExtends: tsconfig.base.json
+    matchedFiles: 1
+    excludedFiles: 3
     settings[5]{setting,value,source}:
       type_format,declaration,default
       strip_internal,"true",tsconfig (compilerOptions.stripInternal)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
+    entries[2]{name,output,depth,skipped}:
+      index,src/index.ts,recursive,false
+      hooks,src/hooks/index.ts,shallow,true
+    "default floor (test/story/spec/.d.ts)": 2
+    "firkin.toml exclude": 1
     path: src/button.ts
     included: true
     entry: index
+    barrel: src/index.ts
     "#
     );
 
@@ -690,15 +712,25 @@ fn assert_explain_excluded_file(plan: &ProjectPlan) {
     insta::assert_snapshot!(
         toon,
         @r#"
+    tsconfig: tsconfig.build.json
+    tsconfigExtends: tsconfig.base.json
+    matchedFiles: 1
+    excludedFiles: 3
     settings[5]{setting,value,source}:
       type_format,declaration,default
       strip_internal,"true",tsconfig (compilerOptions.stripInternal)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
+    entries[2]{name,output,depth,skipped}:
+      index,src/index.ts,recursive,false
+      hooks,src/hooks/index.ts,shallow,true
+    "default floor (test/story/spec/.d.ts)": 2
+    "firkin.toml exclude": 1
     path: src/button.test.ts
     included: false
     excludedBy: default floor (test/story/spec/.d.ts)
+    detail: matches *.test.ts
     "#
     );
 

@@ -5,12 +5,13 @@ use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
+use notify::event::ModifyKind;
 use notify::{Config, Event, EventKind, EventKindMask, PathOp, RecommendedWatcher, Watcher};
 use rustc_hash::FxHashSet;
 
 use crate::config::{CliOverrides, load_workspace_defaults, normalize_lexical};
 use crate::error::{FirkinError, Result};
-use crate::file_io::{FileIoError, FileIoOp, canonicalize_utf8};
+use crate::file_io::{FileIoError, FileIoOp, canonicalize_best_effort};
 use crate::scanner::DEFAULT_DENY_DIRS;
 use crate::session::Session;
 use crate::types::{Diagnostic, DiagnosticLevel, EntryGenerateResult, ProjectPlan};
@@ -140,10 +141,11 @@ where
         RecommendedWatcher::new(tx, watcher_config).map_err(|err| map_notify_error(fallback_path, &err))?;
 
     let mut watch_state = ActiveWatches::default();
-    let initial_ops = watch_state.plan_additions(&targets);
+    let (initial_ops, initial_plan) = watch_state.plan_additions(&targets);
     if !initial_ops.is_empty() {
         watcher.update_paths(initial_ops).map_err(|err| map_update_paths_error(fallback_path, &err))?;
     }
+    watch_state.commit(initial_plan);
 
     on_cycle(&initial.results, &initial.diagnostics);
 
@@ -171,19 +173,21 @@ where
             && Instant::now() >= deadline
         {
             pending.deadline = None;
-            if pending.tsconfig_changed {
+            if pending.config_changed {
                 session.clear_cache();
-                pending.tsconfig_changed = false;
+                pending.config_changed = false;
             }
 
             match execute_cycle(session, projects, workspace_root, explicit_config, cli, opts.force) {
                 Ok(cycle) => {
                     targets = WatchTargets::from_plans(&cycle.plans, projects, explicit_config, workspace_root);
-                    let delta_ops = watch_state.plan_additions(&targets);
-                    if !delta_ops.is_empty()
-                        && let Err(err) = watcher.update_paths(delta_ops)
-                    {
+                    let (delta_ops, delta_plan) = watch_state.plan_additions(&targets);
+                    if delta_ops.is_empty() {
+                        watch_state.commit(delta_plan);
+                    } else if let Err(err) = watcher.update_paths(delta_ops) {
                         emit_notify_warning(&err.source, &mut on_cycle);
+                    } else {
+                        watch_state.commit(delta_plan);
                     }
 
                     let any_changed = cycle.results.iter().any(|entry| entry.changed);
@@ -267,7 +271,7 @@ impl WatchTargets {
         workspace_root: Option<&Utf8Path>,
     ) -> Self {
         let mut project_roots: Vec<Utf8PathBuf> =
-            all_projects.iter().map(|root| canonicalize_or_normalize(root)).collect();
+            all_projects.iter().map(|root| canonicalize_best_effort(root)).collect();
         let mut planned_roots: FxHashSet<Utf8PathBuf> = FxHashSet::default();
         let mut territories = Vec::new();
         let mut barrel_outputs = Vec::new();
@@ -275,23 +279,23 @@ impl WatchTargets {
         let mut tsconfig_files = Vec::new();
 
         for plan in plans {
-            let root = canonicalize_or_normalize(&plan.project_root);
+            let root = canonicalize_best_effort(&plan.project_root);
             planned_roots.insert(root.clone());
             project_roots.push(root);
 
             if let Some(tsconfig_path) = &plan.settings.tsconfig_path {
-                tsconfig_files.push(canonicalize_or_normalize(tsconfig_path));
+                tsconfig_files.push(canonicalize_best_effort(tsconfig_path));
             }
             for ext in &plan.settings.tsconfig_extends {
-                tsconfig_files.push(canonicalize_or_normalize(ext));
+                tsconfig_files.push(canonicalize_best_effort(ext));
             }
 
             for entry in &plan.settings.entries.value {
                 if entry.skipped {
                     continue;
                 }
-                territories.push(canonicalize_or_normalize(&entry.source_dir));
-                barrel_outputs.push(canonicalize_or_normalize(&entry.output_path));
+                territories.push(canonicalize_best_effort(&entry.source_dir));
+                barrel_outputs.push(canonicalize_best_effort(&entry.output_path));
             }
         }
 
@@ -299,10 +303,10 @@ impl WatchTargets {
             project_roots.iter().filter(|root| !planned_roots.contains(*root)).cloned().collect();
 
         if let Some(cfg) = explicit_config {
-            config_files.push(canonicalize_or_normalize(cfg));
+            config_files.push(canonicalize_best_effort(cfg));
         }
         if let Some(ws_root) = workspace_root {
-            config_files.push(canonicalize_or_normalize(&ws_root.join("firkin.toml")));
+            config_files.push(canonicalize_best_effort(&ws_root.join("firkin.toml")));
         }
 
         sort_dedup(&mut project_roots);
@@ -346,54 +350,69 @@ struct ActiveWatches {
     non_recursive: FxHashSet<Utf8PathBuf>,
 }
 
+struct PendingWatchUpdate {
+    recursive: Vec<Utf8PathBuf>,
+    non_recursive: FxHashSet<Utf8PathBuf>,
+}
+
 impl ActiveWatches {
-    fn plan_additions(&mut self, targets: &WatchTargets) -> Vec<PathOp> {
+    fn plan_additions(&self, targets: &WatchTargets) -> (Vec<PathOp>, PendingWatchUpdate) {
         let mut ops = Vec::new();
+        // Retain only currently existing directories so a deleted-and-recreated directory is re-watched.
+        let mut next_recursive: Vec<Utf8PathBuf> = self.recursive.iter().filter(|dir| dir.is_dir()).cloned().collect();
+        let mut next_non_recursive: FxHashSet<Utf8PathBuf> =
+            self.non_recursive.iter().filter(|dir| dir.is_dir()).cloned().collect();
 
         let desired_recursive = targets.recursive_watch_dirs();
         for dir in desired_recursive {
-            if !self.recursive.iter().any(|existing| dir.starts_with(existing)) {
+            if !next_recursive.iter().any(|existing| dir.starts_with(existing)) {
                 ops.push(PathOp::watch_recursive(dir.as_std_path().to_path_buf()));
-                self.recursive.push(dir);
+                next_recursive.push(dir);
             }
         }
-        self.recursive = prune_recursive_dirs(std::mem::take(&mut self.recursive));
+        next_recursive = prune_recursive_dirs(next_recursive);
 
-        let desired_non_recursive = targets.non_recursive_watch_dirs(&self.recursive);
+        let desired_non_recursive = targets.non_recursive_watch_dirs(&next_recursive);
         for dir in desired_non_recursive {
-            if self.non_recursive.insert(dir.clone()) {
+            if next_non_recursive.insert(dir.clone()) {
                 ops.push(PathOp::watch_non_recursive(dir.as_std_path().to_path_buf()));
             }
         }
 
-        ops
+        (ops, PendingWatchUpdate { recursive: next_recursive, non_recursive: next_non_recursive })
+    }
+
+    fn commit(&mut self, update: PendingWatchUpdate) {
+        self.recursive = update.recursive;
+        self.non_recursive = update.non_recursive;
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct EventImpact {
-    tsconfig_changed: bool,
+    config_changed: bool,
 }
 
 fn classify_event(event: &Event, targets: &WatchTargets) -> Option<EventImpact> {
-    let is_remove = match event.kind {
+    let (is_remove, is_rename_or_remove) = match event.kind {
         EventKind::Access(_) => return None,
-        EventKind::Remove(_) => true,
-        EventKind::Any | EventKind::Create(_) | EventKind::Modify(_) | EventKind::Other => false,
+        EventKind::Remove(_) => (true, true),
+        EventKind::Modify(ModifyKind::Name(_)) => (false, true),
+        EventKind::Any | EventKind::Create(_) | EventKind::Modify(_) | EventKind::Other => (false, false),
     };
 
     if event.need_rescan() {
-        return Some(EventImpact { tsconfig_changed: true });
+        return Some(EventImpact { config_changed: true });
     }
 
     let mut relevant = false;
-    let mut tsconfig_changed = false;
+    let mut config_changed = false;
 
     for raw_path in &event.paths {
         let Some(utf8_path) = Utf8Path::from_path(raw_path) else {
             continue;
         };
-        let path = normalize_event_path(utf8_path);
+        let path = canonicalize_best_effort(utf8_path);
 
         // Atomic writes rename over a barrel and never emit Remove, so letting barrel removals
         // through recreates deleted barrels without self-triggering watch loops.
@@ -402,59 +421,66 @@ fn classify_event(event: &Event, targets: &WatchTargets) -> Option<EventImpact> 
             continue;
         }
 
-        if targets.tsconfig_files.contains(&path) {
+        if targets.tsconfig_files.contains(&path) || targets.config_files.contains(&path) {
             relevant = true;
-            tsconfig_changed = true;
-            continue;
-        }
-
-        if targets.config_files.contains(&path) {
-            relevant = true;
+            config_changed = true;
             continue;
         }
 
         if is_relevant_change(&path, &targets.territories, &targets.barrel_outputs) {
             relevant = true;
-            if path.file_name().is_some_and(is_tsconfig_filename) {
-                tsconfig_changed = true;
+            if path.file_name().is_some_and(is_config_filename) {
+                config_changed = true;
             }
             continue;
         }
 
         // Config changes in or above any watched project root (including projects whose initial
-        // plan failed or whose entries are all skipped) must always trigger a rebuild cycle.
+        // plan failed or whose entries are all skipped) must always trigger a rebuild cycle and
+        // clear cached parse/resolver state.
         if let Some(name) = path.file_name()
             && is_config_filename(name)
             && is_config_in_watched_scope(&path, &targets.project_roots)
         {
             relevant = true;
-            if is_tsconfig_filename(name) {
-                tsconfig_changed = true;
-            }
+            config_changed = true;
+            continue;
+        }
+
+        // Directory creations, renames, and removals inside a territory (or unplanned project)
+        // can move or delete `.ts`/`.tsx` files without per-file OS events. Skip hidden/temp
+        // dotfiles (such as `atomic_write`'s `.tmpXXXXXX`) so barrel writes never self-trigger.
+        let is_hidden_or_temp = path.file_name().is_some_and(|n| n.starts_with('.'));
+        let maybe_dir = path.is_dir() || (is_rename_or_remove && !is_hidden_or_temp && path.extension().is_none());
+        if maybe_dir
+            && (is_dir_in_watched_scope(&path, &targets.territories)
+                || is_dir_in_watched_scope(&path, &targets.unplanned_roots))
+        {
+            relevant = true;
             continue;
         }
 
         // Source edits inside projects that failed to plan on the previous cycle trigger retries.
         if !targets.unplanned_roots.is_empty() && is_relevant_change(&path, &targets.unplanned_roots, &[]) {
             relevant = true;
-            if path.file_name().is_some_and(is_tsconfig_filename) {
-                tsconfig_changed = true;
+            if path.file_name().is_some_and(is_config_filename) {
+                config_changed = true;
             }
         }
     }
 
-    relevant.then_some(EventImpact { tsconfig_changed })
+    relevant.then_some(EventImpact { config_changed })
 }
 
 #[derive(Default)]
 struct PendingCycle {
     deadline: Option<Instant>,
-    tsconfig_changed: bool,
+    config_changed: bool,
 }
 
 fn apply_event(event: &Event, targets: &WatchTargets, debounce: Duration, pending: &mut PendingCycle) {
     if let Some(impact) = classify_event(event, targets) {
-        pending.tsconfig_changed |= impact.tsconfig_changed;
+        pending.config_changed |= impact.config_changed;
         pending.deadline = Some(Instant::now() + debounce);
     }
 }
@@ -564,29 +590,27 @@ fn prune_recursive_dirs(mut dirs: Vec<Utf8PathBuf>) -> Vec<Utf8PathBuf> {
     kept
 }
 
+fn is_dir_in_watched_scope(path: &Utf8Path, scopes: &[Utf8PathBuf]) -> bool {
+    scopes.iter().any(|scope| {
+        let scope = normalize_lexical(scope);
+        let Ok(rel) = path.strip_prefix(&scope) else {
+            return false;
+        };
+        if rel.as_str().is_empty() {
+            return false;
+        }
+        !rel.components().any(|component| match component {
+            Utf8Component::Normal(name) => DEFAULT_DENY_DIRS.contains(&name),
+            Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::CurDir | Utf8Component::ParentDir => {
+                false
+            }
+        })
+    })
+}
+
 fn sort_dedup(paths: &mut Vec<Utf8PathBuf>) {
     paths.sort();
     paths.dedup();
-}
-
-fn canonicalize_or_normalize(path: &Utf8Path) -> Utf8PathBuf {
-    match canonicalize_utf8(path) {
-        Ok(canon) => canon,
-        Err(_err) => normalize_lexical(path),
-    }
-}
-
-fn normalize_event_path(path: &Utf8Path) -> Utf8PathBuf {
-    if let Ok(canon) = canonicalize_utf8(path) {
-        return canon;
-    }
-    if let Some(parent) = path.parent().filter(|p| !p.as_str().is_empty())
-        && let Some(file_name) = path.file_name()
-        && let Ok(canon_parent) = canonicalize_utf8(parent)
-    {
-        return canon_parent.join(file_name);
-    }
-    normalize_lexical(path)
 }
 
 fn map_notify_error(path: &Utf8Path, err: &notify::Error) -> FirkinError {

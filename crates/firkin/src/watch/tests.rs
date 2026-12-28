@@ -10,6 +10,7 @@ use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind, Remove
 use tempfile::TempDir;
 
 use super::*;
+use crate::file_io::canonicalize_utf8;
 
 fn tempdir_utf8() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -158,19 +159,28 @@ fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
 
     let barrel_remove =
         Event::new(EventKind::Remove(RemoveKind::File)).add_path(std::path::PathBuf::from("/proj/src/index.ts"));
-    assert_eq!(classify_event(&barrel_remove, &targets), Some(EventImpact { tsconfig_changed: false }));
+    assert_eq!(classify_event(&barrel_remove, &targets), Some(EventImpact { config_changed: false }));
+
+    let dir_rename = Event::new(EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)))
+        .add_path(std::path::PathBuf::from("/proj/src/components"));
+    assert_eq!(classify_event(&dir_rename, &targets), Some(EventImpact { config_changed: false }));
+
+    // Atomic-write temp files (`.tmpXXXXXX`) emit Name events during persist and must not self-trigger.
+    let temp_rename = Event::new(EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)))
+        .add_path(std::path::PathBuf::from("/proj/src/.tmpAbCdEf"));
+    assert_eq!(classify_event(&temp_rename, &targets), None);
 
     let ts_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(std::path::PathBuf::from("/proj/src/button.ts"));
-    assert_eq!(classify_event(&ts_event, &targets), Some(EventImpact { tsconfig_changed: false }));
+    assert_eq!(classify_event(&ts_event, &targets), Some(EventImpact { config_changed: false }));
 
     let tsconfig_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(std::path::PathBuf::from("/proj/tsconfig.json"));
-    assert_eq!(classify_event(&tsconfig_event, &targets), Some(EventImpact { tsconfig_changed: true }));
+    assert_eq!(classify_event(&tsconfig_event, &targets), Some(EventImpact { config_changed: true }));
 
     let mut rescan_event = Event::new(EventKind::Other);
     rescan_event.attrs.set_flag(Flag::Rescan);
-    assert_eq!(classify_event(&rescan_event, &targets), Some(EventImpact { tsconfig_changed: true }));
+    assert_eq!(classify_event(&rescan_event, &targets), Some(EventImpact { config_changed: true }));
 }
 
 #[test]
@@ -418,6 +428,14 @@ fn watch_projects_isolates_broken_workspace_project_and_recreates_removed_barrel
     let recreated = rx.recv_timeout(Duration::from_secs(5)).expect("removed barrel cycle");
     assert!(recreated.contains(&healthy.join("src/index.ts")));
     assert!(healthy.join("src/index.ts").is_file());
+
+    // Renaming a subdirectory inside a watched territory updates barrel specifiers immediately.
+    write_file(&healthy.join("src/components/Btn.ts"), "export const Btn = 1;\n");
+    let _added = rx.recv_timeout(Duration::from_secs(5)).expect("added component cycle");
+    assert!(fs::read_to_string(healthy.join("src/index.ts")).unwrap().contains("./components/Btn"));
+    fs::rename(healthy.join("src/components"), healthy.join("src/ui")).unwrap();
+    let _renamed = rx.recv_timeout(Duration::from_secs(5)).expect("renamed dir cycle");
+    assert!(fs::read_to_string(healthy.join("src/index.ts")).unwrap().contains("./ui/Btn"));
 
     stop_live.store(true, Ordering::Relaxed);
     handle.join().expect("join watch").unwrap();

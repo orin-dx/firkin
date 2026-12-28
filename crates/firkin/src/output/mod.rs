@@ -10,6 +10,8 @@ use michi::toon::Value as ToonValue;
 use michi::{AgentResponse, OutputFormat as MichiFormat, Section, TruncationOutcome, truncate_by_count};
 use serde::Serialize;
 
+use crate::file_io::rel_display;
+use crate::session::explain_file_decision;
 use crate::types::{
     Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ExcludeReason, ProjectPlan, RunStats,
 };
@@ -205,10 +207,6 @@ struct WireFileExplain {
     detail: Option<String>,
 }
 
-fn rel_display(path: &Utf8Path, base: &Utf8Path) -> String {
-    path.strip_prefix(base).map_or_else(|_| path.as_str().to_owned(), |p| p.as_str().to_owned())
-}
-
 fn filter_diagnostics(diags: &[Diagnostic], verbose: bool) -> Vec<&Diagnostic> {
     diags.iter().filter(|d| verbose || !d.is_derived_info()).collect()
 }
@@ -346,7 +344,7 @@ fn render_generate_text(
             }
         }
     }
-    render_text_diagnostics(&mut out, base_dir, visible_diags, opts.quiet);
+    render_text_diagnostics(&mut out, base_dir, visible_diags, opts.limit, opts.quiet);
     if let Some(first_warn) = visible_diags.iter().find(|d| d.level == DiagnosticLevel::Warn && d.file.is_some())
         && let Some(file) = &first_warn.file
         && !opts.quiet
@@ -409,7 +407,11 @@ pub fn render_verify(
             serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned())
         }
         RenderFormat::Toon => {
-            let outcome = truncate_by_count(entries.to_vec(), opts.limit);
+            let mut sorted_entries: Vec<EntryVerifyResult> = entries.to_vec();
+            if sorted_entries.len() > opts.limit {
+                sorted_entries.sort_by_key(|entry| entry.in_sync);
+            }
+            let outcome = truncate_by_count(sorted_entries, opts.limit);
             let rows = outcome
                 .kept
                 .iter()
@@ -422,15 +424,25 @@ pub fn render_verify(
                     ]
                 })
                 .collect();
-            let mut resp = AgentResponse::new("verify").truncated_section(
-                Section::toon(
-                    "verify",
-                    vec!["file".to_owned(), "status".to_owned(), "missing".to_owned(), "extra".to_owned()],
-                    rows,
-                ),
-                &outcome,
-                format!("pass --limit {}", outcome.total_before),
-            );
+            let ok_count = entries.len().saturating_sub(stale);
+            let mut resp = AgentResponse::new("verify")
+                .truncated_section(
+                    Section::toon(
+                        "verify",
+                        vec!["file".to_owned(), "status".to_owned(), "missing".to_owned(), "extra".to_owned()],
+                        rows,
+                    ),
+                    &outcome,
+                    format!("pass --limit {}", outcome.total_before),
+                )
+                .section(Section::kv(
+                    "summary",
+                    vec![
+                        KvItem::new("inSync", KvValue::Bool(all_in_sync)),
+                        KvItem::new("stale", KvValue::Int(i64::try_from(stale).unwrap_or(i64::MAX))),
+                        KvItem::new("ok", KvValue::Int(i64::try_from(ok_count).unwrap_or(i64::MAX))),
+                    ],
+                ));
             if !visible_diags.is_empty() {
                 resp = append_toon_diagnostics(resp, base_dir, visible_diags, opts.limit);
             }
@@ -472,8 +484,9 @@ pub fn render_verify(
                     }
                 }
             }
-            render_text_truncation_hint(&mut out, &outcome, "barrels", opts.quiet);
-            render_text_diagnostics(&mut out, base_dir, &visible_diags, opts.quiet);
+            let hidden_stale = stale.saturating_sub(outcome.kept.iter().filter(|e| !e.in_sync).count());
+            render_text_truncation_hint(&mut out, &outcome, "barrels", opts.quiet && hidden_stale == 0);
+            render_text_diagnostics(&mut out, base_dir, &visible_diags, opts.limit, opts.quiet);
             if stale > 0 && !opts.quiet {
                 push_line(&mut out, "help: firkin generate to update");
             }
@@ -489,6 +502,19 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
     match opts.format {
         RenderFormat::Json => serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned()),
         RenderFormat::Toon => {
+            let total_excluded: usize = report.excluded_files.values().sum();
+            let mut project_kv =
+                vec![KvItem::new("tsconfig", KvValue::Text(report.tsconfig.as_deref().unwrap_or("none").to_owned()))];
+            if !report.tsconfig_extends.is_empty() {
+                project_kv.push(KvItem::new("tsconfigExtends", KvValue::Text(report.tsconfig_extends.join(", "))));
+            }
+            project_kv.push(KvItem::new(
+                "matchedFiles",
+                KvValue::Int(i64::try_from(report.matched_files).unwrap_or(i64::MAX)),
+            ));
+            project_kv
+                .push(KvItem::new("excludedFiles", KvValue::Int(i64::try_from(total_excluded).unwrap_or(i64::MAX))));
+
             let rows = report
                 .settings
                 .iter()
@@ -500,11 +526,43 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
                     ]
                 })
                 .collect();
-            let mut resp = AgentResponse::new("explain").section(Section::toon(
-                "settings",
-                vec!["setting".to_owned(), "value".to_owned(), "source".to_owned()],
-                rows,
-            ));
+            let mut resp = AgentResponse::new("explain").section(Section::kv("project", project_kv)).section(
+                Section::toon("settings", vec!["setting".to_owned(), "value".to_owned(), "source".to_owned()], rows),
+            );
+            if !report.entries.is_empty() {
+                let entry_outcome = truncate_by_count(report.entries.clone(), opts.limit);
+                let entry_rows = entry_outcome
+                    .kept
+                    .iter()
+                    .map(|e| {
+                        vec![
+                            ToonValue::from(e.name.as_str()),
+                            ToonValue::from(e.output.as_str()),
+                            ToonValue::from(e.depth.as_str()),
+                            ToonValue::Bool(e.skipped),
+                        ]
+                    })
+                    .collect();
+                resp = resp.truncated_section(
+                    Section::toon(
+                        "entries",
+                        vec!["name".to_owned(), "output".to_owned(), "depth".to_owned(), "skipped".to_owned()],
+                        entry_rows,
+                    ),
+                    &entry_outcome,
+                    format!("pass --limit {}", entry_outcome.total_before),
+                );
+            }
+            if !report.excluded_files.is_empty() {
+                let excluded_kv: Vec<KvItem> = report
+                    .excluded_files
+                    .iter()
+                    .map(|(reason, count)| {
+                        KvItem::new(reason.clone(), KvValue::Int(i64::try_from(*count).unwrap_or(i64::MAX)))
+                    })
+                    .collect();
+                resp = resp.section(Section::kv("excluded", excluded_kv));
+            }
             if let Some(fq) = &report.file_query {
                 let mut kv = vec![
                     KvItem::new("path", KvValue::Text(fq.path.clone())),
@@ -513,14 +571,26 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
                 if let Some(entry) = &fq.entry {
                     kv.push(KvItem::new("entry", KvValue::Text(entry.clone())));
                 }
+                if let Some(barrel) = &fq.barrel {
+                    kv.push(KvItem::new("barrel", KvValue::Text(barrel.clone())));
+                }
                 if let Some(reason) = &fq.excluded_by {
                     kv.push(KvItem::new("excludedBy", KvValue::Text(reason.clone())));
+                }
+                if let Some(detail) = &fq.detail {
+                    kv.push(KvItem::new("detail", KvValue::Text(detail.clone())));
                 }
                 resp = resp.section(Section::kv("file", kv));
             }
             resp.render(MichiFormat::Text)
         }
-        RenderFormat::Text => render_explain_text(&report, &plan.settings.entries.source),
+        RenderFormat::Text => {
+            if opts.quiet {
+                String::new()
+            } else {
+                render_explain_text(&report, &plan.settings.entries.source)
+            }
+        }
     }
 }
 
@@ -602,7 +672,7 @@ pub fn render_explain_workspace(
                     render_text_truncation_hint(&mut out, &outcome, "projects", opts.quiet);
                 }
             }
-            render_text_diagnostics(&mut out, workspace_root, &visible_diags, opts.quiet);
+            render_text_diagnostics(&mut out, workspace_root, &visible_diags, opts.limit, opts.quiet);
             out
         }
     }
@@ -702,11 +772,25 @@ fn append_toon_diagnostics(
     )
 }
 
-fn render_text_diagnostics(out: &mut String, base_dir: &Utf8Path, visible_diags: &[&Diagnostic], quiet: bool) {
-    for diag in visible_diags {
-        if quiet && diag.level != DiagnosticLevel::Error {
-            continue;
-        }
+fn render_text_diagnostics(
+    out: &mut String,
+    base_dir: &Utf8Path,
+    visible_diags: &[&Diagnostic],
+    limit: usize,
+    quiet: bool,
+) {
+    let mut filtered: Vec<&Diagnostic> =
+        visible_diags.iter().copied().filter(|d| !quiet || d.level == DiagnosticLevel::Error).collect();
+    if filtered.len() > limit {
+        filtered.sort_by_key(|d| match d.level {
+            DiagnosticLevel::Error => 0u8,
+            DiagnosticLevel::Warn => 1u8,
+            DiagnosticLevel::Info => 2u8,
+        });
+    }
+    let total_errors = filtered.iter().filter(|d| d.level == DiagnosticLevel::Error).count();
+    let outcome = truncate_by_count(filtered, limit);
+    for diag in &outcome.kept {
         match &diag.file {
             Some(file) => {
                 push_line(out, &format!("{} {}: {}", diag.level, rel_display(file, base_dir), diag.message));
@@ -714,6 +798,9 @@ fn render_text_diagnostics(out: &mut String, base_dir: &Utf8Path, visible_diags:
             None => push_line(out, &format!("{} {}", diag.level, diag.message)),
         }
     }
+    let hidden_errors =
+        total_errors.saturating_sub(outcome.kept.iter().filter(|d| d.level == DiagnosticLevel::Error).count());
+    render_text_truncation_hint(out, &outcome, "diagnostics", quiet && hidden_errors == 0);
 }
 
 fn render_text_truncation_hint<T>(out: &mut String, outcome: &TruncationOutcome<T>, noun: &str, quiet: bool) {
@@ -800,29 +887,19 @@ fn render_explain_text(report: &WireExplainReport, entries_source: &crate::types
 }
 
 fn explain_single_file(plan: &ProjectPlan, query: &Utf8Path) -> WireFileExplain {
-    let rel = crate::file_io::normalize_project_relative(&plan.project_root, query);
-
-    for entry in &plan.entries {
-        if let Some(dec) = entry.file_decisions.iter().find(|d| d.path == rel) {
-            let included = dec.entry.is_some();
-            return WireFileExplain {
-                path: rel.to_string(),
-                included,
-                entry: dec.entry.clone(),
-                barrel: included.then(|| rel_display(&entry.output_path, &plan.project_root)),
-                excluded_by: dec.excluded_by.as_ref().map(ToString::to_string),
-                detail: dec.detail.clone(),
-            };
-        }
-    }
-
+    let (dec, barrel) = explain_file_decision(plan, query);
+    let included = dec.entry.is_some();
     WireFileExplain {
-        path: rel.to_string(),
-        included: false,
-        entry: None,
-        barrel: None,
-        excluded_by: Some("outside all entry territories".to_owned()),
-        detail: None,
+        path: dec.path.to_string(),
+        included,
+        entry: dec.entry,
+        barrel: barrel.map(|b| rel_display(&b, &plan.project_root)),
+        excluded_by: if included {
+            None
+        } else {
+            Some(dec.excluded_by.map_or_else(|| "outside all entry territories".to_owned(), |r| r.to_string()))
+        },
+        detail: dec.detail,
     }
 }
 

@@ -277,7 +277,8 @@ fn init_yes_detects_build_tsconfig_nested_index_and_multiple_package_exports() {
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(stderr, "");
     assert!(stdout.contains("tsconfig       tsconfig.build.json"));
-    assert!(stdout.contains("nested index   2 nested index.ts(x) files under entry dirs"));
+    // Peer entry `src/icons/brands/index.tsx` is excluded from `index`'s nested count; only `button/index.tsx` counts.
+    assert!(stdout.contains("nested index   1 nested index.ts(x) files under entry dirs"));
 
     let toml = std::fs::read_to_string(root.join("firkin.toml")).unwrap();
     assert!(toml.contains("tsconfig = \"tsconfig.build.json\""));
@@ -732,7 +733,10 @@ fn bin_blackbox_entries_mode_validation_toon_quiet_and_verbose_flags() {
 
     let (ver_code, ver_toon, ver_err) = run_bin(&["verify", "--cwd", root.as_str(), "--format", "toon"], None);
     assert_eq!(ver_code, 0, "stderr: {ver_err}");
-    assert_eq!(ver_toon, "verify[1]{file,status,missing,extra}:\n  src/index.ts,ok,0,0\n");
+    assert_eq!(
+        ver_toon,
+        "verify[1]{file,status,missing,extra}:\n  src/index.ts,ok,0,0\ninSync: true\nstale: 0\nok: 1\n"
+    );
 
     let (q_code, q_out, q_err) = run_bin(&["--cwd", root.as_str(), "--quiet"], None);
     assert_eq!(q_code, 0, "stderr: {q_err}");
@@ -949,4 +953,83 @@ fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard()
     assert_eq!(forced_code, ExitCode::SUCCESS, "stderr: {forced_err}");
     assert!(forced_out.contains("wrote firkin.toml"));
     assert_ne!(std::fs::read_to_string(init_root.join("firkin.toml")).unwrap(), custom_toml);
+}
+
+#[test]
+fn bin_blackbox_init_workspace_root_peer_entries_explain_pruned_and_skipped_counts() {
+    // 1. `firkin init --yes` at a workspace root writes a workspace-only config that keeps workspace discovery clean.
+    let (_ws_dir, ws_root) = temp_root();
+    write(&ws_root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    write(&ws_root, "package.json", r#"{ "name": "mono", "private": true, "workspaces": ["packages/*"] }"#);
+    write(&ws_root, "tsconfig.json", "{}\n");
+    write(&ws_root, "packages/lib/package.json", r#"{ "name": "@mono/lib", "main": "dist/index.js" }"#);
+    write(&ws_root, "packages/lib/tsconfig.json", "{}\n");
+    write(&ws_root, "packages/lib/src/a.ts", "export const A = 1;\n");
+    write(&ws_root, "packages/off/package.json", r#"{ "name": "@mono/off", "main": "dist/index.js" }"#);
+    write(&ws_root, "packages/off/tsconfig.json", "{}\n");
+    write(&ws_root, "packages/off/firkin.toml", "enabled = false\n");
+    write(&ws_root, "packages/off/src/x.ts", "export const X = 1;\n");
+
+    let (init_code, init_out, init_err) = run_exec(&["init", "--yes", "--cwd", ws_root.as_str()]);
+    assert_eq!(init_code, ExitCode::SUCCESS, "stderr: {init_err}");
+    assert!(init_out.contains("Detected workspace root"));
+    let ws_toml = std::fs::read_to_string(ws_root.join("firkin.toml")).unwrap();
+    assert!(ws_toml.contains("[workspace]") && ws_toml.contains("[defaults]"), "toml: {ws_toml}");
+
+    // Running generate at workspace root reports the disabled skipped project and never scans `<ws_root>/src`.
+    let (gen_code, gen_out, _) = run_exec(&["generate", "--cwd", ws_root.as_str()]);
+    assert_eq!(gen_code, ExitCode::SUCCESS);
+    assert!(gen_out.contains("wrote packages/lib/src/index.ts"), "stdout: {gen_out}");
+    assert!(gen_out.contains("skipped 1 disabled project(s)"), "stdout: {gen_out}");
+    assert!(!gen_out.contains("does not exist"), "workspace root must not be scanned as a project: {gen_out}");
+
+    // 2. Multi-entry project with peer subtree does NOT falsely trigger `directory-modules`.
+    let (_peer_dir, peer_root) = temp_root();
+    write(&peer_root, "tsconfig.json", r#"{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }"#);
+    write(
+        &peer_root,
+        "package.json",
+        r#"{ "name": "@acme/ui", "exports": { ".": "./dist/index.js", "./icons": "./dist/icons/index.js" } }"#,
+    );
+    write(&peer_root, "src/index.ts", "");
+    write(&peer_root, "src/button.ts", "export const Button = 1;\n");
+    write(&peer_root, "src/icons/index.ts", "");
+    write(&peer_root, "src/icons/star.ts", "export const Star = 1;\n");
+
+    let (peer_init_code, _, _) = run_exec(&["init", "--yes", "--cwd", peer_root.as_str()]);
+    assert_eq!(peer_init_code, ExitCode::SUCCESS);
+    let peer_toml = std::fs::read_to_string(peer_root.join("firkin.toml")).unwrap();
+    assert!(!peer_toml.contains("directory-modules"), "peer barrel must not trigger directory-modules: {peer_toml}");
+
+    // 3. `explain <file>` accurately identifies directory-pruned, skipped-entry, and non-TS files.
+    write(
+        &peer_root,
+        "firkin.toml",
+        "skip = [\"icons\"]\n\n[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n\n[entry.index]\nexclude_dirs = [\"internal\"]\n",
+    );
+    write(&peer_root, "src/internal/secret.ts", "export const Secret = 1;\n");
+    write(&peer_root, "src/helper.js", "export const h = 1;\n");
+
+    let (_, exp_internal, _) = run_exec(&["explain", "src/internal/secret.ts", "--cwd", peer_root.as_str()]);
+    assert!(exp_internal.contains("entry exclude_dirs"), "stdout: {exp_internal}");
+    let (_, exp_skipped, _) = run_exec(&["explain", "src/icons/star.ts", "--cwd", peer_root.as_str()]);
+    assert!(exp_skipped.contains("peer entry boundary") && exp_skipped.contains("skipped"), "stdout: {exp_skipped}");
+    let (_, exp_js, _) = run_exec(&["explain", "src/helper.js", "--cwd", peer_root.as_str()]);
+    assert!(exp_js.contains("unsupported extension"), "stdout: {exp_js}");
+
+    // 4. ParseCache distinguishes switched tsconfig paths inside one Session.
+    let (_ts_dir, ts_root) = temp_root();
+    write(&ts_root, "tsconfig.a.json", r#"{ "compilerOptions": { "paths": { "@/*": ["./targets/a/*"] } } }"#);
+    write(&ts_root, "tsconfig.b.json", r#"{ "compilerOptions": { "paths": { "@/*": ["./targets/b/*"] } } }"#);
+    write(&ts_root, "targets/a/mod.ts", "export const FromA = 1;\n");
+    write(&ts_root, "targets/b/mod.ts", "export const FromB = 2;\n");
+    write(&ts_root, "src/facade.ts", "export * from \"@/mod\";\n");
+
+    let session = firkin::Session::new();
+    let cli_a = firkin::config::CliOverrides { tsconfig: Some("tsconfig.a.json".to_owned()), ..Default::default() };
+    let cli_b = firkin::config::CliOverrides { tsconfig: Some("tsconfig.b.json".to_owned()), ..Default::default() };
+    let plan_a = session.plan_project(&ts_root, None, None, &cli_a).unwrap();
+    let plan_b = session.plan_project(&ts_root, None, None, &cli_b).unwrap();
+    assert!(plan_a.entries[0].content.contains("FromA") && !plan_a.entries[0].content.contains("FromB"));
+    assert!(plan_b.entries[0].content.contains("FromB") && !plan_b.entries[0].content.contains("FromA"));
 }
