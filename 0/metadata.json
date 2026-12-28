@@ -1,0 +1,116 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZDJMBRY2QDVEWYTRJNTMWY",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T22:50:58.542959Z",
+  "branch": "chore/tooling-moon-pnpm-just",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/firkin/src/cli/init.rs",
+    "packages/firkin/moon.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "d612afe744b5",
+  "previous_checkpoint_id": "01MAZC0BBTXEGRZBPN6RZAZA92",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 32,
+    "cache_creation_tokens": 89576,
+    "cache_read_tokens": 3162069,
+    "output_tokens": 8047,
+    "api_call_count": 16
+  },
+  "session_token_usage": {
+    "input_tokens": 506,
+    "cache_creation_tokens": 424617,
+    "cache_read_tokens": 53904797,
+    "output_tokens": 105694,
+    "api_call_count": 253,
+    "subagent_tokens": {
+      "input_tokens": 68,
+      "cache_creation_tokens": 121975,
+      "cache_read_tokens": 2923352,
+      "output_tokens": 12635,
+      "api_call_count": 34
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 113,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 113,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 10
+  },
+  "summary": {
+    "intent": "Take over agy's stalled firkin work: fix four Entire findings on trail 603 (PR #11) with regression tests, move TypeScript to latest, then fix CI on stacked/dependabot PRs and align moon/pnpm/just/CI tooling. All while keeping solutions simple and not over-engineered.",
+    "outcome": "Fixed all four findings (8f4464d), bumped TS to 7.1.2, merged into the stacked branch (#12), fixed the oxc 0.164 break on #13, and opened tooling PR #15. #12 and #13 have since merged; the latest turn fixed #15's failing CI (Rust 1.101 clippy, moon runInCI) and was verifying it in a shallow clone, not yet pushed.",
+    "learnings": {
+      "repo": [
+        "PRs are opened via `entire trail create`, not `gh pr create`; Entire Gates require reviewer approval; commits end with a Claude-Session trailer.",
+        "The tsc oracle tests use the lockfile-pinned TypeScript in packages/firkin/node_modules/.bin; with CI=1 a missing tsc fails them. The justfile now sets FIRKIN_TSC_BIN instead of a PATH prefix.",
+        "`just ci` must mirror every CI job; running only some jobs locally let failures reach GitHub (e.g. napi cdylib not built when `--bin firkin` was used).",
+        "moon 2 only runs tasks in CI when it detects changed files, which needs PR base history; a shallow checkout skips them. Setting taskOptions.runInCI: always on firkin-npm avoids this.",
+        "Unscoped .moon/tasks/rust.yml gives the JS project cargo tasks; inheritedBy toolchains [rust] fixes it. Dead moon proto-plugin URL was removed since moon is built into proto.",
+        "pnpm 12 rejects unknown workspace keys; ignoredOptionalDependencies was replaced by overrides with '@orin-dx/firkin-*:optional': '-'.",
+        "oxc 0.164 only builds the module record when ParseOptions.build_module_record is true; ParserReturn.module_record is an Option and array holes are ArrayPatternElement.",
+        "Dependabot bumped Callisto to an unreleased main commit, which fails check-drift; dependabot.yml now ignores orin-dx/callisto*.",
+        "`cargo +1.101.0 clippy` is needed to actually lint on 1.101; an earlier run silently used 1.100."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 584,
+          "end_line": 590,
+          "finding": "The export * zombie-guard now skips only the entry's own barrel (is_own_barrel); peer barrels are followed and no longer set skip_cache. The stale-resolution retry was folded into follow_star_target."
+        },
+        {
+          "path": "crates/firkin/src/tsconfig/mod.rs",
+          "line": 826,
+          "end_line": 833,
+          "finding": "expand_tsconfig_pattern takes a PatternUsage; include appends /** only when the last segment has no '.', '*' or '?', matching tsc, while exclude keeps the old rule."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 166,
+          "end_line": 175,
+          "finding": "ParseCache half-eviction at 4096 entries was removed so the cache is process-lifetime per spec 02."
+        }
+      ],
+      "workflow": [
+        "The sandbox blocks gpg signing, FSEvents watch tests, and network for gh/entire, so those need unsandboxed calls.",
+        "The rtk hook rewrites commands, sometimes requiring calls to be re-issued.",
+        "zsh does not word-split variables like $R; use shell functions for repeated flags.",
+        "Reproduce CI conditions (shallow clone, PR env vars) locally before pushing."
+      ]
+    },
+    "friction": [
+      "User twice flagged over-engineering, and pointed out I wasn't running CI locally before opening PRs that then failed.",
+      "Several CI failures reached GitHub: missing napi cdylib, flaky watch tests (ENOTEMPTY), Callisto drift, oxc API break, Rust 1.101 clippy, moon skipping tasks in shallow checkouts.",
+      "Sandbox restrictions and the rtk hook rewrote or blocked commands, costing duplicate calls.",
+      "The earlier claim of linting on 1.101 was wrong because the toolchain was not actually selected.",
+      "Entire finding list showed zero counts after resolving, making verification ambiguous."
+    ],
+    "open_items": [
+      "Verify the fix for #15 in a shallow clone, push it, and confirm GitHub CI; retarget #15 to main now that #12 merged.",
+      "#1 (dependabot actions) and release PR #10 (v0.1.0) still need merging, in that order.",
+      "The release workflow change (setup-proto-node-pnpm) is untested until the first release.",
+      "The Node job needs an extra `proto install moon` step because the shared setup action doesn't install moon.",
+      "tsc 7.1.2 is now the oracle, but a native tsgo was never separately checked.",
+      "The parse cache is now unbounded, so memory grows with distinct files seen, including deleted ones."
+    ]
+  }
+}
