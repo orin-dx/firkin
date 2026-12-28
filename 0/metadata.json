@@ -1,0 +1,87 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAXFF1X75ZW6FWHS8TQEB4Q6",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T04:45:22.259003Z",
+  "branch": "feat/firkin-napi-bindings",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin-napi/src/lib.rs",
+    "crates/firkin-napi/src/tests.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "4265ba222d60",
+  "previous_checkpoint_id": "01MAXDRTHSA865X0Z815QQ8E8Z",
+  "checkpoint_transcript_start": 1447,
+  "transcript_lines_at_start": 1447,
+  "token_usage": {
+    "input_tokens": 673261,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 21211052,
+    "output_tokens": 69483,
+    "api_call_count": 51
+  },
+  "session_token_usage": {
+    "input_tokens": 7023304,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 147349229,
+    "output_tokens": 560190,
+    "api_call_count": 546
+  },
+  "redaction": {
+    "replacements": 164,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 12
+  },
+  "summary": {
+    "intent": "Land a CLI/output/watch architectural refactor across a stack of git branches, fixing the release workflow and running local adversarial audits and full CI before pushing once to GitHub.",
+    "outcome": "Applied 16 adversarial audit fixes plus 2 regressions caught by a verification pass, and passed full local CI (200 Rust tests, >=90% coverage, 31 doctests, cargo deny, zizmor, tsc, 24 Node E2E). Committed and verified feat/cli-output-watch-init and began rebasing docs/user-guide-and-benchmarks; the push had not yet happened.",
+    "learnings": {
+      "repo": [
+        "Branch stack workflow: feat/cli-output-watch-init is rebased first, then docs/user-guide-and-benchmarks and later branches, with a single push after everything is verified locally.",
+        "Local CI gate includes clippy, doc-check, doctests, nextest with >=90% line coverage, cargo deny, zizmor, typos, check-drift, a release build of firkin-napi, tsc 7.1.2, and Node E2E tests against the real .node addon.",
+        "The release workflow is .github/workflows/callisto-release.yml; its artifact placement needed fixing and was validated with zizmor, check-drift and typos.",
+        "The workspace has a firkin-napi crate (crates/firkin-napi/src/lib.rs and tests.rs) that builds a native Node addon."
+      ],
+      "code": [
+        {
+          "path": ".github/workflows/callisto-release.yml",
+          "finding": "actions/setup-node with registry-url exports a placeholder NODE_AUTH_TOKEN, which makes npm install in the 'Build JS package' step fail with E401; this had to be worked around."
+        },
+        {
+          "path": "crates/firkin-napi/src/watch/mod.rs",
+          "finding": "The directory-rename fallback in the watcher matched atomic_write's dotfile temp files (.tmpXXXXXX), so every barrel write would self-trigger another watch cycle; the match needed to exclude them."
+        }
+      ],
+      "workflow": [
+        "Running a local adversarial audit agent before pushing caught real regressions (the E401 npm auth failure and the watch self-trigger loop) that the normal CI gate did not.",
+        "Running a second adversarial verification pass after applying audit fixes is worthwhile, since fixes themselves introduced regressions.",
+        "Doing full local verification and splitting commits per branch before one push avoids repeated CI churn on GitHub."
+      ]
+    },
+    "friction": [
+      "The first round of fixes (16 audit findings) still left two regressions that only the second adversarial pass found.",
+      "Fixes spanned many files and required many read/edit/run cycles, and the CI gate had to be re-run after the changes.",
+      "Restacking commits across the dependent branch stack needs careful rebasing."
+    ],
+    "open_items": [
+      "Finish rebasing docs/user-guide-and-benchmarks and the remaining stacked branches, then verify each.",
+      "Push the verified branch stack to GitHub in a single push, which had not been done yet.",
+      "Re-confirm the two regression fixes (NODE_AUTH_TOKEN handling and watcher dotfile temp exclusion) pass CI on the remote."
+    ]
+  }
+}
