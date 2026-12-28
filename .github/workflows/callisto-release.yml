@@ -24,7 +24,7 @@ jobs:
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: {version: "11.9.0"}
-      - uses: orin-dx/callisto/.github/actions/callisto-action@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+      - uses: orin-dx/callisto/.github/actions/callisto-action@b8424f55423b3d0b117c99f9eb20299480d0bae3 # callisto@0.23.0
         with: {mode: version-pr, branch: main}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,7 +51,7 @@ jobs:
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
       - if: steps.decision.outputs.release == 'true'
-        uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+        uses: orin-dx/callisto/.github/actions/setup-callisto@b8424f55423b3d0b117c99f9eb20299480d0bae3 # callisto@0.23.0
         with: {version: callisto@0.23.0}
       - name: Plan the release
         if: steps.decision.outputs.release == 'true'
@@ -142,7 +142,7 @@ jobs:
           version: 0.14.1
           use-cache: false
       - if: matrix.zig
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-zigbuild
       - name: Build napi addons
@@ -275,7 +275,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@b8424f55423b3d0b117c99f9eb20299480d0bae3 # callisto@0.23.0
         with: {version: callisto@0.23.0}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: "24"}
@@ -351,7 +351,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", fetch-depth: 0} # zizmor: ignore[artipacked] tag push needs persisted credentials
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@b8424f55423b3d0b117c99f9eb20299480d0bae3 # callisto@0.23.0
         with: {version: callisto@0.23.0}
       # Downloads land under $RUNNER_TEMP: `release execute` requires a clean worktree.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
