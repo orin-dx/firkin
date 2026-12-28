@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_resolver::Resolver;
@@ -16,18 +16,19 @@ use crate::config::{
 };
 use crate::error::{FirkinError, Result};
 use crate::file_io::{
-    self, ContentHash, FileStamp, canonicalize_best_effort, canonicalize_utf8, normalize_project_relative,
-    read_snapshot, read_stamp,
+    self, ContentHash, FileStamp, canonicalize_best_effort, canonicalize_utf8, read_snapshot, read_stamp,
 };
 use crate::generator::{GenerateOptions, generate_barrel};
-use crate::scanner::{DEFAULT_DENY_DIRS, ScanRequest, scan_entry};
+use crate::scanner::{ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason,
-    FileDecision, ProjectPlan, RunStats,
+    Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, ProjectPlan,
+    RunStats,
 };
 use crate::verify::verify_entry;
 use crate::workspace::check_output_collisions;
+
+pub use crate::scanner::explain_file_decision;
 
 type CachedTsconfig = Arc<(LoadedTsconfig, Arc<Resolver>)>;
 
@@ -57,13 +58,46 @@ impl CachedTsconfigEntry {
     }
 }
 
-fn collect_tsconfig_deps(key: &Utf8Path, loaded: &LoadedTsconfig) -> Vec<(Utf8PathBuf, FileStamp, ContentHash)> {
-    let mut paths = Vec::with_capacity(1 + loaded.extended_paths.len());
+/// Canonicalizes only the parent directory of `path` so a symlinked `tsconfig.json` keeps its
+/// project-directory anchor while resolving parent symlinks such as `/var` -> `/private/var`.
+fn normalize_tsconfig_cache_key(path: &Utf8Path) -> Utf8PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir()
+            .ok()
+            .and_then(|dir| file_io::into_utf8_path(dir).ok())
+            .map_or_else(|| path.to_owned(), |cwd| cwd.join(path))
+    };
+    let Some(file_name) = abs.file_name() else {
+        return canonicalize_best_effort(&abs);
+    };
+    match abs.parent().filter(|p| !p.as_str().is_empty()) {
+        Some(parent) => canonicalize_best_effort(parent).join(file_name),
+        None => canonicalize_best_effort(&abs),
+    }
+}
+
+fn collect_tsconfig_deps(
+    key: &Utf8Path,
+    loaded: &LoadedTsconfig,
+    project_root: &Utf8Path,
+) -> Vec<(Utf8PathBuf, FileStamp, ContentHash)> {
+    let mut paths = Vec::with_capacity(2 + loaded.extended_paths.len() + loaded.referenced_paths.len());
     paths.push(key.to_path_buf());
     for ext in &loaded.extended_paths {
         if !paths.contains(ext) {
             paths.push(ext.clone());
         }
+    }
+    for referenced in &loaded.referenced_paths {
+        if !paths.contains(referenced) {
+            paths.push(referenced.clone());
+        }
+    }
+    let pkg_json = project_root.join("package.json");
+    if pkg_json.is_file() && !paths.contains(&pkg_json) {
+        paths.push(pkg_json);
     }
     let mut deps = Vec::with_capacity(paths.len());
     for path in paths {
@@ -81,6 +115,7 @@ fn collect_tsconfig_deps(key: &Utf8Path, loaded: &LoadedTsconfig) -> Vec<(Utf8Pa
 pub struct Session {
     cache: ParseCache,
     tsconfigs: RwLock<FxHashMap<Utf8PathBuf, CachedTsconfigEntry>>,
+    tsconfig_locks: Mutex<FxHashMap<Utf8PathBuf, Arc<Mutex<()>>>>,
     files_scanned: AtomicUsize,
     resolvers_created: AtomicUsize,
 }
@@ -110,26 +145,47 @@ impl Session {
         }
     }
 
-    fn load_tsconfig_cached(&self, path: &Utf8Path) -> Result<CachedTsconfig> {
-        let key = canonicalize_utf8(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut had_stale_entry = false;
+    fn load_tsconfig_cached(&self, path: &Utf8Path, project_root: &Utf8Path) -> Result<CachedTsconfig> {
+        let key = normalize_tsconfig_cache_key(path);
+        if let Ok(guard) = self.tsconfigs.read()
+            && let Some(hit) = guard.get(&key)
+            && hit.is_fresh()
+        {
+            // Clear `oxc_resolver`'s internal FsCache per plan so newly added shadowing files
+            // (e.g., `helpers.ts` next to `helpers/index.ts`) are observed immediately.
+            hit.value.1.clear_cache();
+            return Ok(Arc::clone(&hit.value));
+        }
+
+        // Deduplicate concurrent loads for the same tsconfig key without blocking distinct projects.
+        let key_lock = {
+            let mut locks = self.tsconfig_locks.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(locks.entry(key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
+        };
+        let _key_guard = key_lock.lock().unwrap_or_else(PoisonError::into_inner);
+
+        let mut stale_loaded_path: Option<Utf8PathBuf> = None;
         if let Ok(guard) = self.tsconfigs.read()
             && let Some(hit) = guard.get(&key)
         {
             if hit.is_fresh() {
+                hit.value.1.clear_cache();
                 return Ok(Arc::clone(&hit.value));
             }
-            had_stale_entry = true;
+            stale_loaded_path = Some(hit.value.0.path.clone());
         }
 
-        // A changed tsconfig (e.g. updated `paths` or `baseUrl`) can redirect star re-exports without
-        // modifying the re-exporting source file; clear the parse cache so resolution stays coherent.
-        if had_stale_entry {
-            self.cache.clear();
+        // A changed tsconfig invalidates only ParseCache entries bound to that tsconfig so other
+        // workspace projects retain their cached parses.
+        if let Some(prev_path) = stale_loaded_path {
+            self.cache.invalidate_for_tsconfig(&key);
+            if prev_path != key {
+                self.cache.invalidate_for_tsconfig(&prev_path);
+            }
         }
 
         let loaded = Arc::new(load_tsconfig(&key)?);
-        let deps = collect_tsconfig_deps(&key, &loaded.0);
+        let deps = collect_tsconfig_deps(&key, &loaded.0, project_root);
         self.resolvers_created.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.tsconfigs.write() {
             guard.insert(key, CachedTsconfigEntry { value: Arc::clone(&loaded), deps });
@@ -169,7 +225,7 @@ impl Session {
         };
 
         let loaded_tsconfig = match tsconfig_path.as_deref() {
-            Some(p) => Some(self.load_tsconfig_cached(p)?),
+            Some(p) => Some(self.load_tsconfig_cached(p, &project_root)?),
             None => None,
         };
 
@@ -230,13 +286,10 @@ impl Session {
             .with_field("value", settings.specifier_extension.value.to_string()),
         );
         Diagnostic::sort_deterministic(&mut project_diagnostics);
+        project_diagnostics.dedup();
 
-        let barrel_targets: Vec<Utf8PathBuf> = settings
-            .entries
-            .value
-            .iter()
-            .map(|e| canonicalize_utf8(&e.output_path).unwrap_or_else(|_| e.output_path.clone()))
-            .collect();
+        let barrel_targets: Vec<Utf8PathBuf> =
+            settings.entries.value.iter().map(|e| canonicalize_best_effort(&e.output_path)).collect();
 
         let resolver_ref = loaded_tsconfig.as_ref().map(|t| t.1.as_ref());
         let tsconfig_ref = loaded_tsconfig.as_ref().map(|t| &t.0);
@@ -256,12 +309,14 @@ impl Session {
             let scan = scan_entry(&scan_req)?;
             self.files_scanned.fetch_add(scan.files.len(), Ordering::Relaxed);
 
+            let own_barrel = canonicalize_best_effort(&entry.output_path);
             let analyze_ctx = AnalyzeContext {
                 cache: &self.cache,
                 resolver: resolver_ref,
                 tsconfig_key: loaded_tsconfig.as_ref().map(|t| t.0.path.as_path()),
                 strip_internal: settings.strip_internal.value,
                 cycle_policy: settings.cycles.value,
+                own_barrel: Some(own_barrel.as_path()),
                 barrel_targets: &barrel_targets,
                 project_root: &project_root,
             };
@@ -285,6 +340,7 @@ impl Session {
                 }
             }
             Diagnostic::sort_deterministic(&mut diagnostics);
+            diagnostics.dedup();
 
             let matched_files = scan
                 .files
@@ -357,12 +413,17 @@ impl Session {
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
         check_output_collisions(&plans)?;
         Diagnostic::sort_deterministic(&mut diagnostics);
+        diagnostics.dedup();
         Ok((plans, diagnostics))
     }
 
     /// Applies a [`ProjectPlan`] to disk using atomic write-on-change and the non-barrel overwrite guard.
+    ///
+    /// Pre-checks every changing entry for non-barrel hand-written content before writing any file so
+    /// a `NonBarrelTarget` error never leaves earlier entries partially written.
     pub fn generate_project(&self, plan: &ProjectPlan, force: bool) -> Result<Vec<EntryGenerateResult>> {
-        let mut out = Vec::with_capacity(plan.entries.len());
+        let mut pending: Vec<(&EntryPlan, bool)> = Vec::with_capacity(plan.entries.len());
+
         for entry in &plan.entries {
             let existing_text = match std::fs::read_to_string(&entry.output_path) {
                 Ok(text) => Some(text),
@@ -372,7 +433,7 @@ impl Session {
                 }
             };
 
-            let changed = match existing_text {
+            let needs_write = match existing_text {
                 Some(ref text) if file_io::normalize_lf(text) == file_io::normalize_lf(&entry.content) => false,
                 Some(ref text) => {
                     if !force {
@@ -381,20 +442,24 @@ impl Session {
                             return Err(FirkinError::NonBarrelTarget { path: entry.output_path.clone() });
                         }
                     }
-                    file_io::atomic_write(&entry.output_path, entry.content.as_bytes())?;
                     true
                 }
-                None => {
-                    file_io::atomic_write(&entry.output_path, entry.content.as_bytes())?;
-                    true
-                }
+                None => true,
             };
 
+            pending.push((entry, needs_write));
+        }
+
+        let mut out = Vec::with_capacity(pending.len());
+        for (entry, needs_write) in pending {
+            if needs_write {
+                file_io::atomic_write(&entry.output_path, entry.content.as_bytes())?;
+            }
             out.push(EntryGenerateResult {
                 name: entry.name.clone(),
                 file: entry.output_path.clone(),
                 content: entry.content.clone(),
-                changed,
+                changed: needs_write,
                 export_count: entry.export_count,
                 excluded_counts: entry.excluded_counts.clone(),
                 diagnostics: entry.diagnostics.clone(),
@@ -421,6 +486,7 @@ impl Session {
             {
                 let mut diagnostics = entry.diagnostics.clone();
                 Diagnostic::sort_deterministic(&mut diagnostics);
+                diagnostics.dedup();
                 out.push(EntryVerifyResult {
                     name: entry.name.clone(),
                     file: entry.output_path.clone(),
@@ -462,153 +528,6 @@ pub fn aggregate_excluded_counts(plan: &ProjectPlan) -> BTreeMap<ExcludeReason, 
         }
     }
     totals
-}
-
-/// Explains why a single file path is included in or excluded from `plan`, returning the
-/// resolved [`FileDecision`] and (when included) the owning barrel's output path.
-///
-/// Covers both per-file decisions recorded during scanning and directory-pruned, skipped-entry,
-/// depth-boundary, nested-project, and non-TypeScript files that the walker skipped early.
-#[must_use]
-pub fn explain_file_decision(plan: &ProjectPlan, query: &Utf8Path) -> (FileDecision, Option<Utf8PathBuf>) {
-    let rel = normalize_project_relative(&plan.project_root, query);
-
-    for entry in &plan.entries {
-        if let Some(dec) = entry.file_decisions.iter().find(|d| d.path == rel) {
-            let barrel = dec.entry.is_some().then(|| entry.output_path.clone());
-            return (dec.clone(), barrel);
-        }
-    }
-
-    let abs = canonicalize_best_effort(&if rel.is_absolute() { rel.clone() } else { plan.project_root.join(&rel) });
-
-    // Pick the deepest configured entry whose source_dir contains `abs` so nested peer entries
-    // (including skipped ones) are attributed accurately.
-    let owner = plan
-        .settings
-        .entries
-        .value
-        .iter()
-        .filter_map(|entry| {
-            let src_dir = canonicalize_best_effort(&entry.source_dir);
-            let rel_from_src = abs.strip_prefix(&src_dir).ok()?;
-            if rel_from_src.as_str().is_empty() {
-                return None;
-            }
-            Some((entry, src_dir, rel_from_src.to_path_buf()))
-        })
-        .max_by_key(|(_, src_dir, _)| src_dir.components().count());
-
-    let Some((entry, src_dir, rel_from_src)) = owner else {
-        return (FileDecision { path: rel, entry: None, excluded_by: None, detail: None }, None);
-    };
-
-    if entry.skipped {
-        return (
-            FileDecision {
-                path: rel,
-                entry: None,
-                excluded_by: Some(ExcludeReason::PeerBoundary),
-                detail: Some(format!("entry `{}` is skipped", entry.name)),
-            },
-            None,
-        );
-    }
-
-    let canon_output = canonicalize_best_effort(&entry.output_path);
-    if abs == canon_output {
-        return (
-            FileDecision {
-                path: rel,
-                entry: None,
-                excluded_by: Some(ExcludeReason::SelfOutput),
-                detail: Some(entry.name.clone()),
-            },
-            None,
-        );
-    }
-
-    if let Some(parent_rel) = rel_from_src.parent() {
-        let mut cur_dir = src_dir.clone();
-        for comp in parent_rel.components() {
-            let camino::Utf8Component::Normal(seg) = comp else {
-                continue;
-            };
-            if DEFAULT_DENY_DIRS.contains(&seg) {
-                return (
-                    FileDecision {
-                        path: rel,
-                        entry: None,
-                        excluded_by: Some(ExcludeReason::DenyDir),
-                        detail: Some(seg.to_owned()),
-                    },
-                    None,
-                );
-            }
-            if entry.exclude_dirs.iter().any(|d| d == seg) {
-                return (
-                    FileDecision {
-                        path: rel,
-                        entry: None,
-                        excluded_by: Some(ExcludeReason::EntryExcludeDir),
-                        detail: Some(seg.to_owned()),
-                    },
-                    None,
-                );
-            }
-            cur_dir.push(seg);
-            if cur_dir.join("package.json").is_file() && cur_dir.join("tsconfig.json").is_file() {
-                return (
-                    FileDecision {
-                        path: rel,
-                        entry: None,
-                        excluded_by: Some(ExcludeReason::NestedProject),
-                        detail: Some(seg.to_owned()),
-                    },
-                    None,
-                );
-            }
-            if entry.depth == DepthMode::DirectoryModules
-                && (cur_dir.join("index.ts").is_file() || cur_dir.join("index.tsx").is_file())
-            {
-                return (
-                    FileDecision {
-                        path: rel,
-                        entry: None,
-                        excluded_by: Some(ExcludeReason::DepthBoundary),
-                        detail: Some(format!("stopped at directory module `{seg}`")),
-                    },
-                    None,
-                );
-            }
-        }
-        if entry.depth == DepthMode::Shallow && !parent_rel.as_str().is_empty() {
-            return (
-                FileDecision {
-                    path: rel,
-                    entry: None,
-                    excluded_by: Some(ExcludeReason::DepthBoundary),
-                    detail: Some("entry depth is shallow".to_owned()),
-                },
-                None,
-            );
-        }
-    }
-
-    let is_ts = matches!(abs.extension(), Some("ts" | "tsx"));
-    if !is_ts {
-        return (
-            FileDecision {
-                path: rel,
-                entry: None,
-                excluded_by: Some(ExcludeReason::UnsupportedExtension),
-                detail: abs.extension().map(|ext| format!(".{ext}")),
-            },
-            None,
-        );
-    }
-
-    (FileDecision { path: rel, entry: None, excluded_by: None, detail: None }, None)
 }
 
 #[cfg(test)]

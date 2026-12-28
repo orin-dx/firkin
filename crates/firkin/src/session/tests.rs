@@ -162,3 +162,132 @@ fn explain_file_decision_identifies_pruned_dirs_depth_boundaries_nested_projects
         Some(ExcludeReason::UnsupportedExtension)
     );
 }
+
+#[test]
+fn generate_project_prechecks_all_entries_before_writing_any_file() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(
+        root.join("firkin.toml"),
+        "[entries]\nalpha = \"src/alpha/index.ts\"\nbeta = \"src/beta/index.ts\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src/alpha")).unwrap();
+    std::fs::create_dir_all(root.join("src/beta")).unwrap();
+    std::fs::write(root.join("src/alpha/a.ts"), "export const A = 1;\n").unwrap();
+    std::fs::write(root.join("src/beta/b.ts"), "export const B = 2;\n").unwrap();
+    // Second entry has hand-written non-barrel code; first entry does not exist yet.
+    std::fs::write(root.join("src/beta/index.ts"), "export function handWritten() { return 1; }\n").unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    let err = session.generate_project(&plan, false).unwrap_err();
+    assert!(matches!(err, FirkinError::NonBarrelTarget { path } if path == root.join("src/beta/index.ts")));
+    // First entry must NOT have been written because pre-check failed on the second entry.
+    assert!(!root.join("src/alpha/index.ts").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_tsconfig_anchors_relative_include_to_project_dir() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let shared_cfg = root.join("shared/tsconfig.shared.json");
+    std::fs::create_dir_all(shared_cfg.parent().unwrap()).unwrap();
+    std::fs::write(&shared_cfg, r#"{ "include": ["src/**/*"] }"#).unwrap();
+
+    let project = root.join("packages/app");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/a.ts"), "export const A = 1;\n").unwrap();
+    symlink(&shared_cfg, project.join("tsconfig.json")).unwrap();
+
+    let session = Session::new();
+    let plan = session
+        .plan_project(&project, None, None, &CliOverrides { header: Some(false), ..Default::default() })
+        .unwrap();
+    assert_eq!(plan.entries[0].content, "export { A } from \"./a\";\n");
+}
+
+#[test]
+fn runtime_peer_barrel_import_reports_error_under_cycles_error() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(
+        root.join("firkin.toml"),
+        "cycles = \"error\"\n\n[entries]\nindex = \"src/index.ts\"\nhooks = \"src/hooks/index.ts\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src/hooks")).unwrap();
+    std::fs::write(root.join("src/hooks/useThing.ts"), "export const useThing = () => 1;\n").unwrap();
+    std::fs::write(root.join("src/app.ts"), "import { useThing } from \"./hooks\";\nexport const App = useThing;\n")
+        .unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    let index_entry = plan.entries.iter().find(|e| e.name == "index").unwrap();
+    let peer_diag = index_entry.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
+    assert_eq!(peer_diag.level, DiagnosticLevel::Error);
+}
+
+#[test]
+fn stale_tsconfig_invalidates_only_that_projects_parse_cache() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    for pkg in ["p1", "p2"] {
+        let p = root.join(pkg);
+        std::fs::create_dir_all(p.join("src")).unwrap();
+        std::fs::write(p.join("tsconfig.json"), "{}\n").unwrap();
+        std::fs::write(p.join("src/mod.ts"), format!("export const {pkg}Val = 1;\n")).unwrap();
+    }
+
+    let session = Session::new();
+    let p1 = root.join("p1");
+    let p2 = root.join("p2");
+    drop(session.plan_project(&p1, None, None, &CliOverrides::default()).unwrap());
+    drop(session.plan_project(&p2, None, None, &CliOverrides::default()).unwrap());
+    assert_eq!(session.stats().files_parsed, 2);
+
+    // Modify p1's tsconfig only; p2's parse cache entry must still hit!
+    std::fs::write(p1.join("tsconfig.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#).unwrap();
+    drop(session.plan_project(&p1, None, None, &CliOverrides::default()).unwrap());
+    let stats_after_p1 = session.stats();
+    assert_eq!(stats_after_p1.files_parsed, 3);
+
+    let hits_before_p2 = stats_after_p1.cache_hits;
+    drop(session.plan_project(&p2, None, None, &CliOverrides::default()).unwrap());
+    let stats_after_p2 = session.stats();
+    assert_eq!(stats_after_p2.cache_hits, hits_before_p2 + 1);
+    assert_eq!(stats_after_p2.files_parsed, 3);
+}
+
+#[test]
+fn explain_file_decision_prefers_live_entry_over_skipped_entry_sharing_source_dir() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(
+        root.join("firkin.toml"),
+        "skip = [\"server\"]\nexclude = [\"src/excluded/**\"]\n\n[entries]\nindex = \"src/index.ts\"\nserver = \"src/server.ts\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+
+    // Non-existent hypothetical file matching user exclude glob in shared `src/` must report UserExclude,
+    // not PeerBoundary from the skipped sibling entry `server`.
+    let (dec, barrel) = explain_file_decision(&plan, Utf8Path::new("src/excluded/ghost.ts"));
+    assert_eq!(barrel, None);
+    assert_eq!(dec.excluded_by, Some(ExcludeReason::UserExclude));
+    assert_eq!(dec.detail.as_deref(), Some("src/excluded/**"));
+
+    // Hypothetical test file in shared `src/` reports DefaultFloor.
+    let (floor_dec, _) = explain_file_decision(&plan, Utf8Path::new("src/ghost.test.ts"));
+    assert_eq!(floor_dec.excluded_by, Some(ExcludeReason::DefaultFloor));
+}

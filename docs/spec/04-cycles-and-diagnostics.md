@@ -30,7 +30,7 @@ For each analyzed file, resolve each import and re-export specifier with `oxc_re
 [warn] src/components/Button.tsx: imports its own barrel src/index.ts (import { useTheme } from "../index"). Import ./theme directly.
 ```
 
-Code `cycle.barrel-self-import`. Fields: `file`, `barrel`, `specifier`. Only imports whose resolved target is the file's own entry barrel or a peer's barrel count. Type-only imports (`import type`) are erased at emit and do not create runtime cycles: report them as `info`, not `warn`.
+Code `cycle.barrel-self-import`. Fields: `file`, `barrel`, `specifier`. Only imports whose resolved target is the file's own entry barrel or a peer's barrel count. An import of a peer's barrel reports as `cycle.peer-barrel-import`, with the same fields and severity. Type-only imports (`import type`) are erased at emit and do not create runtime cycles: report them as `info`, not `warn`.
 
 Severity is configurable: `cycles = "warn" | "error" | "off"` in `firkin.toml`, default `warn`. `error` makes `generate` and `verify` exit 1, for CI.
 

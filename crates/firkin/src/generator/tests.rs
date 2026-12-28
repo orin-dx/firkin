@@ -307,3 +307,78 @@ fn same_rel_path_duplicate_and_reversed_reexport_chains_and_diagnostic_sorting()
     assert_eq!(sorted.diagnostics[0].fields.get("symbol").map(String::as_str), Some("Beta"));
     assert_eq!(sorted.diagnostics[1].fields.get("symbol").map(String::as_str), Some("alpha"));
 }
+
+#[test]
+fn quotes_non_identifier_export_names_in_declaration_and_modifier_formats() {
+    let files = vec![make_file(
+        "weird.ts",
+        &[("foo-bar", ExportKind::Value), ("baz qux", ExportKind::Type), ("normal", ExportKind::Value)],
+    )];
+
+    let decl = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(
+        decl.content,
+        "export { \"foo-bar\", normal } from \"./weird\";\n\
+         export type { \"baz qux\" } from \"./weird\";\n"
+    );
+
+    let modifier = generate_barrel(&files, &opts(TypeFormat::Modifier, ResolvedExtension::None, false));
+    assert_eq!(modifier.content, "export { type \"baz qux\", \"foo-bar\", normal } from \"./weird\";\n");
+}
+
+#[test]
+fn disambiguates_file_and_directory_index_collision_and_warns_on_same_stem_extensions() {
+    let files = vec![
+        make_file("foo.ts", &[("FromFile", ExportKind::Value)]),
+        make_file("foo/index.ts", &[("FromIndex", ExportKind::Value)]),
+    ];
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(
+        barrel.content,
+        "export { FromFile } from \"./foo\";\n\
+         export { FromIndex } from \"./foo/index\";\n"
+    );
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
+
+    // Distinct files mapping to the exact same specifier emit export.specifier-collision.
+    let colliding = vec![
+        make_file("dup.ts", &[("FromTs", ExportKind::Value)]),
+        make_file("dup.tsx", &[("FromTsx", ExportKind::Value)]),
+    ];
+    let collision_barrel = generate_barrel(&colliding, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(collision_barrel.diagnostics.len(), 1);
+    assert_eq!(collision_barrel.diagnostics[0].level, DiagnosticLevel::Warn);
+    assert_eq!(collision_barrel.diagnostics[0].code, "export.specifier-collision");
+    assert_eq!(collision_barrel.diagnostics[0].fields.get("specifier").map(String::as_str), Some("./dup"));
+    assert_eq!(collision_barrel.diagnostics[0].fields.get("first").map(String::as_str), Some("dup.ts"));
+    assert_eq!(collision_barrel.diagnostics[0].fields.get("second").map(String::as_str), Some("dup.tsx"));
+}
+
+#[test]
+fn value_export_supersedes_earlier_type_only_export_and_warns_even_in_reexport_chain() {
+    let files = vec![
+        make_file("a.ts", &[("Thing", ExportKind::Type), ("OnlyType", ExportKind::Type)]),
+        make_file("b.ts", &[("Thing", ExportKind::Value)]),
+    ];
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(
+        barrel.content,
+        "export type { OnlyType } from \"./a\";\n\
+         export { Thing } from \"./b\";\n"
+    );
+    assert_eq!(barrel.export_count, 2);
+    assert_eq!(barrel.diagnostics.len(), 1);
+    assert_eq!(barrel.diagnostics[0].code, "export.duplicate");
+    assert_eq!(barrel.diagnostics[0].fields.get("winning").map(String::as_str), Some("b.ts"));
+    assert_eq!(barrel.diagnostics[0].fields.get("losing").map(String::as_str), Some("a.ts"));
+
+    // Even in a re-export chain, a Type-vs-Value upgrade emits a warning and preserves the Value.
+    let chain_files = vec![
+        make_file("components/a.ts", &[("Comp", ExportKind::Type)]),
+        make_file("components/index.ts", &[("Comp", ExportKind::Value)]),
+    ];
+    let chain_barrel = generate_barrel(&chain_files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(chain_barrel.content, "export { Comp } from \"./components\";\n");
+    assert_eq!(chain_barrel.diagnostics.len(), 1);
+    assert_eq!(chain_barrel.diagnostics[0].code, "export.duplicate");
+}

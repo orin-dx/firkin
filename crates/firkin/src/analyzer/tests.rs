@@ -37,6 +37,7 @@ fn default_ctx<'a>(cache: &'a ParseCache, project_root: &'a Utf8Path) -> Analyze
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        own_barrel: None,
         barrel_targets: &[],
         project_root,
     }
@@ -471,6 +472,7 @@ fn detects_barrel_self_imports_for_runtime_and_type_only_imports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
         project_root: &dir.root,
     };
@@ -547,6 +549,7 @@ fn warns_on_bare_specifier_and_node_modules_star_reexports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        own_barrel: None,
         barrel_targets: &[],
         project_root: &dir.root,
     };
@@ -730,6 +733,7 @@ fn resolves_tsconfig_path_aliases_for_star_reexports_and_barrel_self_imports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
         project_root: &dir.root,
     };
@@ -744,4 +748,342 @@ fn resolves_tsconfig_path_aliases_for_star_reexports_and_barrel_self_imports() {
     assert_eq!(out.diagnostics[0].code, "cycle.barrel-self-import");
     assert_eq!(out.diagnostics[0].fields["specifier"], "@/index");
     assert_eq!(out.diagnostics[0].fields["barrel"], "src/index.ts");
+}
+
+#[test]
+fn star_walk_refuses_to_read_generated_barrel_preventing_zombie_exports() {
+    let dir = FixtureDir::new();
+    // Stale generated barrel on disk contains a deleted export `Zombie`.
+    let _barrel = dir.write("src/index.ts", "export const Zombie = 999;\n");
+    let reexporter = dir.write("src/reexport.ts", "export * from \"./index\";\nexport const Live = 1;\n");
+
+    let barrel_targets = vec![dir.root.join("src/index.ts")];
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        cache: &cache,
+        resolver: Some(&resolver),
+        tsconfig_key: None,
+        strip_internal: false,
+        cycle_policy: CyclePolicy::Warn,
+        own_barrel: Some(&barrel_targets[0]),
+        barrel_targets: &barrel_targets,
+        project_root: &dir.root,
+    };
+
+    let out = analyze_files(&[reexporter], &ctx);
+    assert_eq!(out.files[0].exports, vec![export("Live", ExportKind::Value)]);
+    assert!(out.diagnostics.iter().any(|d| d.code == "cycle.barrel-self-import"));
+}
+
+#[test]
+fn strip_internal_handles_stacked_comments_overloads_separate_exports_and_prose() {
+    let dir = FixtureDir::new();
+    let file = dir.write(
+        "src/internal_edge.ts",
+        r"
+/** @internal */
+// eslint-disable-next-line
+export const stackedLine = 1;
+
+/** @internal */
+/* note */
+export const stackedBlock = 2;
+
+/* @internal */
+export const nonJsdocBlock = 3;
+
+/** See `@internal` in prose; still public. */
+export const proseMention = 4;
+
+/** @internal */
+export function overloaded(x: string): string;
+/** @internal */
+export function overloaded(x: number): number;
+export function overloaded(x: string | number) { return x; }
+
+/** @internal */
+export function partialOverload(x: string): string;
+export function partialOverload(x: number): number;
+export function partialOverload(x: string | number) { return x; }
+
+/** @internal */
+const secretLocal = 10;
+const publicLocal = 20;
+/** @internal */
+type SecretLocalType = string;
+export { secretLocal, publicLocal, type SecretLocalType };
+",
+    );
+
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext { strip_internal: true, ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(&[file], &ctx);
+
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(
+        out.files[0].exports,
+        vec![
+            export("nonJsdocBlock", ExportKind::Value),
+            export("partialOverload", ExportKind::Value),
+            export("proseMention", ExportKind::Value),
+            export("publicLocal", ExportKind::Value),
+        ]
+    );
+}
+
+#[test]
+fn classifies_uninstantiated_namespaces_as_type_and_preserves_merged_values() {
+    let dir = FixtureDir::new();
+    let file = dir.write(
+        "src/ns.ts",
+        r"
+export namespace TypeOnlyNs {
+    export type Id = string;
+    export interface Shape { id: Id }
+}
+export namespace EmptyNs {}
+export namespace NestedTypeNs.Inner {
+    export type Flag = boolean;
+}
+export namespace RuntimeNs {
+    export const x = 1;
+}
+export namespace MergedNs {
+    export type Opts = { a: number };
+}
+export const MergedNs = { a: 1 };
+",
+    );
+
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    let out = analyze_files(&[file], &ctx);
+
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(
+        out.files[0].exports,
+        vec![
+            export("EmptyNs", ExportKind::Type),
+            export("MergedNs", ExportKind::Value),
+            export("NestedTypeNs", ExportKind::Type),
+            export("RuntimeNs", ExportKind::Value),
+            export("TypeOnlyNs", ExportKind::Type),
+        ]
+    );
+}
+
+#[test]
+fn runtime_imports_of_own_and_peer_barrels_report_at_configured_severity() {
+    let dir = FixtureDir::new();
+    let _own_barrel = dir.write("src/index.ts", "");
+    let _peer_barrel = dir.write("src/hooks/index.ts", "export const useHook = 1;\n");
+    let _inner = dir.write("src/mod/inner.ts", "import { A } from \"../index\";\nexport const Inner = A;\n");
+    let mod_index = dir.write("src/mod/index.ts", "export * from \"./inner\";\n");
+    let peer_user =
+        dir.write("src/consumer.ts", "import { useHook } from \"./hooks\";\nexport const Consumer = useHook;\n");
+
+    let own = dir.root.join("src/index.ts");
+    let peer = dir.root.join("src/hooks/index.ts");
+    let barrel_targets = vec![own.clone(), peer];
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        cache: &cache,
+        resolver: Some(&resolver),
+        tsconfig_key: None,
+        strip_internal: false,
+        cycle_policy: CyclePolicy::Error,
+        own_barrel: Some(&own),
+        barrel_targets: &barrel_targets,
+        project_root: &dir.root,
+    };
+
+    let out = analyze_files(&[mod_index, peer_user], &ctx);
+    assert_eq!(out.diagnostics.len(), 2);
+
+    let peer_diag = out.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
+    assert_eq!(peer_diag.level, DiagnosticLevel::Error);
+    assert_eq!(peer_diag.file, Some(Utf8PathBuf::from("src/consumer.ts")));
+
+    let self_diag = out.diagnostics.iter().find(|d| d.code == "cycle.barrel-self-import").unwrap();
+    assert_eq!(self_diag.level, DiagnosticLevel::Error);
+    assert_eq!(self_diag.file, Some(Utf8PathBuf::from("src/mod/inner.ts")));
+}
+
+#[test]
+fn diamond_star_memoization_parses_shared_leaf_once() {
+    let dir = FixtureDir::new();
+    let _leaf = dir.write("src/leaf.ts", "export const Leaf = 1;\n");
+    for layer in 0..8 {
+        let next = if layer == 0 { "./leaf".to_owned() } else { format!("./l{}_a", layer - 1) };
+        let next_b = if layer == 0 { "./leaf".to_owned() } else { format!("./l{}_b", layer - 1) };
+        let body = if layer == 0 {
+            format!("export * from \"{next}\";\n")
+        } else {
+            format!("export * from \"{next}\";\nexport * from \"{next_b}\";\n")
+        };
+        drop(dir.write(&format!("src/l{layer}_a.ts"), &body));
+        drop(dir.write(&format!("src/l{layer}_b.ts"), &body));
+    }
+    let top = dir.write("src/top.ts", "export * from \"./l7_a\";\nexport * from \"./l7_b\";\n");
+
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    let out = analyze_files(&[top], &ctx);
+    assert_eq!(out.files[0].exports, vec![export("Leaf", ExportKind::Value)]);
+    // 1 top + 16 layer files + 1 leaf = 18 files parsed once each (not 2^8).
+    assert_eq!(cache.stats(), (18, 0));
+}
+
+#[test]
+fn warns_on_export_equals_and_accepts_empty_export_in_pure_barrel() {
+    let dir = FixtureDir::new();
+    let cjs = dir.write("src/cjs.ts", "const value = 42;\nexport = value;\n");
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    let out = analyze_files(&[cjs], &ctx);
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(out.diagnostics[0].level, DiagnosticLevel::Warn);
+    assert_eq!(out.diagnostics[0].code, "export.unsupported-assignment");
+
+    let empty_export =
+        inspect_barrel_source("// Generated by firkin. Do not edit.\nexport {};\n", Utf8Path::new("src/index.ts"));
+    assert!(empty_export.is_pure_barrel);
+    assert_eq!(empty_export.exports, Vec::<ExportItem>::new());
+}
+
+#[test]
+fn cross_package_bare_star_reexport_outside_project_root_is_unresolved() {
+    let dir = FixtureDir::new();
+    let pkg_a = dir.root.join("packages/a");
+    let _other = dir.write("packages/b/src/index.ts", "export const Foreign = 1;\n");
+    let (_, tsconfig) = dir.write(
+        "packages/a/tsconfig.json",
+        r#"{ "compilerOptions": { "paths": { "@acme/b": ["../b/src/index.ts"] } } }"#,
+    );
+    let (_, facade_abs) =
+        dir.write("packages/a/src/facade.ts", "export * from \"@acme/b\";\nexport const Local = 1;\n");
+    let facade = (RelativePath::new("facade.ts"), facade_abs);
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(Some(&tsconfig));
+    let ctx = AnalyzeContext {
+        cache: &cache,
+        resolver: Some(&resolver),
+        tsconfig_key: Some(&tsconfig),
+        strip_internal: false,
+        cycle_policy: CyclePolicy::Warn,
+        own_barrel: None,
+        barrel_targets: &[],
+        project_root: &pkg_a,
+    };
+
+    let out = analyze_files(&[facade], &ctx);
+    assert_eq!(out.files[0].exports, vec![export("Local", ExportKind::Value)]);
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(out.diagnostics[0].level, DiagnosticLevel::Warn);
+    assert_eq!(out.diagnostics[0].code, "star.unresolved");
+    assert_eq!(out.diagnostics[0].fields["specifier"], "@acme/b");
+}
+
+#[test]
+fn parse_cache_invalidates_when_shadowing_star_file_is_created() {
+    let dir = FixtureDir::new();
+    let _dir_index = dir.write("src/helpers/index.ts", "export const FromDir = 1;\n");
+    let facade = dir.write("src/facade.ts", "export * from \"./helpers\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        cache: &cache,
+        resolver: Some(&resolver),
+        tsconfig_key: None,
+        strip_internal: false,
+        cycle_policy: CyclePolicy::Warn,
+        own_barrel: None,
+        barrel_targets: &[],
+        project_root: &dir.root,
+    };
+
+    let first = analyze_files(std::slice::from_ref(&facade), &ctx);
+    assert_eq!(first.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+
+    // Creating `src/helpers.ts` shadows `src/helpers/index.ts`; parent dir stamp invalidates cache.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let _shadow = dir.write("src/helpers.ts", "export const FromShadowFile = 2;\n");
+    resolver.clear_cache();
+
+    let second = analyze_files(&[facade], &ctx);
+    assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+}
+
+#[test]
+fn star_export_into_peer_barrel_follows_peer_exports() {
+    let dir = FixtureDir::new();
+    let own = dir.root.join("src/index.ts");
+    let peer = dir.root.join("src/icons/index.ts");
+    drop(dir.write("src/icons/star.ts", "export const Star = 1;\n"));
+    drop(dir.write("src/icons/index.ts", "export { Star } from \"./star\";\n"));
+    let ui = dir.write("src/ui.ts", "export * from \"./icons\";\nexport const Live = 1;\n");
+
+    let barrel_targets = vec![own.clone(), peer];
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        own_barrel: Some(&own),
+        barrel_targets: &barrel_targets,
+        resolver: Some(&resolver),
+        ..default_ctx(&cache, &dir.root)
+    };
+
+    let first = analyze_files(std::slice::from_ref(&ui), &ctx);
+    assert_eq!(first.files[0].exports, vec![export("Live", ExportKind::Value), export("Star", ExportKind::Value)]);
+    let peer_diag = first.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
+    assert_eq!(peer_diag.level, DiagnosticLevel::Warn);
+
+    // Following a peer barrel is cacheable: an unchanged second pass parses nothing.
+    let parsed_after_first = cache.stats().0;
+    let second = analyze_files(&[ui], &ctx);
+    assert_eq!(second, first);
+    assert_eq!(cache.stats(), (parsed_after_first, 1));
+}
+
+#[test]
+fn type_only_peer_barrel_import_reports_info() {
+    let dir = FixtureDir::new();
+    let own = dir.root.join("src/index.ts");
+    let peer = dir.root.join("src/hooks/index.ts");
+    drop(dir.write("src/hooks/index.ts", "export type Hook = number;\n"));
+    let user = dir.write("src/user.ts", "import type { Hook } from \"./hooks\";\nexport type User = Hook;\n");
+
+    let barrel_targets = vec![own.clone(), peer];
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext {
+        cycle_policy: CyclePolicy::Error,
+        own_barrel: Some(&own),
+        barrel_targets: &barrel_targets,
+        resolver: Some(&resolver),
+        ..default_ctx(&cache, &dir.root)
+    };
+
+    let out = analyze_files(&[user], &ctx);
+    let levels: Vec<_> = out.diagnostics.iter().map(|d| (d.code.as_str(), d.level)).collect();
+    assert_eq!(levels, vec![("cycle.peer-barrel-import", DiagnosticLevel::Info)]);
+}
+
+#[test]
+fn parse_cache_keeps_every_file_across_unchanged_passes() {
+    const FILES: usize = 5_000;
+    let dir = FixtureDir::new();
+    let files: Vec<_> =
+        (0..FILES).map(|i| dir.write(&format!("src/m{i}.ts"), &format!("export const M{i} = 1;\n"))).collect();
+
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    drop(analyze_files(&files, &ctx));
+    assert_eq!(cache.stats(), (FILES, 0));
+    drop(analyze_files(&files, &ctx));
+    assert_eq!(cache.stats(), (FILES, FILES));
 }

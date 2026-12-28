@@ -8,20 +8,26 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Comment, Statement};
+use oxc_ast::ast::{
+    BindingPattern, Comment, Declaration, ExportDefaultDeclarationKind, FunctionType, Statement,
+    TSNamespaceDeclaration, TSNamespaceDeclarationBody,
+};
 use oxc_parser::{ParseOptions, Parser};
 use oxc_resolver::Resolver;
 use oxc_span::SourceType;
-use oxc_syntax::module_record::{ExportExportName, ModuleRecord, RequestedModule};
+use oxc_syntax::module_record::{ExportExportName, ExportLocalName, ModuleRecord, RequestedModule};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Result;
-use crate::file_io::{ContentHash, FileSnapshot, FileStamp, into_utf8_path, read_snapshot, read_stamp};
+use crate::file_io::{
+    ContentHash, FileSnapshot, FileStamp, canonicalize_best_effort, into_utf8_path, normalize_lexical, read_snapshot,
+    read_stamp,
+};
 use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportItem, ExportKind, FileExports, RelativePath};
 
 /// Recorded module specifier import or re-export used for barrel self-import detection.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct RecordedImport {
     specifier: String,
     is_type_only: bool,
@@ -31,8 +37,9 @@ struct RecordedImport {
 #[derive(Debug)]
 struct CachedAnalysis {
     exports: Vec<ExportItem>,
-    imports: Vec<RecordedImport>,
+    imports: Vec<(Utf8PathBuf, RecordedImport)>,
     deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)>,
+    dir_deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)>,
     diagnostics: Vec<Diagnostic>,
     star_cycles: Vec<Vec<Utf8PathBuf>>,
 }
@@ -41,9 +48,9 @@ type ParseCacheKey = (Utf8PathBuf, bool, Option<Utf8PathBuf>);
 
 /// Thread-safe parse cache keyed by normalized file path, `@internal` stripping mode, and tsconfig path.
 ///
-/// Entries record the root file and every transitively visited `export *` target together with their
-/// [`FileStamp`] and [`ContentHash`]. Lookups validate dependencies outside the read lock, taking a
-/// fast `stat` path when timestamps and sizes match and falling back to BLAKE3 hashing when they differ.
+/// Entries record the root file, every transitively visited `export *` target together with their
+/// [`FileStamp`] and [`ContentHash`], and parent directory stamps for resolved star targets so
+/// newly created shadowing files invalidate cached resolutions.
 #[derive(Debug)]
 pub struct ParseCache {
     entries: RwLock<FxHashMap<ParseCacheKey, Arc<CachedAnalysis>>>,
@@ -87,6 +94,20 @@ impl ParseCache {
         guard.clear();
     }
 
+    /// Removes cached analysis entries associated with `tsconfig_key`.
+    ///
+    /// # Examples
+    /// ```
+    /// # use camino::Utf8Path;
+    /// # use firkin::analyzer::ParseCache;
+    /// let cache = ParseCache::new();
+    /// cache.invalidate_for_tsconfig(Utf8Path::new("/project/tsconfig.json"));
+    /// ```
+    pub fn invalidate_for_tsconfig(&self, tsconfig_key: &Utf8Path) {
+        let mut guard = self.entries.write().unwrap_or_else(PoisonError::into_inner);
+        guard.retain(|(_, _, key_ts), _| key_ts.as_deref() != Some(tsconfig_key));
+    }
+
     /// Returns `(files_parsed, cache_hits)` recorded by this cache.
     ///
     /// # Examples
@@ -105,6 +126,21 @@ impl ParseCache {
             let guard = self.entries.read().unwrap_or_else(PoisonError::into_inner);
             guard.get(key).cloned()
         }?;
+
+        for (dir_path, saved_dir_stamp, saved_dir_hash) in &candidate.dir_deps {
+            let Ok(current_stamp) = read_stamp(dir_path) else {
+                return None;
+            };
+            if current_stamp == *saved_dir_stamp {
+                continue;
+            }
+            let Ok(current_hash) = hash_dir_entries(dir_path) else {
+                return None;
+            };
+            if current_hash != *saved_dir_hash {
+                return None;
+            }
+        }
 
         for (dep_path, saved_stamp, saved_hash) in &candidate.deps {
             let Ok(current_stamp) = read_stamp(dep_path) else {
@@ -126,6 +162,8 @@ impl ParseCache {
     }
 
     fn insert(&self, key: ParseCacheKey, analysis: Arc<CachedAnalysis>) {
+        // Unbounded by design: there is one entry per analyzed file, and a cap would make every pass over a project
+        // larger than the cap re-parse files it evicted.
         let mut guard = self.entries.write().unwrap_or_else(PoisonError::into_inner);
         guard.insert(key, analysis);
     }
@@ -144,11 +182,13 @@ pub struct AnalyzeContext<'a> {
     pub resolver: Option<&'a Resolver>,
     /// Optional canonical `tsconfig.json` path identifying the active resolver configuration.
     pub tsconfig_key: Option<&'a Utf8Path>,
-    /// Whether exports preceded by an `@internal` block comment are omitted.
+    /// Whether exports preceded by an `@internal` `JSDoc` block comment are omitted.
     pub strip_internal: bool,
     /// Reporting severity for barrel-induced cycle diagnostics.
     pub cycle_policy: CyclePolicy,
-    /// Output paths of the entry's own barrel and peer barrels for self-import detection.
+    /// Output path of the entry's own barrel, distinguishing self-imports from peer-barrel imports.
+    pub own_barrel: Option<&'a Utf8Path>,
+    /// Output paths of the entry's own barrel and peer barrels for self-import and zombie-export protection.
     pub barrel_targets: &'a [Utf8PathBuf],
     /// Project root directory used to format relative paths in diagnostics.
     pub project_root: &'a Utf8Path,
@@ -168,7 +208,7 @@ pub struct AnalyzeOutput {
 pub struct ExistingBarrel {
     /// Exported symbol names and kinds sorted by name.
     pub exports: Vec<ExportItem>,
-    /// `true` when the file parses cleanly and contains only re-export statements (`export { ... } from` or `export *`).
+    /// `true` when the file parses cleanly and contains only re-export statements (`export { ... } from`, `export *`, or empty `export {};`).
     pub is_pure_barrel: bool,
 }
 
@@ -176,6 +216,7 @@ pub struct ExistingBarrel {
 struct SharedEnv<'a> {
     ctx: &'a AnalyzeContext<'a>,
     norm_root: Utf8PathBuf,
+    norm_own_barrel: Option<Utf8PathBuf>,
     norm_barrels: FxHashSet<Utf8PathBuf>,
 }
 
@@ -192,6 +233,7 @@ struct SingleFileParse {
     star_exports: Vec<StarExport>,
     imports: Vec<RecordedImport>,
     parse_errors: Vec<String>,
+    has_export_assignment: bool,
 }
 
 /// Owned `export *` / `export type *` specifier extracted from a module record.
@@ -213,11 +255,15 @@ struct StarWalkState<'a> {
     allocator: &'a mut Allocator,
     ctx: &'a AnalyzeContext<'a>,
     norm_root: &'a Utf8Path,
+    norm_own_barrel: Option<&'a Utf8Path>,
     stack: Vec<Utf8PathBuf>,
+    visited: FxHashMap<Utf8PathBuf, FxHashMap<String, ExportKind>>,
     deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
+    dir_deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
+    imports: Vec<(Utf8PathBuf, RecordedImport)>,
     diagnostics: Vec<Diagnostic>,
     star_cycles: Vec<Vec<Utf8PathBuf>>,
-    has_missing_target: bool,
+    skip_cache: bool,
 }
 
 /// Analyzes TypeScript source files in parallel and returns deterministically ordered exports and diagnostics.
@@ -234,6 +280,7 @@ struct StarWalkState<'a> {
 ///     tsconfig_key: None,
 ///     strip_internal: false,
 ///     cycle_policy: CyclePolicy::Warn,
+///     own_barrel: None,
 ///     barrel_targets: &[],
 ///     project_root: Utf8Path::new("."),
 /// };
@@ -242,11 +289,12 @@ struct StarWalkState<'a> {
 /// assert!(out.diagnostics.is_empty());
 /// ```
 pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext<'_>) -> AnalyzeOutput {
-    let env = SharedEnv {
-        ctx,
-        norm_root: normalize_path(ctx.project_root),
-        norm_barrels: ctx.barrel_targets.iter().map(|p| normalize_path(p)).collect(),
-    };
+    let norm_own_barrel = ctx.own_barrel.map(normalize_path);
+    let mut norm_barrels: FxHashSet<Utf8PathBuf> = ctx.barrel_targets.iter().map(|p| normalize_path(p)).collect();
+    if let Some(own) = &norm_own_barrel {
+        norm_barrels.insert(own.clone());
+    }
+    let env = SharedEnv { ctx, norm_root: normalize_path(ctx.project_root), norm_own_barrel, norm_barrels };
 
     let mut per_file: Vec<PerFileOutcome> = files
         .par_iter()
@@ -274,6 +322,7 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     }
 
     Diagnostic::sort_deterministic(&mut diagnostics);
+    diagnostics.dedup();
     AnalyzeOutput { files: out_files, diagnostics }
 }
 
@@ -308,11 +357,11 @@ pub fn inspect_barrel_source(source: &str, file_hint: &Utf8Path) -> ExistingBarr
     let is_pure_barrel = ret.diagnostics.is_empty()
         && !ret.fatal_error
         && ret.program.directives.is_empty()
-        && ret
-            .program
-            .body
-            .iter()
-            .all(|stmt| matches!(stmt, Statement::ExportFromDeclaration(_) | Statement::ExportAllDeclaration(_)));
+        && ret.program.body.iter().all(|stmt| match stmt {
+            Statement::ExportFromDeclaration(_) | Statement::ExportAllDeclaration(_) => true,
+            Statement::ExportNamedDeclaration(decl) => decl.specifiers.is_empty(),
+            _ => false,
+        });
 
     ExistingBarrel { exports: sorted_export_items(exports_map), is_pure_barrel }
 }
@@ -340,7 +389,7 @@ fn analyze_one_file(
 ) -> PerFileOutcome {
     // Avoid a `realpath` syscall per file when already anchored beneath the canonical project root.
     let norm_path = if abs_path.is_absolute() && abs_path.starts_with(&env.norm_root) {
-        lexical_normalize(abs_path)
+        normalize_lexical(abs_path)
     } else {
         normalize_path(abs_path)
     };
@@ -375,33 +424,46 @@ fn analyze_one_file(
             allocator,
             ctx: env.ctx,
             norm_root: &env.norm_root,
+            norm_own_barrel: env.norm_own_barrel.as_deref(),
             stack: Vec::new(),
+            visited: FxHashMap::default(),
             deps: FxHashMap::default(),
+            dir_deps: FxHashMap::default(),
+            imports: Vec::new(),
             diagnostics: Vec::new(),
             star_cycles: Vec::new(),
-            has_missing_target: false,
+            skip_cache: false,
         };
-        let (exports_map, imports) = walk.walk_loaded(&norm_path, &snap, true);
+        let (exports_map, _hit_cycle) = walk.walk_loaded(&norm_path, &snap);
 
         let mut deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)> =
             walk.deps.into_iter().map(|(p, (stamp, hash))| (p, stamp, hash)).collect();
         deps.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
 
+        let mut dir_deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)> =
+            walk.dir_deps.into_iter().map(|(p, (stamp, hash))| (p, stamp, hash)).collect();
+        dir_deps.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+
+        let mut imports = walk.imports;
+        imports.sort();
+        imports.dedup();
+
         let analysis = Arc::new(CachedAnalysis {
             exports: sorted_export_items(exports_map),
             imports,
             deps,
+            dir_deps,
             diagnostics: walk.diagnostics,
             star_cycles: walk.star_cycles,
         });
-        if !walk.has_missing_target {
+        if !walk.skip_cache {
             env.ctx.cache.insert(cache_key, Arc::clone(&analysis));
         }
         analysis
     };
 
     let mut diagnostics = cached.diagnostics.clone();
-    check_barrel_self_imports(&norm_path, &cached.imports, env, &mut diagnostics);
+    check_barrel_self_imports(&cached.imports, env, &mut diagnostics);
 
     PerFileOutcome {
         file_exports: FileExports {
@@ -415,12 +477,7 @@ fn analyze_one_file(
 }
 
 impl StarWalkState<'_> {
-    fn walk_loaded(
-        &mut self,
-        path: &Utf8Path,
-        snap: &FileSnapshot,
-        is_root: bool,
-    ) -> (FxHashMap<String, ExportKind>, Vec<RecordedImport>) {
+    fn walk_loaded(&mut self, path: &Utf8Path, snap: &FileSnapshot) -> (FxHashMap<String, ExportKind>, bool) {
         self.deps.entry(path.to_owned()).or_insert((snap.stamp, snap.hash));
         self.ctx.cache.record_parse();
 
@@ -434,93 +491,137 @@ impl StarWalkState<'_> {
                 format!("parse error: {joined}; fix the syntax error so exports can be analyzed"),
                 Some(file_rel),
             ));
-            return (FxHashMap::default(), Vec::new());
+            return (FxHashMap::default(), false);
+        }
+
+        if parsed.has_export_assignment {
+            let file_rel = format_rel_path(path, self.norm_root);
+            self.diagnostics.push(Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "export.unsupported-assignment",
+                "CommonJS `export =` assignment cannot be re-exported as an ES named export; use ES `export` declarations or exclude this file",
+                Some(file_rel),
+            ));
+        }
+
+        for import in parsed.imports {
+            self.imports.push((path.to_owned(), import));
         }
 
         let mut exports = parsed.exports;
+        let mut hit_cycle = false;
         self.stack.push(path.to_owned());
 
         for star in parsed.star_exports {
-            self.follow_star_export(path, &star, &mut exports);
+            if self.follow_star_export(path, &star, &mut exports) {
+                hit_cycle = true;
+            }
         }
 
         self.stack.pop();
-        let imports = if is_root { parsed.imports } else { Vec::new() };
-        (exports, imports)
+        if !hit_cycle {
+            self.visited.insert(path.to_owned(), exports.clone());
+        }
+        (exports, hit_cycle)
     }
 
+    fn record_star_dir_stamps(&mut self, from_file: &Utf8Path, target: &Utf8Path) {
+        if let Some(dir) = from_file.parent() {
+            self.record_dir_stamp(dir);
+        }
+        if let Some(parent) = target.parent() {
+            self.record_dir_stamp(parent);
+            // When resolving to `foo/index.ts`, creating a sibling `foo.ts` modifies `foo`'s parent directory.
+            if target.file_stem() == Some("index")
+                && let Some(grandparent) = parent.parent()
+            {
+                self.record_dir_stamp(grandparent);
+            }
+        }
+    }
+
+    fn record_dir_stamp(&mut self, dir: &Utf8Path) {
+        if self.dir_deps.contains_key(dir) {
+            return;
+        }
+        if let (Ok(stamp), Ok(hash)) = (read_stamp(dir), hash_dir_entries(dir)) {
+            self.dir_deps.insert(dir.to_owned(), (stamp, hash));
+        }
+    }
+
+    /// Follows a single `export *` target, returning `true` when it hit an active recursion cycle.
     fn follow_star_export(
         &mut self,
         from_file: &Utf8Path,
         star: &StarExport,
         exports: &mut FxHashMap<String, ExportKind>,
-    ) {
+    ) -> bool {
+        self.follow_star_target(from_file, star, exports, true)
+    }
+
+    fn follow_star_target(
+        &mut self,
+        from_file: &Utf8Path,
+        star: &StarExport,
+        exports: &mut FxHashMap<String, ExportKind>,
+        retry_stale_resolution: bool,
+    ) -> bool {
         let target = match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root) {
             StarResolution::Resolved(target) => target,
             StarResolution::ExternalPackage => {
                 self.push_unresolved_bare_diag(from_file, &star.specifier);
-                return;
+                return false;
             }
             StarResolution::UnresolvedBare => {
                 // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
-                self.has_missing_target = true;
+                self.skip_cache = true;
                 self.push_unresolved_bare_diag(from_file, &star.specifier);
-                return;
+                return false;
             }
             StarResolution::MissingTarget { tried } => {
                 self.push_missing_target_diag(from_file, &star.specifier, tried.as_deref());
-                return;
+                return false;
             }
         };
+
+        // Never follow `export *` into this entry's own barrel: it would re-import the entry's deleted exports in a
+        // zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
+        if self.is_own_barrel(&target) {
+            return false;
+        }
+
+        self.record_star_dir_stamps(from_file, &target);
 
         if let Some(cycle_start) = self.stack.iter().position(|entry| entry == &target) {
             let mut chain = self.stack[cycle_start..].to_vec();
             chain.push(target);
             self.star_cycles.push(chain);
-            return;
+            return true;
         }
 
-        let (target, target_snap) = match read_snapshot(&target) {
-            Ok(snap) => (target, snap),
-            Err(_err) => {
-                // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
-                // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
-                if let Some(resolver) = self.ctx.resolver {
-                    resolver.clear_cache();
-                    if let StarResolution::Resolved(retried) =
-                        resolve_star_target(from_file, &star.specifier, Some(resolver), self.norm_root)
-                        && let Ok(snap) = read_snapshot(&retried)
-                    {
-                        if let Some(cycle_start) = self.stack.iter().position(|entry| entry == &retried) {
-                            let mut chain = self.stack[cycle_start..].to_vec();
-                            chain.push(retried);
-                            self.star_cycles.push(chain);
-                            return;
-                        }
-                        (retried, snap)
-                    } else {
-                        self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
-                        return;
-                    }
-                } else {
-                    self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
-                    return;
-                }
+        if let Some(memoized) = self.visited.get(&target) {
+            merge_star_child_exports(exports, memoized, star.is_type);
+            return false;
+        }
+
+        let Ok(target_snap) = read_snapshot(&target) else {
+            // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
+            // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
+            if retry_stale_resolution && let Some(resolver) = self.ctx.resolver {
+                resolver.clear_cache();
+                return self.follow_star_target(from_file, star, exports, false);
             }
+            self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
+            return false;
         };
 
-        let (child_exports, _child_imports) = self.walk_loaded(&target, &target_snap, false);
-        for (name, kind) in child_exports {
-            // ECMA-262 specifies that `export *` never forwards `default`.
-            if name == "default" {
-                continue;
-            }
-            let effective_kind = if star.is_type { ExportKind::Type } else { kind };
-            exports
-                .entry(name)
-                .and_modify(|existing| *existing = existing.merge(effective_kind))
-                .or_insert(effective_kind);
-        }
+        let (child_exports, hit_cycle) = self.walk_loaded(&target, &target_snap);
+        merge_star_child_exports(exports, &child_exports, star.is_type);
+        hit_cycle
+    }
+
+    fn is_own_barrel(&self, target: &Utf8Path) -> bool {
+        self.norm_own_barrel == Some(target)
     }
 
     fn push_unresolved_bare_diag(&mut self, from_file: &Utf8Path, specifier: &str) {
@@ -539,7 +640,7 @@ impl StarWalkState<'_> {
     }
 
     fn push_missing_target_diag(&mut self, from_file: &Utf8Path, specifier: &str, tried: Option<&Utf8Path>) {
-        self.has_missing_target = true;
+        self.skip_cache = true;
         let file_rel = format_rel_path(from_file, self.norm_root);
         let (message, tried_field) = match tried {
             Some(tried_path) => {
@@ -565,6 +666,343 @@ impl StarWalkState<'_> {
     }
 }
 
+fn merge_star_child_exports(
+    exports: &mut FxHashMap<String, ExportKind>,
+    child_exports: &FxHashMap<String, ExportKind>,
+    is_type: bool,
+) {
+    for (name, &kind) in child_exports {
+        // ECMA-262 specifies that `export *` never forwards `default`.
+        if name == "default" {
+            continue;
+        }
+        let effective_kind = if is_type { ExportKind::Type } else { kind };
+        exports
+            .entry(name.clone())
+            .and_modify(|existing| *existing = existing.merge(effective_kind))
+            .or_insert(effective_kind);
+    }
+}
+
+/// Precomputed AST annotations used to refine `oxc_parser`'s module record for `@internal`
+/// stripping, uninstantiated namespaces, and `CommonJS` `export =` assignments.
+struct ProgramSemantics {
+    internal_impl_spans: FxHashSet<u32>,
+    internal_locals: FxHashSet<String>,
+    export_named_spans: FxHashSet<u32>,
+    export_default_ident_spans: FxHashSet<u32>,
+    uninstantiated_namespace_spans: FxHashSet<u32>,
+    uninstantiated_local_namespaces: FxHashSet<String>,
+    has_export_assignment: bool,
+}
+
+#[derive(Default)]
+struct OverloadStats {
+    overloads: usize,
+    internal_overloads: usize,
+    impl_spans: Vec<u32>,
+    impl_internal: usize,
+}
+
+#[derive(Default)]
+struct LocalDeclStats {
+    total_non_fn: usize,
+    internal_non_fn: usize,
+    fn_stats: OverloadStats,
+    has_runtime_decl: bool,
+    has_uninstantiated_ns: bool,
+}
+
+fn analyze_program_semantics(
+    source: &str,
+    body: &[Statement<'_>],
+    comments: &[Comment],
+    strip_internal: bool,
+    internal_cache: &mut FxHashMap<u32, bool>,
+) -> ProgramSemantics {
+    let mut exported_fn_overloads: FxHashMap<String, OverloadStats> = FxHashMap::default();
+    let mut local_decls: FxHashMap<String, LocalDeclStats> = FxHashMap::default();
+    let mut export_named_spans: FxHashSet<u32> = FxHashSet::default();
+    let mut export_default_ident_spans: FxHashSet<u32> = FxHashSet::default();
+    let mut uninstantiated_namespace_spans: FxHashSet<u32> = FxHashSet::default();
+    let mut has_export_assignment = false;
+
+    for stmt in body {
+        match stmt {
+            Statement::TSExportAssignment(_) => {
+                has_export_assignment = true;
+            }
+            Statement::ExportNamedDeclaration(decl) => {
+                export_named_spans.insert(decl.span.start);
+            }
+            Statement::ExportDefaultDeclaration(decl) => {
+                if matches!(decl.declaration, ExportDefaultDeclarationKind::Identifier(_)) {
+                    export_default_ident_spans.insert(decl.span.start);
+                }
+            }
+            Statement::ExportDeclaration(decl) => {
+                let is_internal =
+                    strip_internal && is_statement_internal(source, comments, decl.span.start, internal_cache);
+                match &decl.declaration {
+                    Declaration::FunctionDeclaration(func) => {
+                        if let Some(id) = &func.id {
+                            let stats = exported_fn_overloads.entry(id.name.as_str().to_owned()).or_default();
+                            if func.r#type == FunctionType::TSDeclareFunction {
+                                stats.overloads += 1;
+                                if is_internal {
+                                    stats.internal_overloads += 1;
+                                }
+                            } else {
+                                stats.impl_spans.push(decl.span.start);
+                                if is_internal {
+                                    stats.impl_internal += 1;
+                                }
+                            }
+                        }
+                    }
+                    Declaration::TSNamespaceDeclaration(ns) if is_uninstantiated_namespace(ns) => {
+                        uninstantiated_namespace_spans.insert(decl.span.start);
+                    }
+                    _ => {}
+                }
+            }
+            other => {
+                record_local_declaration(other, source, comments, strip_internal, internal_cache, &mut local_decls);
+            }
+        }
+    }
+
+    let mut internal_impl_spans: FxHashSet<u32> = FxHashSet::default();
+    for stats in exported_fn_overloads.values() {
+        if stats.overloads > 0 && stats.overloads == stats.internal_overloads {
+            for &span in &stats.impl_spans {
+                internal_impl_spans.insert(span);
+            }
+        }
+    }
+
+    let mut internal_locals: FxHashSet<String> = FxHashSet::default();
+    let mut uninstantiated_local_namespaces: FxHashSet<String> = FxHashSet::default();
+    for (name, stats) in local_decls {
+        let (fn_total, fn_internal) = if stats.fn_stats.overloads > 0 {
+            (stats.fn_stats.overloads, stats.fn_stats.internal_overloads)
+        } else {
+            (stats.fn_stats.impl_spans.len(), stats.fn_stats.impl_internal)
+        };
+        let total = stats.total_non_fn + fn_total;
+        let internal = stats.internal_non_fn + fn_internal;
+        if strip_internal && total > 0 && total == internal {
+            internal_locals.insert(name.clone());
+        }
+        if stats.has_uninstantiated_ns && !stats.has_runtime_decl {
+            uninstantiated_local_namespaces.insert(name);
+        }
+    }
+
+    ProgramSemantics {
+        internal_impl_spans,
+        internal_locals,
+        export_named_spans,
+        export_default_ident_spans,
+        uninstantiated_namespace_spans,
+        uninstantiated_local_namespaces,
+        has_export_assignment,
+    }
+}
+
+fn record_local_declaration(
+    stmt: &Statement<'_>,
+    source: &str,
+    comments: &[Comment],
+    strip_internal: bool,
+    internal_cache: &mut FxHashMap<u32, bool>,
+    local_decls: &mut FxHashMap<String, LocalDeclStats>,
+) {
+    match stmt {
+        Statement::VariableDeclaration(var) => {
+            let is_internal = strip_internal && is_statement_internal(source, comments, var.span.start, internal_cache);
+            let mut names = Vec::new();
+            for declarator in &var.declarations {
+                collect_binding_names(&declarator.id, &mut names);
+            }
+            for name in names {
+                let entry = local_decls.entry(name).or_default();
+                entry.total_non_fn += 1;
+                if is_internal {
+                    entry.internal_non_fn += 1;
+                }
+                entry.has_runtime_decl = true;
+            }
+        }
+        Statement::FunctionDeclaration(func) => {
+            if let Some(id) = &func.id {
+                let is_internal =
+                    strip_internal && is_statement_internal(source, comments, func.span.start, internal_cache);
+                let entry = local_decls.entry(id.name.as_str().to_owned()).or_default();
+                entry.has_runtime_decl = true;
+                if func.r#type == FunctionType::TSDeclareFunction {
+                    entry.fn_stats.overloads += 1;
+                    if is_internal {
+                        entry.fn_stats.internal_overloads += 1;
+                    }
+                } else {
+                    entry.fn_stats.impl_spans.push(func.span.start);
+                    if is_internal {
+                        entry.fn_stats.impl_internal += 1;
+                    }
+                }
+            }
+        }
+        Statement::ClassDeclaration(cls) => {
+            if let Some(id) = &cls.id {
+                record_simple_local(
+                    local_decls,
+                    id.name.as_str(),
+                    cls.span.start,
+                    true,
+                    source,
+                    comments,
+                    strip_internal,
+                    internal_cache,
+                );
+            }
+        }
+        Statement::TSEnumDeclaration(en) => {
+            record_simple_local(
+                local_decls,
+                en.id.name.as_str(),
+                en.span.start,
+                true,
+                source,
+                comments,
+                strip_internal,
+                internal_cache,
+            );
+        }
+        Statement::TSTypeAliasDeclaration(ty) => {
+            record_simple_local(
+                local_decls,
+                ty.id.name.as_str(),
+                ty.span.start,
+                false,
+                source,
+                comments,
+                strip_internal,
+                internal_cache,
+            );
+        }
+        Statement::TSInterfaceDeclaration(iface) => {
+            record_simple_local(
+                local_decls,
+                iface.id.name.as_str(),
+                iface.span.start,
+                false,
+                source,
+                comments,
+                strip_internal,
+                internal_cache,
+            );
+        }
+        Statement::TSNamespaceDeclaration(ns) => {
+            let is_internal = strip_internal && is_statement_internal(source, comments, ns.span.start, internal_cache);
+            let entry = local_decls.entry(ns.id.name.as_str().to_owned()).or_default();
+            entry.total_non_fn += 1;
+            if is_internal {
+                entry.internal_non_fn += 1;
+            }
+            if is_uninstantiated_namespace(ns) {
+                entry.has_uninstantiated_ns = true;
+            } else {
+                entry.has_runtime_decl = true;
+            }
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_simple_local(
+    local_decls: &mut FxHashMap<String, LocalDeclStats>,
+    name: &str,
+    span_start: u32,
+    is_runtime: bool,
+    source: &str,
+    comments: &[Comment],
+    strip_internal: bool,
+    internal_cache: &mut FxHashMap<u32, bool>,
+) {
+    let is_internal = strip_internal && is_statement_internal(source, comments, span_start, internal_cache);
+    let entry = local_decls.entry(name.to_owned()).or_default();
+    entry.total_non_fn += 1;
+    if is_internal {
+        entry.internal_non_fn += 1;
+    }
+    if is_runtime {
+        entry.has_runtime_decl = true;
+    }
+}
+
+fn collect_binding_names(pattern: &BindingPattern<'_>, out: &mut Vec<String>) {
+    match pattern {
+        BindingPattern::BindingIdentifier(id) => out.push(id.name.as_str().to_owned()),
+        BindingPattern::ObjectPattern(obj) => {
+            for prop in &obj.properties {
+                collect_binding_names(&prop.value, out);
+            }
+            if let Some(rest) = &obj.rest {
+                collect_binding_names(&rest.argument, out);
+            }
+        }
+        BindingPattern::ArrayPattern(arr) => {
+            for elem in arr.elements.iter().flatten() {
+                collect_binding_names(elem, out);
+            }
+            if let Some(rest) = &arr.rest {
+                collect_binding_names(&rest.argument, out);
+            }
+        }
+        BindingPattern::AssignmentPattern(assign) => {
+            collect_binding_names(&assign.left, out);
+        }
+    }
+}
+
+fn is_uninstantiated_namespace(ns: &TSNamespaceDeclaration<'_>) -> bool {
+    match &ns.body {
+        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => is_uninstantiated_namespace(inner),
+        TSNamespaceDeclarationBody::TSModuleBlock(block) => block.body.iter().all(is_non_instantiated_namespace_stmt),
+    }
+}
+
+fn is_non_instantiated_namespace_stmt(stmt: &Statement<'_>) -> bool {
+    match stmt {
+        Statement::EmptyStatement(_)
+        | Statement::TSTypeAliasDeclaration(_)
+        | Statement::TSInterfaceDeclaration(_)
+        | Statement::TSExternalModuleDeclaration(_)
+        | Statement::TSGlobalDeclaration(_) => true,
+        Statement::TSNamespaceDeclaration(ns) => is_uninstantiated_namespace(ns),
+        Statement::ImportDeclaration(import) => import.import_kind.is_type(),
+        Statement::TSImportEqualsDeclaration(import) => import.import_kind.is_type(),
+        Statement::ExportNamedDeclaration(decl) => decl.export_kind.is_type() || decl.specifiers.is_empty(),
+        Statement::ExportFromDeclaration(decl) => decl.export_kind.is_type(),
+        Statement::ExportAllDeclaration(decl) => decl.export_kind.is_type(),
+        Statement::ExportDeclaration(decl) => match &decl.declaration {
+            Declaration::TSTypeAliasDeclaration(_)
+            | Declaration::TSInterfaceDeclaration(_)
+            | Declaration::TSExternalModuleDeclaration(_)
+            | Declaration::TSGlobalDeclaration(_) => true,
+            Declaration::TSNamespaceDeclaration(ns) => is_uninstantiated_namespace(ns),
+            Declaration::TSImportEqualsDeclaration(import) => import.import_kind.is_type(),
+            Declaration::VariableDeclaration(_)
+            | Declaration::FunctionDeclaration(_)
+            | Declaration::ClassDeclaration(_)
+            | Declaration::TSEnumDeclaration(_) => false,
+        },
+        _ => false,
+    }
+}
+
 /// Parses a single source buffer in `allocator`, extracts fully owned data, and resets `allocator`.
 fn parse_single_file(
     allocator: &mut Allocator,
@@ -580,15 +1018,34 @@ fn parse_single_file(
         if ret.diagnostics.is_empty() {
             let mut internal_cache: FxHashMap<u32, bool> = FxHashMap::default();
             let comments = &ret.program.comments;
+            let semantics =
+                analyze_program_semantics(source, &ret.program.body, comments, strip_internal, &mut internal_cache);
             let mut exports: FxHashMap<String, ExportKind> = FxHashMap::default();
 
             for entry in &ret.module_record.local_export_entries {
-                if strip_internal
-                    && is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
-                {
-                    continue;
+                if strip_internal {
+                    if is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
+                        || semantics.internal_impl_spans.contains(&entry.statement_span.start)
+                    {
+                        continue;
+                    }
+                    if (semantics.export_named_spans.contains(&entry.statement_span.start)
+                        || semantics.export_default_ident_spans.contains(&entry.statement_span.start))
+                        && let ExportLocalName::Name(local) = &entry.local_name
+                        && semantics.internal_locals.contains(local.name.as_str())
+                    {
+                        continue;
+                    }
                 }
-                record_export_entry(&mut exports, &entry.export_name, entry.is_type);
+                let is_uninstantiated_ns = semantics
+                    .uninstantiated_namespace_spans
+                    .contains(&entry.statement_span.start)
+                    || (semantics.export_named_spans.contains(&entry.statement_span.start)
+                        && matches!(
+                            &entry.local_name,
+                            ExportLocalName::Name(local) if semantics.uninstantiated_local_namespaces.contains(local.name.as_str())
+                        ));
+                record_export_entry(&mut exports, &entry.export_name, entry.is_type || is_uninstantiated_ns);
             }
 
             for entry in &ret.module_record.indirect_export_entries {
@@ -617,7 +1074,13 @@ fn parse_single_file(
 
             let imports = extract_recorded_imports(&ret.module_record);
 
-            SingleFileParse { exports, star_exports, imports, parse_errors: Vec::new() }
+            SingleFileParse {
+                exports,
+                star_exports,
+                imports,
+                parse_errors: Vec::new(),
+                has_export_assignment: semantics.has_export_assignment,
+            }
         } else {
             let parse_errors = ret.diagnostics.iter().map(ToString::to_string).collect();
             SingleFileParse {
@@ -625,6 +1088,7 @@ fn parse_single_file(
                 star_exports: Vec::new(),
                 imports: Vec::new(),
                 parse_errors,
+                has_export_assignment: false,
             }
         }
     };
@@ -707,32 +1171,36 @@ fn is_statement_internal(
 }
 
 fn compute_statement_internal(source: &str, comments: &[Comment], stmt_start: u32) -> bool {
+    let Ok(mut next_boundary) = usize::try_from(stmt_start) else {
+        return false;
+    };
     let idx = comments.partition_point(|c| c.span.end <= stmt_start);
-    let Some(comment) = comments[..idx].iter().rev().find(|c| c.is_block()) else {
-        return false;
-    };
 
-    let Ok(comment_start) = usize::try_from(comment.span.start) else {
-        return false;
-    };
-    let Ok(comment_end) = usize::try_from(comment.span.end) else {
-        return false;
-    };
-    let Ok(stmt_offset) = usize::try_from(stmt_start) else {
-        return false;
-    };
-
-    let Some(gap) = source.get(comment_end..stmt_offset) else {
-        return false;
-    };
-    if !gap_is_adjacent_whitespace(gap) {
-        return false;
+    // Walk backward across contiguous leading comments (allowing intervening `//` and `/* ... */`
+    // comments such as lint directives) and accept any JSDoc `/** ... */` with `@internal` in tag position.
+    for comment in comments[..idx].iter().rev() {
+        let Ok(comment_start) = usize::try_from(comment.span.start) else {
+            return false;
+        };
+        let Ok(comment_end) = usize::try_from(comment.span.end) else {
+            return false;
+        };
+        let Some(gap) = source.get(comment_end..next_boundary) else {
+            return false;
+        };
+        if !gap_is_adjacent_whitespace(gap) {
+            break;
+        }
+        if comment.is_block()
+            && let Some(comment_text) = source.get(comment_start..comment_end)
+            && is_jsdoc_internal_tag(comment_text)
+        {
+            return true;
+        }
+        next_boundary = comment_start;
     }
 
-    let Some(comment_text) = source.get(comment_start..comment_end) else {
-        return false;
-    };
-    contains_internal_tag(comment_text)
+    false
 }
 
 fn gap_is_adjacent_whitespace(gap: &str) -> bool {
@@ -751,18 +1219,20 @@ fn gap_is_adjacent_whitespace(gap: &str) -> bool {
     true
 }
 
-fn contains_internal_tag(text: &str) -> bool {
-    const TAG: &str = "@internal";
-    let mut offset = 0;
-    while let Some(rel) = text[offset..].find(TAG) {
-        let start = offset + rel;
-        let end = start + TAG.len();
-        let before_ok = text[..start].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        let after_ok = text[end..].chars().next().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        if before_ok && after_ok {
+/// Returns `true` when `comment_text` is a `JSDoc` `/** ... */` comment containing `@internal`
+/// in tag position (at the start of the body or the start of a line after optional `*`).
+fn is_jsdoc_internal_tag(comment_text: &str) -> bool {
+    if comment_text.len() < 5 || !comment_text.starts_with("/**") || !comment_text.ends_with("*/") {
+        return false;
+    }
+    let body = &comment_text[3..comment_text.len() - 2];
+    for line in body.lines() {
+        let trimmed = line.trim_start().trim_start_matches('*').trim_start();
+        if let Some(rest) = trimmed.strip_prefix("@internal")
+            && rest.chars().next().is_none_or(|c| c.is_whitespace() || c == '*')
+        {
             return true;
         }
-        offset = end;
     }
     false
 }
@@ -817,8 +1287,7 @@ fn emit_star_cycle_diagnostics(
 }
 
 fn check_barrel_self_imports(
-    file_path: &Utf8Path,
-    imports: &[RecordedImport],
+    imports: &[(Utf8PathBuf, RecordedImport)],
     env: &SharedEnv<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -831,40 +1300,54 @@ fn check_barrel_self_imports(
         return;
     }
 
-    let file_rel = format_rel_path(file_path, &env.norm_root);
-
-    for import in imports {
+    for (file_path, import) in imports {
         let Some(barrel_path) =
             resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels)
         else {
             continue;
         };
 
+        let file_rel = format_rel_path(file_path, &env.norm_root);
         let barrel_rel = format_rel_path(&barrel_path, &env.norm_root);
-        let (level, message) = if import.is_type_only {
-            (
-                DiagnosticLevel::Info,
+        let is_own_barrel = env.norm_own_barrel.as_ref().is_none_or(|own| own == &barrel_path);
+
+        // Type-only imports are erased at emit and cannot create a runtime cycle; runtime imports of any barrel,
+        // own or peer, report at the configured severity.
+        let level = if import.is_type_only { DiagnosticLevel::Info } else { runtime_level };
+        let spec = &import.specifier;
+        let (code, message) = match (is_own_barrel, import.is_type_only) {
+            (true, true) => (
+                "cycle.barrel-self-import",
                 format!(
-                    "type-only import of barrel {barrel_rel} (specifier `{}`); erased at emit, prefer importing the source module directly",
-                    import.specifier
+                    "type-only import of barrel {barrel_rel} (specifier `{spec}`); erased at emit, prefer importing the source module directly"
                 ),
-            )
-        } else {
-            (
-                runtime_level,
+            ),
+            (true, false) => (
+                "cycle.barrel-self-import",
                 format!(
-                    "imports barrel {barrel_rel} (specifier `{}`); import the source module directly to avoid circular initialization",
-                    import.specifier
+                    "imports barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
                 ),
-            )
+            ),
+            (false, true) => (
+                "cycle.peer-barrel-import",
+                format!("type-only import of peer barrel {barrel_rel} (specifier `{spec}`); erased at emit"),
+            ),
+            (false, false) => (
+                "cycle.peer-barrel-import",
+                format!(
+                    "imports peer barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
+                ),
+            ),
         };
 
-        diagnostics.push(
-            Diagnostic::new(level, "cycle.barrel-self-import", message, Some(file_rel.clone()))
-                .with_field("file", file_rel.as_str())
-                .with_field("barrel", barrel_rel.as_str())
-                .with_field("specifier", import.specifier.as_str()),
-        );
+        let mut diag = Diagnostic::new(level, code, message, Some(file_rel.clone()))
+            .with_field("file", file_rel.as_str())
+            .with_field("barrel", barrel_rel.as_str())
+            .with_field("specifier", import.specifier.as_str());
+        if import.is_type_only {
+            diag = diag.with_field("type_only", "true");
+        }
+        diagnostics.push(diag);
     }
 }
 
@@ -888,7 +1371,9 @@ fn resolve_star_target(
                 return StarResolution::UnresolvedBare;
             };
             let norm = normalize_path(&utf8);
-            if !is_relative && is_in_node_modules(&norm, norm_root) {
+            // Enforce `follow = "never"` for cross-package `export *`: bare specifiers resolving
+            // outside `norm_root` or inside `node_modules` are never followed.
+            if !is_relative && (is_in_node_modules(&norm, norm_root) || !norm.starts_with(norm_root)) {
                 return StarResolution::ExternalPackage;
             }
             return StarResolution::Resolved(norm);
@@ -913,12 +1398,17 @@ fn resolve_barrel_target(
     resolver: Option<&Resolver>,
     norm_barrels: &FxHashSet<Utf8PathBuf>,
 ) -> Option<Utf8PathBuf> {
-    if let Some(resolver) = resolver
-        && let Ok(res) = resolver.resolve_file(from_file.as_std_path(), specifier)
-        && let Ok(utf8) = into_utf8_path(res.into_path_buf())
-    {
-        let norm = normalize_path(&utf8);
-        return norm_barrels.contains(&norm).then_some(norm);
+    if let Some(resolver) = resolver {
+        let lookup = resolver.resolve_file(from_file.as_std_path(), specifier).or_else(|_| {
+            resolver.clear_cache();
+            resolver.resolve_file(from_file.as_std_path(), specifier)
+        });
+        if let Ok(res) = lookup
+            && let Ok(utf8) = into_utf8_path(res.into_path_buf())
+        {
+            let norm = normalize_path(&utf8);
+            return norm_barrels.contains(&norm).then_some(norm);
+        }
     }
 
     if is_relative_specifier(specifier) {
@@ -951,7 +1441,7 @@ fn relative_candidate_paths(from_file: &Utf8Path, specifier: &str) -> Vec<Utf8Pa
         return Vec::new();
     };
     let cleaned = strip_query_fragment(specifier);
-    let base = lexical_normalize(&parent.join(cleaned));
+    let base = normalize_lexical(&parent.join(cleaned));
     let base_str = base.as_str();
 
     let mut candidates = Vec::new();
@@ -1021,28 +1511,23 @@ fn source_type_for_path(path: &Utf8Path) -> SourceType {
     SourceType::from_path(path.as_std_path()).unwrap_or_else(|_err| SourceType::ts())
 }
 
-fn lexical_normalize(path: &Utf8Path) -> Utf8PathBuf {
-    let mut out = Utf8PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Utf8Component::Prefix(prefix) => out.push(prefix.as_str()),
-            Utf8Component::RootDir => out.push(comp.as_str()),
-            Utf8Component::CurDir => {}
-            Utf8Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Utf8Component::Normal(_))) {
-                    out.pop();
-                } else if !out.is_absolute() {
-                    out.push("..");
-                }
-            }
-            Utf8Component::Normal(part) => out.push(part),
-        }
-    }
-    out
+fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
+    canonicalize_best_effort(path)
 }
 
-fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
-    crate::file_io::canonicalize_best_effort(path)
+fn hash_dir_entries(dir: &Utf8Path) -> std::io::Result<ContentHash> {
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        names.push(entry.file_name().into_encoded_bytes());
+    }
+    names.sort();
+    let mut hasher = blake3::Hasher::new();
+    for name in &names {
+        hasher.update(name);
+        hasher.update(&[0]);
+    }
+    Ok(ContentHash::of(hasher.finalize().as_bytes()))
 }
 
 fn format_rel_path(path: &Utf8Path, norm_root: &Utf8Path) -> Utf8PathBuf {

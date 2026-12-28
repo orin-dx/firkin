@@ -41,6 +41,7 @@ fn is_working_tsc(bin: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+#[allow(clippy::print_stderr)]
 fn find_tsc() -> Option<PathBuf> {
     static CACHED: OnceLock<Option<PathBuf>> = OnceLock::new();
     let found = CACHED.get_or_init(|| {
@@ -53,25 +54,24 @@ fn find_tsc() -> Option<PathBuf> {
             }
         }
 
-        let local_bench = PathBuf::from("/tmp/firkin-bench-tools/node_modules/.bin/tsc");
-        if local_bench.is_file() && is_working_tsc(&local_bench) {
-            return Some(local_bench);
+        for bin in ["tsgo", "tsc"] {
+            let candidate = PathBuf::from(bin);
+            if is_working_tsc(&candidate) {
+                return Some(candidate);
+            }
         }
 
-        let on_path = PathBuf::from("tsc");
-        if is_working_tsc(&on_path) {
-            return Some(on_path);
+        if std::env::var_os("CI").is_none() {
+            eprintln!("SKIP: TypeScript oracle (tsgo/tsc) not found on PATH; skipping tsc verification");
         }
 
         None
     });
 
     if found.is_none() {
-        let required = std::env::var_os("CI").is_some() && std::env::var_os("FIRKIN_REQUIRE_ORACLE").is_some();
         assert!(
-            !required,
-            "TypeScript oracle required (CI and FIRKIN_REQUIRE_ORACLE are set), \
-             but tsc was not found in FIRKIN_TSC_BIN, /tmp/firkin-bench-tools/node_modules/.bin/tsc, or PATH"
+            std::env::var_os("CI").is_none(),
+            "TypeScript oracle required in CI, but neither `tsgo` nor `tsc` was found on PATH or FIRKIN_TSC_BIN"
         );
     }
 
@@ -309,14 +309,14 @@ fn tsconfig_extends_chain_and_array_precedence() {
             "compilerOptions": {
                 "allowImportingTsExtensions": true,
                 "paths": {
-                    "@shared/*": ["../shared/*"]
+                    "@shared/*": ["../packages/app/shared/*"]
                 }
             },
             "include": ["../packages/app/src/**/*"]
         }"#,
     );
     write(&root, "packages/app/tsconfig.json", r#"{ "extends": "../../configs/mid.json" }"#);
-    write(&root, "shared/util.ts", "export const SharedUtil = 1;\n");
+    write(&root, "packages/app/shared/util.ts", "export const SharedUtil = 1;\n");
     write(
         &root,
         "packages/app/src/api.ts",
@@ -590,6 +590,36 @@ fn tsconfig_file_set_matches_tsc_list_files_only() {
         write(&outdir_root, rel, "export const marker = 1;\n");
     }
     assert_file_set_matches_oracle(&outdir_root, &outdir_files, &["src/a.ts"]);
+
+    // An include entry is a directory only when its last segment has no `.`, `*` or `?`.
+    let wildcard_root = root.join("include-wildcard-last-segment");
+    write(
+        &wildcard_root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": { "noEmit": true, "skipLibCheck": true },
+            "include": ["src/*", "packages/*", "**/.generated", "lib"],
+            "exclude": ["packages/ignored/*"]
+        }"#,
+    );
+    let wildcard_files = [
+        "src/a.ts",
+        "src/sub/b.ts",
+        "packages/top.ts",
+        "packages/core/src/index.ts",
+        "packages/ignored/x.ts",
+        "deep/.generated/types.ts",
+        "lib/x.ts",
+        "lib/deep/y.ts",
+    ];
+    for rel in wildcard_files {
+        write(&wildcard_root, rel, "export const marker = 1;\n");
+    }
+    assert_file_set_matches_oracle(
+        &wildcard_root,
+        &wildcard_files,
+        &["src/a.ts", "packages/top.ts", "lib/x.ts", "lib/deep/y.ts"],
+    );
 }
 
 #[test]
@@ -786,13 +816,15 @@ fn monorepo_moon_three_projects_and_multi_entry() {
     assert_eq!(plans_one, plans_many);
     assert_eq!(plans_one.len(), 3);
 
-    // packages/core
+    // packages/core: cross-package `export * from "@acme/shared-types"` is not followed (`follow = "never"`).
     assert_eq!(plans_one[0].project_root, root.join("packages/core"));
     assert_eq!(plans_one[0].entries.len(), 1);
-    assert_eq!(
-        plans_one[0].entries[0].content,
-        "export { createClient } from \"./client\";\n\
-         export type { EntityId, Timestamped } from \"./reexport\";\n"
+    assert_eq!(plans_one[0].entries[0].content, "export { createClient } from \"./client\";\n");
+    assert!(
+        plans_one[0].entries[0].diagnostics.iter().any(|d| d.code == "star.unresolved"
+            && d.fields.get("specifier").map(String::as_str) == Some("@acme/shared-types")),
+        "expected star.unresolved for cross-package export *, got: {:?}",
+        plans_one[0].entries[0].diagnostics
     );
 
     // packages/shared-types
@@ -815,4 +847,179 @@ fn monorepo_moon_three_projects_and_multi_entry() {
         "export { renderToString } from \"./render\";\n\
          export type { RenderOptions } from \"./types\";\n"
     );
+}
+
+#[test]
+fn oracle_modifier_format_with_verbatim_module_syntax() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": {
+                "module": "esnext",
+                "moduleResolution": "bundler",
+                "verbatimModuleSyntax": true,
+                "strict": true,
+                "noEmit": true,
+                "skipLibCheck": true
+            },
+            "include": ["src/**/*"]
+        }"#,
+    );
+    write(
+        &root,
+        "src/widget.ts",
+        "export interface WidgetProps { id: string }\nexport type Size = \"sm\" | \"lg\";\nexport const Widget = (p: WidgetProps) => p.id;\n",
+    );
+
+    let session = Session::new();
+    let cli = CliOverrides { type_format: Some(TypeFormat::Modifier), ..no_header() };
+    let plan = session.plan_project(&root, None, None, &cli).unwrap();
+    assert_eq!(plan.entries[0].content, "export { type Size, Widget, type WidgetProps } from \"./widget\";\n");
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    assert_tsc_no_emit(&root);
+}
+
+#[test]
+fn oracle_mts_and_cts_under_nodenext() {
+    let (_dir, root) = temp_root();
+    write(&root, "package.json", r#"{ "name": "mixed-ext", "type": "module" }"#);
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": {
+                "module": "nodenext",
+                "moduleResolution": "nodenext",
+                "strict": true,
+                "noEmit": true,
+                "skipLibCheck": true
+            },
+            "include": ["src/**/*"]
+        }"#,
+    );
+    write(&root, "src/esm.mts", "export const esmVal = 1;\nexport type EsmType = number;\n");
+    write(&root, "src/cjs.cts", "export const cjsVal = 2;\nexport type CjsType = string;\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    assert_eq!(plan.settings.specifier_extension.value, ResolvedExtension::Js);
+    assert_eq!(
+        plan.entries[0].content,
+        "export { cjsVal } from \"./cjs.cjs\";\n\
+         export type { CjsType } from \"./cjs.cjs\";\n\
+         export { esmVal } from \"./esm.mjs\";\n\
+         export type { EsmType } from \"./esm.mjs\";\n"
+    );
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    assert_tsc_no_emit(&root);
+}
+
+#[test]
+fn oracle_strip_internal_syntax_parity_with_tsc_declaration_emit() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": {
+                "module": "esnext",
+                "moduleResolution": "bundler",
+                "declaration": true,
+                "emitDeclarationOnly": true,
+                "rootDir": "src",
+                "outDir": "dist",
+                "stripInternal": true,
+                "strict": true,
+                "skipLibCheck": true
+            },
+            "include": ["src/**/*"]
+        }"#,
+    );
+    write(
+        &root,
+        "src/api.ts",
+        r"
+/** @internal */
+// lint suppression comment between JSDoc and declaration
+export const stackedHidden = 1;
+
+/** Mentions `@internal` in prose; must remain public. */
+export const prosePublic = 2;
+
+/** @internal */
+export function overloadedHidden(x: string): string;
+/** @internal */
+export function overloadedHidden(x: number): number;
+export function overloadedHidden(x: string | number) { return x; }
+
+/** @internal */
+const localSecret = 3;
+const localPublic = 4;
+export { localSecret, localPublic };
+",
+    );
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    assert!(plan.settings.strip_internal.value);
+    assert_eq!(plan.entries[0].content, "export { localPublic, prosePublic } from \"./api\";\n");
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    if let Some(tsc) = find_tsc() {
+        let _stdout = run_tsc(&tsc, &root, &["-p", "tsconfig.json"]);
+        let emitted_dts = std::fs::read_to_string(root.join("dist/index.d.ts")).unwrap();
+        assert!(emitted_dts.contains("localPublic"));
+        assert!(emitted_dts.contains("prosePublic"));
+        assert!(!emitted_dts.contains("stackedHidden"));
+        assert!(!emitted_dts.contains("overloadedHidden"));
+        assert!(!emitted_dts.contains("localSecret"));
+    }
+}
+
+#[test]
+fn oracle_string_literal_export_names_and_uninstantiated_namespaces_and_index_disambiguation() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": {
+                "module": "esnext",
+                "moduleResolution": "bundler",
+                "verbatimModuleSyntax": true,
+                "strict": true,
+                "noEmit": true,
+                "skipLibCheck": true
+            },
+            "include": ["src/**/*"]
+        }"#,
+    );
+    write(&root, "src/weird.ts", "const h = 1;\nexport { h as \"foo-bar\" };\n");
+    write(
+        &root,
+        "src/ns.ts",
+        "export namespace TypeOnlyNs { export type Id = string; }\n\
+         export namespace MergedNs { export type Opts = { flag: boolean }; }\n\
+         export const MergedNs = { flag: true };\n",
+    );
+    write(&root, "src/foo.ts", "export const fromFooFile = 1;\n");
+    write(&root, "src/foo/index.ts", "export const fromFooIndex = 2;\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    assert_eq!(
+        plan.entries[0].content,
+        "export { fromFooFile } from \"./foo\";\n\
+         export { fromFooIndex } from \"./foo/index\";\n\
+         export { MergedNs } from \"./ns\";\n\
+         export type { TypeOnlyNs } from \"./ns\";\n\
+         export { \"foo-bar\" } from \"./weird\";\n"
+    );
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    assert_tsc_no_emit(&root);
 }
