@@ -1,0 +1,71 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAX7KCCV8GKBRF0XAEQ7RMF5",
+  "session_id": "752efb93-a68e-476a-9f5a-9f550af37ce2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T02:27:51.217867Z",
+  "branch": "docs/user-guide-and-benchmarks",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/benchmarks.md"
+  ],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "0f9d8acfc853",
+  "previous_checkpoint_id": "01MAX7HN8BV65FWFSWB3TXGF6P",
+  "checkpoint_transcript_start": 1364,
+  "transcript_lines_at_start": 1364,
+  "token_usage": {
+    "input_tokens": 278772,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 549899,
+    "output_tokens": 489,
+    "api_call_count": 3
+  },
+  "session_token_usage": {
+    "input_tokens": 5346799,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 118467090,
+    "output_tokens": 461797,
+    "api_call_count": 467
+  },
+  "redaction": {
+    "replacements": 163,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 155,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 11
+  },
+  "summary": {
+    "intent": "Commit pending CLI fixes and rebase the docs/user-guide-and-benchmarks branch.",
+    "outcome": "The session was only partly captured: the assistant read a file, ran commands, and edited docs/benchmarks.md, but the transcript does not show whether the commit or rebase completed.",
+    "learnings": {
+      "repo": [
+        "The branch docs/user-guide-and-benchmarks holds user guide and benchmark documentation, including docs/benchmarks.md."
+      ],
+      "code": [],
+      "workflow": [
+        "Commit CLI fixes before rebasing a docs branch so the rebase starts from a clean working tree.",
+        "The assistant edited docs/benchmarks.md between the commit and rebase commands, which suggests it was resolving conflicts or adjusting content during the rebase."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool output, so the results of the commit and rebase cannot be confirmed.",
+      "The edit to docs/benchmarks.md may have been a conflict resolution, but the transcript does not say."
+    ],
+    "open_items": [
+      "Confirm the rebase finished and the branch history is clean.",
+      "Check that the docs/benchmarks.md edit is correct and was committed."
+    ]
+  }
+}
