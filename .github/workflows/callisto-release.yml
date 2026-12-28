@@ -110,6 +110,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
+      - id: rust
+        run: |
+          version=$(sed -n 's/^rust = "\(.*\)"/\1/p' .prototools)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: orin-dx/actions/setup-rust@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
       - name: Install the Rust target
         run: |
           set -euo pipefail
@@ -251,31 +259,32 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - name: Place napi artifacts
+      - name: Place napi and CLI binary artifacts
         if: needs.plan.outputs.has_napi == 'true'
-        env:
-          NAPI_DIRS: ${{ needs.plan.outputs.napi_dirs }}
         run: |
           set -euo pipefail
-          jq -r '.[]' <<< "$NAPI_DIRS" | while IFS= read -r dir; do
-            npx --yes --package @napi-rs/cli@3.10.4 napi artifacts --cwd "${dir:-.}" --output-dir "$RUNNER_TEMP/napi-artifacts"
+          # Copy `.node` addons directly into the committed platform package directories instead of
+          # running `napi artifacts`, which overwrites tracked `npm/<plat>/package.json` manifests
+          # (stripping `bin/firkin` from `files` and dirtying the worktree).
+          for pair in \
+            "aarch64-apple-darwin:darwin-arm64" \
+            "x86_64-apple-darwin:darwin-x64" \
+            "aarch64-unknown-linux-gnu:linux-arm64-gnu" \
+            "x86_64-unknown-linux-gnu:linux-x64-gnu"; do
+            triple="${pair%%:*}"
+            plat="${pair##*:}"
+            pkg_dir="packages/firkin/npm/$plat"
+            node_file="$RUNNER_TEMP/napi-artifacts/firkin_napi.$plat.node"
+            archive="$RUNNER_TEMP/release-assets/firkin-$triple.tar.gz"
+            test -d "$pkg_dir" || { echo "::error::missing platform package directory $pkg_dir"; exit 1; }
+            test -f "$node_file" || { echo "::error::missing built napi addon $node_file"; exit 1; }
+            test -f "$archive" || { echo "::error::missing built CLI archive $archive"; exit 1; }
+            cp "$node_file" "$pkg_dir/firkin_napi.$plat.node"
+            mkdir -p "$pkg_dir/bin"
+            tar -xzf "$archive" -C "$pkg_dir/bin" ./firkin
+            chmod +x "$pkg_dir/bin/firkin"
           done
-          if [[ -d "$RUNNER_TEMP/release-assets" ]]; then
-            for pair in \
-              "aarch64-apple-darwin:darwin-arm64" \
-              "x86_64-apple-darwin:darwin-x64" \
-              "aarch64-unknown-linux-gnu:linux-arm64-gnu" \
-              "x86_64-unknown-linux-gnu:linux-x64-gnu"; do
-              triple="${pair%%:*}"
-              plat="${pair##*:}"
-              archive="$RUNNER_TEMP/release-assets/firkin-$triple.tar.gz"
-              if [[ -f "$archive" && -d "packages/firkin/npm/$plat" ]]; then
-                mkdir -p "packages/firkin/npm/$plat/bin"
-                tar -xzf "$archive" -C "packages/firkin/npm/$plat/bin" ./firkin
-                chmod +x "packages/firkin/npm/$plat/bin/firkin"
-              fi
-            done
-          fi
+          git diff --exit-code -- packages/firkin/npm
       - name: Build JS package
         if: needs.plan.outputs.has_napi == 'true'
         run: |
@@ -305,6 +314,11 @@ jobs:
       - name: Execute the release
         run: |
           set -euo pipefail
+          if [[ -n "${NPM_TOKEN:-}" ]]; then
+            umask 077
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/npmrc"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
+          fi
           args=(--intent "$RUNNER_TEMP/release-intent/release-intent.json" --receipt "$RUNNER_TEMP/release-receipt.json"
             --orchestration-revision "$GITHUB_SHA")
           if [[ -f "$RUNNER_TEMP/release-manifest.json" ]]; then
@@ -313,4 +327,5 @@ jobs:
           callisto release execute "${args[@]}"
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}

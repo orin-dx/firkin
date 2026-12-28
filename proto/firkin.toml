@@ -1,30 +1,23 @@
-# proto plugin for firkin (GitHub Releases)
-# Install: proto plugin add firkin "https://raw.githubusercontent.com/orin-dx/firkin/main/proto/firkin.toml"
-#          proto install firkin
+# proto plugin: installs the firkin CLI from GitHub release assets.
+# .prototools: [plugins.tools] firkin = "https://raw.githubusercontent.com/orin-dx/firkin/main/proto/firkin.toml"
+# Release archives are verified via GitHub artifact attestations; checksum-url is omitted until `.sha256` assets are published.
 
 name = "firkin"
 type = "cli"
 
-# Release archives are verified via GitHub artifact attestations; checksum-url is omitted until `.sha256` assets are published.
-
 [platform.macos]
+archs = ["aarch64", "x86_64"]
 download-file = "firkin-{arch}-apple-darwin.tar.gz"
+exe-path = "firkin"
 
 [platform.linux]
+archs = ["x86_64", "aarch64"]
 download-file = "firkin-{arch}-unknown-linux-gnu.tar.gz"
-
-[platform.macos.arch]
-aarch64 = "aarch64"
-x86_64 = "x86_64"
-
-[platform.linux.arch]
-aarch64 = "aarch64"
-x86_64 = "x86_64"
+exe-path = "firkin"
 
 [install]
 download-url = "https://github.com/orin-dx/firkin/releases/download/firkin@{version}/{download_file}"
-exes = ["firkin", "frk"]
 
 [resolve]
 git-url = "https://github.com/orin-dx/firkin"
-git-tag-pattern = "^firkin@(?<version>.+)$"
+version-pattern = "^firkin@(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<pre>[0-9A-Za-z.-]+))?$"
