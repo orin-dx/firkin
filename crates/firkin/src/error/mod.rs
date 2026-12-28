@@ -12,7 +12,7 @@ use crate::file_io::FileIoError;
 pub enum FirkinError {
     /// A filesystem operation failed.
     #[error(transparent)]
-    #[cfg_attr(feature = "cli", diagnostic(code(firkin::io)))]
+    #[cfg_attr(feature = "cli", diagnostic(code(firkin::io), help("check file permissions and that the path exists")))]
     Io(#[from] FileIoError),
 
     /// Configuration file failed to parse or validate.
@@ -45,7 +45,13 @@ pub enum FirkinError {
 
     /// An invalid configuration value was supplied.
     #[error("invalid value `{value}` for `{key}`; expected one of: {expected}")]
-    #[cfg_attr(feature = "cli", diagnostic(code(firkin::config::invalid_value)))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::config::invalid_value),
+            help("pass one of the accepted values, or run `firkin schema` to inspect valid options")
+        )
+    )]
     InvalidConfigValue {
         /// Config key or flag name.
         key: String,
@@ -70,6 +76,14 @@ pub enum FirkinError {
         root: Utf8PathBuf,
     },
 
+    /// Invalid CLI flag combination or command usage.
+    #[error("{message}")]
+    #[cfg_attr(feature = "cli", diagnostic(code(firkin::usage), help("run `firkin --help` to inspect command usage")))]
+    Usage {
+        /// Human-readable usage error description.
+        message: String,
+    },
+
     /// A `tsconfig.json` could not be loaded or parsed.
     #[error("failed to load tsconfig at {path}: {reason}")]
     #[cfg_attr(
@@ -85,7 +99,10 @@ pub enum FirkinError {
 
     /// A `package.json` could not be parsed.
     #[error("failed to parse package.json at {path}: {reason}")]
-    #[cfg_attr(feature = "cli", diagnostic(code(firkin::package_json::parse)))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(code(firkin::package_json::parse), help("fix the JSON syntax in package.json"))
+    )]
     PackageJsonParse {
         /// Path to the package manifest.
         path: Utf8PathBuf,
@@ -93,18 +110,8 @@ pub enum FirkinError {
         reason: String,
     },
 
-    /// A TypeScript source file failed to parse.
-    #[error("parse error in {path}: {messages}")]
-    #[cfg_attr(feature = "cli", diagnostic(code(firkin::parse)))]
-    Parse {
-        /// Path to the source file.
-        path: Utf8PathBuf,
-        /// Joined parser error messages.
-        messages: String,
-    },
-
     /// Target barrel contains hand-written non-barrel statements and overwrite was refused.
-    #[error("refusing to overwrite non-barrel file {path}; pass --force or move hand-written code out of the barrel")]
+    #[error("refusing to overwrite non-barrel file {path}")]
     #[cfg_attr(
         feature = "cli",
         diagnostic(
@@ -134,11 +141,114 @@ pub enum FirkinError {
 
     /// A path is not valid UTF-8.
     #[error("non-UTF-8 path encountered: {display}")]
-    #[cfg_attr(feature = "cli", diagnostic(code(firkin::path::non_utf8)))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(code(firkin::path::non_utf8), help("rename the path using valid UTF-8 characters"))
+    )]
     NonUtf8Path {
         /// Lossy display representation of the path.
         display: String,
     },
+
+    /// An interactive setup prompt was cancelled or failed to read terminal input.
+    #[error("interactive setup aborted: {detail}")]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::init::aborted),
+            help("re-run `firkin init` in an interactive terminal or pass `--yes` to accept defaults")
+        )
+    )]
+    PromptAborted {
+        /// Underlying prompt cancellation or terminal read detail.
+        detail: String,
+    },
+}
+
+impl FirkinError {
+    /// Returns the stable machine-readable diagnostic code for this error.
+    ///
+    /// # Examples
+    /// ```
+    /// # use firkin::FirkinError;
+    /// let err = FirkinError::Usage { message: "bad flag".to_owned() };
+    /// assert_eq!(err.code(), "firkin::usage");
+    /// ```
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Io(_) => "firkin::io",
+            Self::InvalidConfig { .. } => "firkin::config::invalid",
+            Self::UnknownConfigKey { .. } => "firkin::config::unknown_key",
+            Self::InvalidConfigValue { .. } => "firkin::config::invalid_value",
+            Self::EntryPathEscapesRoot { .. } => "firkin::config::entry_escape",
+            Self::Usage { .. } => "firkin::usage",
+            Self::TsconfigLoad { .. } => "firkin::tsconfig::load",
+            Self::PackageJsonParse { .. } => "firkin::package_json::parse",
+            Self::NonBarrelTarget { .. } => "firkin::write::non_barrel_target",
+            Self::OutputCollision { .. } => "firkin::workspace::output_collision",
+            Self::NonUtf8Path { .. } => "firkin::path::non_utf8",
+            Self::PromptAborted { .. } => "firkin::init::aborted",
+        }
+    }
+
+    /// Returns the actionable recovery hint for this error.
+    ///
+    /// # Examples
+    /// ```
+    /// # use firkin::FirkinError;
+    /// let err = FirkinError::Usage { message: "bad flag".to_owned() };
+    /// assert_eq!(err.help_text(), "run `firkin --help` to inspect command usage");
+    /// ```
+    #[must_use]
+    pub const fn help_text(&self) -> &'static str {
+        match self {
+            Self::Io(_) => "check file permissions and that the path exists",
+            Self::InvalidConfig { .. } => "run `firkin schema` to see the valid firkin.toml schema",
+            Self::UnknownConfigKey { .. } => "run `firkin schema` to inspect valid keys",
+            Self::InvalidConfigValue { .. } => {
+                "pass one of the accepted values, or run `firkin schema` to inspect valid options"
+            }
+            Self::EntryPathEscapesRoot { .. } => "keep every entry output path inside the project root",
+            Self::Usage { .. } => "run `firkin --help` to inspect command usage",
+            Self::TsconfigLoad { .. } => "check the tsconfig path and JSONC syntax",
+            Self::PackageJsonParse { .. } => "fix the JSON syntax in package.json",
+            Self::NonBarrelTarget { .. } => {
+                "move hand-written code to a separate module, skip this entry, or re-run with --force"
+            }
+            Self::OutputCollision { .. } => "give each project a distinct barrel output path",
+            Self::NonUtf8Path { .. } => "rename the path using valid UTF-8 characters",
+            Self::PromptAborted { .. } => {
+                "re-run `firkin init` in an interactive terminal or pass `--yes` to accept defaults"
+            }
+        }
+    }
+
+    /// Returns `true` for configuration and CLI usage errors (exit code 2 / `InvalidArg`).
+    ///
+    /// # Examples
+    /// ```
+    /// # use firkin::FirkinError;
+    /// let usage = FirkinError::Usage { message: "bad flag".to_owned() };
+    /// assert!(usage.is_config_or_usage_error());
+    /// ```
+    #[must_use]
+    pub const fn is_config_or_usage_error(&self) -> bool {
+        match self {
+            Self::InvalidConfig { .. }
+            | Self::UnknownConfigKey { .. }
+            | Self::InvalidConfigValue { .. }
+            | Self::EntryPathEscapesRoot { .. }
+            | Self::Usage { .. } => true,
+            Self::Io(_)
+            | Self::TsconfigLoad { .. }
+            | Self::PackageJsonParse { .. }
+            | Self::NonBarrelTarget { .. }
+            | Self::OutputCollision { .. }
+            | Self::NonUtf8Path { .. }
+            | Self::PromptAborted { .. } => false,
+        }
+    }
 }
 
 /// Convenience result alias using [`FirkinError`].

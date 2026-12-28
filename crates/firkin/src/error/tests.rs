@@ -25,4 +25,82 @@ fn io_error_converts_via_from() {
     let io_err = FileIoError::read("/tmp/missing.ts", std::io::Error::other("not found"));
     let err: FirkinError = io_err.into();
     assert_eq!(err.to_string(), "failed to read /tmp/missing.ts: not found");
+    assert_eq!(err.code(), "firkin::io");
+    assert!(!err.is_config_or_usage_error());
+    assert_ne!(err.help_text(), "");
+}
+
+#[test]
+fn every_error_variant_has_code_help_and_exit_classification() {
+    let cases = vec![
+        (FirkinError::Io(FileIoError::read("/a", std::io::Error::other("io"))), "firkin::io", false),
+        (
+            FirkinError::InvalidConfig { path: Utf8PathBuf::from("firkin.toml"), detail: "bad".to_owned() },
+            "firkin::config::invalid",
+            true,
+        ),
+        (
+            FirkinError::UnknownConfigKey {
+                path: Utf8PathBuf::from("firkin.toml"),
+                key: "foo".to_owned(),
+                suggestion: None,
+            },
+            "firkin::config::unknown_key",
+            true,
+        ),
+        (
+            FirkinError::InvalidConfigValue {
+                key: "cycles".to_owned(),
+                value: "bad".to_owned(),
+                expected: "warn, error, off",
+            },
+            "firkin::config::invalid_value",
+            true,
+        ),
+        (
+            FirkinError::EntryPathEscapesRoot {
+                entry: "index".to_owned(),
+                path: Utf8PathBuf::from("../x.ts"),
+                root: Utf8PathBuf::from("/proj"),
+            },
+            "firkin::config::entry_escape",
+            true,
+        ),
+        (FirkinError::Usage { message: "bad usage".to_owned() }, "firkin::usage", true),
+        (
+            FirkinError::TsconfigLoad { path: Utf8PathBuf::from("tsconfig.json"), reason: "bad".to_owned() },
+            "firkin::tsconfig::load",
+            false,
+        ),
+        (
+            FirkinError::PackageJsonParse { path: Utf8PathBuf::from("package.json"), reason: "bad".to_owned() },
+            "firkin::package_json::parse",
+            false,
+        ),
+        (
+            FirkinError::NonBarrelTarget { path: Utf8PathBuf::from("src/index.ts") },
+            "firkin::write::non_barrel_target",
+            false,
+        ),
+        (
+            FirkinError::OutputCollision {
+                output: Utf8PathBuf::from("/ws/shared.ts"),
+                first_project: Utf8PathBuf::from("/ws/a"),
+                second_project: Utf8PathBuf::from("/ws/b"),
+            },
+            "firkin::workspace::output_collision",
+            false,
+        ),
+        (FirkinError::NonUtf8Path { display: "/bad".to_owned() }, "firkin::path::non_utf8", false),
+        (FirkinError::PromptAborted { detail: "ctrl-c".to_owned() }, "firkin::init::aborted", false),
+    ];
+
+    for (err, expected_code, expected_config_class) in cases {
+        assert_eq!(err.code(), expected_code);
+        assert_eq!(err.is_config_or_usage_error(), expected_config_class);
+        assert!(!err.help_text().is_empty(), "missing help_text for {expected_code}");
+    }
+
+    let non_barrel = FirkinError::NonBarrelTarget { path: Utf8PathBuf::from("src/index.ts") };
+    assert_eq!(non_barrel.to_string(), "refusing to overwrite non-barrel file src/index.ts");
 }

@@ -3,8 +3,8 @@ use camino::Utf8PathBuf;
 use super::*;
 use crate::error::FirkinError;
 use crate::types::{
-    CyclePolicy, DepthMode, EntryPlan, FileDecision, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension,
-    TypeFormat, ValueSource,
+    CyclePolicy, DepthMode, EntryPlan, ExcludeReason, FileDecision, ProjectSettings, Provenanced, ResolvedEntry,
+    ResolvedExtension, TypeFormat, ValueSource,
 };
 
 fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_count: usize) -> EntryGenerateResult {
@@ -98,7 +98,12 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
                 detail: None,
             },
         ],
-        diagnostics: Vec::new(),
+        diagnostics: vec![Diagnostic::new(
+            DiagnosticLevel::Warn,
+            "cycle.barrel-self-import",
+            "imports its own barrel",
+            Some(base.join("src/a.ts")),
+        )],
     };
 
     ProjectPlan {
@@ -144,6 +149,25 @@ fn render_format_parse_accepts_known_values_and_rejects_unknown() {
 }
 
 #[test]
+fn render_error_formats_text_json_and_toon() {
+    let err = FirkinError::Usage { message: "invalid --entry".to_owned() };
+
+    let text = render_error(&err, RenderFormat::Text).unwrap();
+    assert_eq!(text, "error: invalid --entry\nhelp: run `firkin --help` to inspect command usage\n");
+
+    let json = render_error(&err, RenderFormat::Json).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["error"]["code"], "firkin::usage");
+    assert_eq!(parsed["error"]["message"], "invalid --entry");
+    assert_eq!(parsed["error"]["help"], "run `firkin --help` to inspect command usage");
+
+    let toon = render_error(&err, RenderFormat::Toon).unwrap();
+    assert!(toon.contains("code: \"firkin::usage\"") || toon.contains("code: firkin::usage"));
+    assert!(toon.contains("message: invalid --entry"));
+    assert!(toon.contains("help[1]: run `firkin --help` to inspect command usage"));
+}
+
+#[test]
 fn render_generate_formats_text_json_and_toon_consistently() {
     let base = Utf8PathBuf::from("/proj");
     let entries = vec![
@@ -158,9 +182,11 @@ fn render_generate_formats_text_json_and_toon_consistently() {
         &[],
         &stats,
         RenderOptions { format: RenderFormat::Text, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(text.contains("wrote src/index.ts (1 exports)"));
     assert!(text.contains("unchanged src/server.ts (2 exports)"));
+    assert!(text.contains("summary: 1 written, 1 unchanged, 0 files skipped"));
 
     let json = render_generate(
         &base,
@@ -168,7 +194,8 @@ fn render_generate_formats_text_json_and_toon_consistently() {
         &[],
         &stats,
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["written"], 1);
     assert_eq!(parsed["unchanged"], 1);
@@ -181,7 +208,8 @@ fn render_generate_formats_text_json_and_toon_consistently() {
         &[],
         &stats,
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(toon.contains("barrels[2]{file,status,exports}:"));
     assert!(toon.contains("src/index.ts,wrote,1"));
     assert!(toon.contains("src/server.ts,unchanged,2"));
@@ -228,13 +256,15 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
         &project_diags,
         &stats,
         RenderOptions { format: RenderFormat::Text, verbose: false, quiet: false, limit: 2 },
-    );
+    )
+    .unwrap();
     assert!(truncated.contains("wrote src/index.ts (1 exports)"));
     assert!(truncated.contains("unchanged src/server.ts (2 exports)"));
     assert!(!truncated.contains("/external/index.ts"));
     assert!(truncated.contains("help: showing 2 of 3 barrels; pass --limit 3"));
-    assert!(truncated.contains("summary: 1 written, 2 unchanged, 3 files skipped"));
-    // Diagnostics also obey opts.limit, prioritizing errors first with a counted truncation hint.
+    assert!(truncated.contains(
+        "summary: 1 written, 2 unchanged, 3 files skipped (default floor (test/story/spec/.d.ts) 2, tsconfig include/exclude 1)"
+    ));
     assert!(truncated.contains("error src/broken.ts: cycle detected"));
     assert!(truncated.contains("help: showing 2 of 4 diagnostics; pass --limit 4"));
     assert!(!truncated.contains("derived specifier note"));
@@ -247,7 +277,8 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
         &project_diags,
         &stats,
         RenderOptions { format: RenderFormat::Text, verbose: true, quiet: false, limit: 50 },
-    );
+    )
+    .unwrap();
     assert!(verbose.contains("unchanged /external/index.ts (0 exports)"));
     assert!(verbose.contains("warn src/server.ts: imports its own barrel"));
     assert!(verbose.contains("warn project-wide warning"));
@@ -261,7 +292,8 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
         &project_diags,
         &stats,
         RenderOptions { format: RenderFormat::Text, verbose: true, quiet: true, limit: 2 },
-    );
+    )
+    .unwrap();
     assert_eq!(quiet, "error src/broken.ts: cycle detected\n");
 }
 
@@ -287,7 +319,8 @@ fn render_generate_json_includes_diagnostics_skipped_files_and_verbose_filtering
         &project_diags,
         &stats,
         RenderOptions { format: RenderFormat::Json, verbose: false, quiet: false, limit: 50 },
-    );
+    )
+    .unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&normal_json).unwrap();
     assert_eq!(parsed["skippedFiles"]["default floor (test/story/spec/.d.ts)"], 2);
     assert_eq!(parsed["diagnostics"].as_array().unwrap().len(), 2);
@@ -304,7 +337,8 @@ fn render_generate_json_includes_diagnostics_skipped_files_and_verbose_filtering
         &project_diags,
         &stats,
         RenderOptions { format: RenderFormat::Json, verbose: true, quiet: false, limit: 50 },
-    );
+    )
+    .unwrap();
     let verbose_parsed: serde_json::Value = serde_json::from_str(&verbose_json).unwrap();
     assert_eq!(verbose_parsed["diagnostics"].as_array().unwrap().len(), 3);
 }
@@ -332,7 +366,8 @@ fn render_generate_toon_renders_truncation_diagnostics_and_error_level() {
         &diags,
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Toon, verbose: false, quiet: false, limit: 1 },
-    );
+    )
+    .unwrap();
     assert!(toon.contains("barrels[1]{file,status,exports}:"));
     assert!(toon.contains("pass --limit 2"));
     assert!(toon.contains("skipped: 2"));
@@ -346,7 +381,8 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
     let ok_entry = sample_verify_entry("index", base.join("src/index.ts"), true, Vec::new(), Vec::new());
 
     let ok_text =
-        render_verify(&base, std::slice::from_ref(&ok_entry), &[], &RunStats::default(), RenderOptions::default());
+        render_verify(&base, std::slice::from_ref(&ok_entry), &[], &RunStats::default(), RenderOptions::default())
+            .unwrap();
     assert_eq!(ok_text, "ok src/index.ts\n");
 
     let ok_quiet = render_verify(
@@ -355,7 +391,8 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Text, verbose: false, quiet: true, limit: 50 },
-    );
+    )
+    .unwrap();
     assert_eq!(ok_quiet, "");
 
     let stale_entry = sample_verify_entry(
@@ -377,7 +414,8 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
         &diags,
         &RunStats::default(),
         RenderOptions::default(),
-    );
+    )
+    .unwrap();
     assert!(stale_text.contains("stale src/index.ts"));
     assert!(stale_text.contains("  + Tooltip"));
     assert!(stale_text.contains("  - OldThing"));
@@ -392,7 +430,8 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
         &diags,
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Text, verbose: true, quiet: true, limit: 50 },
-    );
+    )
+    .unwrap();
     assert!(stale_quiet.contains("stale src/index.ts"));
     assert!(stale_quiet.contains("error src/b.ts: error detail"));
     assert!(!stale_quiet.contains("warn src/a.ts"));
@@ -401,7 +440,7 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
 
     let mut diff_only = sample_verify_entry("index", base.join("src/index.ts"), false, Vec::new(), Vec::new());
     diff_only.diff = (1..=25).map(|i| format!("line-{i:02}")).collect::<Vec<_>>().join("\n");
-    let diff_text = render_verify(&base, &[diff_only], &[], &RunStats::default(), RenderOptions::default());
+    let diff_text = render_verify(&base, &[diff_only], &[], &RunStats::default(), RenderOptions::default()).unwrap();
     assert!(diff_text.contains("stale src/index.ts"));
     assert!(diff_text.contains("  line-01"));
     assert!(diff_text.contains("  line-20"));
@@ -435,7 +474,8 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let ok_parsed: serde_json::Value = serde_json::from_str(&ok_json).unwrap();
     assert_eq!(ok_parsed["inSync"], true);
     assert_eq!(ok_parsed["stale"], 0);
@@ -447,7 +487,8 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let stale_parsed: serde_json::Value = serde_json::from_str(&stale_json).unwrap();
     assert_eq!(stale_parsed["inSync"], false);
     assert_eq!(stale_parsed["stale"], 1);
@@ -461,7 +502,8 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(ok_toon.contains("verify[1]{file,status,missing,extra}:"));
     assert!(ok_toon.contains("src/index.ts,ok,0,0"));
     assert!(!ok_toon.contains("firkin generate to update"));
@@ -472,7 +514,8 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Toon, verbose: false, quiet: false, limit: 1 },
-    );
+    )
+    .unwrap();
     assert!(stale_toon.contains("verify[1]{file,status,missing,extra}:"));
     assert!(stale_toon.contains("src/index.ts,stale,1,1"));
     assert!(stale_toon.contains("diagnostics[1]{level,code,file,message}:"));
@@ -480,7 +523,6 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
     assert!(stale_toon.contains("pass --limit 2"));
     assert!(stale_toon.contains("firkin generate to update"));
 
-    // Text verify honors opts.limit while prioritizing stale entries so failures are not hidden.
     let ok_1 = sample_verify_entry("alpha", base.join("src/alpha.ts"), true, Vec::new(), Vec::new());
     let ok_2 = sample_verify_entry("beta", base.join("src/beta.ts"), true, Vec::new(), Vec::new());
     let stale_3 = sample_verify_entry("gamma", base.join("src/gamma.ts"), false, vec!["G".to_owned()], Vec::new());
@@ -490,26 +532,26 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Text, verbose: false, quiet: false, limit: 2 },
-    );
+    )
+    .unwrap();
     assert!(limited_text.contains("stale src/gamma.ts"));
     assert!(limited_text.contains("ok src/alpha.ts"));
     assert!(!limited_text.contains("ok src/beta.ts"));
     assert!(limited_text.contains("help: showing 2 of 3 barrels; pass --limit 3"));
 
-    // TOON verify also prioritizes stale entries and includes summary counts when truncated.
     let limited_toon = render_verify(
         &base,
         &[ok_1, ok_2, stale_3.clone()],
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Toon, verbose: false, quiet: false, limit: 1 },
-    );
+    )
+    .unwrap();
     assert!(limited_toon.contains("src/gamma.ts,stale,1,0"));
     assert!(limited_toon.contains("inSync: false"));
     assert!(limited_toon.contains("stale: 1"));
     assert!(limited_toon.contains("ok: 2"));
 
-    // Quiet verify still emits a truncation count if stale barrels were capped by --limit.
     let stale_4 = sample_verify_entry("delta", base.join("src/delta.ts"), false, vec!["D".to_owned()], Vec::new());
     let quiet_truncated = render_verify(
         &base,
@@ -517,7 +559,8 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
         &[],
         &RunStats::default(),
         RenderOptions { format: RenderFormat::Text, verbose: false, quiet: true, limit: 1 },
-    );
+    )
+    .unwrap();
     assert!(quiet_truncated.contains("help: showing 1 of 2 barrels; pass --limit 2"));
 }
 
@@ -525,49 +568,57 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
 fn render_explain_whole_project_covers_text_json_and_toon() {
     let plan_extends = sample_plan(Some(("tsconfig.build.json", &["tsconfig.base.json"])), true);
 
-    let text = render_explain(&plan_extends, None, RenderOptions::default());
+    let text = render_explain(&plan_extends, None, RenderOptions::default()).unwrap();
     assert!(text.contains("tsconfig: tsconfig.build.json (extends tsconfig.base.json)"));
     assert!(text.contains("type_format: declaration (default)"));
     assert!(text.contains("strip_internal: true (tsconfig (compilerOptions.stripInternal))"));
     assert!(text.contains("specifier_extension: js (CLI flag)"));
     assert!(text.contains("cycles: warn (default)"));
     assert!(text.contains("header: false (/proj/firkin.toml)"));
-    assert!(text.contains("entries: index=src/index.ts, hooks=src/hooks/index.ts [skipped] (/proj/firkin.toml)"));
+    assert!(text.contains("exclude: src/secret.ts (default)"));
+    assert!(
+        text.contains("entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)")
+    );
     assert!(text.contains("files: 1 matched, 3 excluded ("));
 
     let json =
-        render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() });
+        render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() })
+            .unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["projectRoot"], "/proj");
     assert_eq!(parsed["tsconfig"], "tsconfig.build.json");
     assert_eq!(parsed["tsconfigExtends"], serde_json::json!(["tsconfig.base.json"]));
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 5);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 6);
+    assert_eq!(parsed["settings"][5]["setting"], "exclude");
     assert_eq!(parsed["entries"][1]["skipped"], true);
     assert_eq!(parsed["matchedFiles"], 1);
     assert!(parsed.get("fileQuery").is_none());
 
     let toon =
-        render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() });
-    assert!(toon.contains("settings[5]{setting,value,source}:"));
+        render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() })
+            .unwrap();
+    assert!(toon.contains("settings[6]{setting,value,source}:"));
     assert!(toon.contains("type_format,declaration,default"));
+    assert!(toon.contains("exclude,src/secret.ts,default"));
     assert!(!toon.contains("included:"));
 
     let plan_plain_ts = sample_plan(Some(("tsconfig.json", &[])), false);
-    let plain_text = render_explain(&plan_plain_ts, None, RenderOptions::default());
+    let plain_text = render_explain(&plan_plain_ts, None, RenderOptions::default()).unwrap();
     assert!(plain_text.contains("tsconfig: tsconfig.json\n"));
     assert!(plain_text.contains("files: 1 matched, 0 excluded\n"));
 
     let plan_no_ts = sample_plan(None, false);
-    let no_ts_text = render_explain(&plan_no_ts, None, RenderOptions::default());
+    let no_ts_text = render_explain(&plan_no_ts, None, RenderOptions::default()).unwrap();
     assert!(no_ts_text.contains("tsconfig: none\n"));
     let no_ts_json =
-        render_explain(&plan_no_ts, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() });
+        render_explain(&plan_no_ts, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() })
+            .unwrap();
     let no_ts_parsed: serde_json::Value = serde_json::from_str(&no_ts_json).unwrap();
     assert!(no_ts_parsed["tsconfig"].is_null());
 }
 
 #[test]
-fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
+fn render_explain_single_file_queries_cover_included_excluded_diagnostics_and_outside() {
     let plan = sample_plan(Some(("tsconfig.json", &[])), true);
 
     for query in [
@@ -576,32 +627,39 @@ fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
         Utf8Path::new("src/sub/../a.ts"),
         Utf8Path::new("/proj/src/a.ts"),
     ] {
-        let text = render_explain(&plan, Some(query), RenderOptions::default());
-        assert_eq!(text, "file: src/a.ts\nstatus: included in entry `index` -> src/index.ts\n");
+        let text = render_explain(&plan, Some(query), RenderOptions::default()).unwrap();
+        assert_eq!(
+            text,
+            "file: src/a.ts\nstatus: included in entry `index` -> src/index.ts\nwarn src/a.ts: imports its own barrel\n"
+        );
     }
 
     let inc_json = render_explain(
         &plan,
         Some(Utf8Path::new("src/a.ts")),
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let inc_parsed: serde_json::Value = serde_json::from_str(&inc_json).unwrap();
     assert_eq!(inc_parsed["fileQuery"]["path"], "src/a.ts");
     assert_eq!(inc_parsed["fileQuery"]["included"], true);
     assert_eq!(inc_parsed["fileQuery"]["entry"], "index");
     assert_eq!(inc_parsed["fileQuery"]["barrel"], "src/index.ts");
+    assert_eq!(inc_parsed["fileQuery"]["diagnostics"][0]["code"], "cycle.barrel-self-import");
     assert!(inc_parsed["fileQuery"].get("excludedBy").is_none());
 
     let inc_toon = render_explain(
         &plan,
         Some(Utf8Path::new("src/a.ts")),
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(inc_toon.contains("path: src/a.ts"));
     assert!(inc_toon.contains("included: true"));
     assert!(inc_toon.contains("entry: index"));
+    assert!(inc_toon.contains("diagnostics[1]{level,code,file,message}:"));
 
-    let exc_text = render_explain(&plan, Some(Utf8Path::new("src/a.test.ts")), RenderOptions::default());
+    let exc_text = render_explain(&plan, Some(Utf8Path::new("src/a.test.ts")), RenderOptions::default()).unwrap();
     assert_eq!(
         exc_text,
         "file: src/a.test.ts\nstatus: excluded (default floor (test/story/spec/.d.ts))\ndetail: matches *.test.ts\n"
@@ -611,7 +669,8 @@ fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
         &plan,
         Some(Utf8Path::new("src/a.test.ts")),
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let exc_parsed: serde_json::Value = serde_json::from_str(&exc_json).unwrap();
     assert_eq!(exc_parsed["fileQuery"]["included"], false);
     assert_eq!(exc_parsed["fileQuery"]["excludedBy"], "default floor (test/story/spec/.d.ts)");
@@ -621,21 +680,23 @@ fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
         &plan,
         Some(Utf8Path::new("src/a.test.ts")),
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(exc_toon.contains("included: false"));
     assert!(exc_toon.contains("excludedBy: default floor (test/story/spec/.d.ts)"));
 
-    let exc_no_detail = render_explain(&plan, Some(Utf8Path::new("src/secret.ts")), RenderOptions::default());
+    let exc_no_detail = render_explain(&plan, Some(Utf8Path::new("src/secret.ts")), RenderOptions::default()).unwrap();
     assert_eq!(exc_no_detail, "file: src/secret.ts\nstatus: excluded (firkin.toml exclude)\n");
 
-    let outside_text = render_explain(&plan, Some(Utf8Path::new("README.md")), RenderOptions::default());
+    let outside_text = render_explain(&plan, Some(Utf8Path::new("README.md")), RenderOptions::default()).unwrap();
     assert_eq!(outside_text, "file: README.md\nstatus: excluded (outside all entry territories)\n");
 
     let outside_abs_json = render_explain(
         &plan,
         Some(Utf8Path::new("/elsewhere/foo.ts")),
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let outside_parsed: serde_json::Value = serde_json::from_str(&outside_abs_json).unwrap();
     assert_eq!(outside_parsed["fileQuery"]["path"], "/elsewhere/foo.ts");
     assert_eq!(outside_parsed["fileQuery"]["included"], false);
@@ -645,20 +706,21 @@ fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
         &plan,
         Some(Utf8Path::new("README.md")),
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(outside_toon.contains("excludedBy: outside all entry territories"));
 }
 
 #[test]
 fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats() {
     let base = Utf8PathBuf::from("/ws");
-    let gen_empty = render_generate(&base, &[], &[], &RunStats::default(), RenderOptions::default());
+    let gen_empty = render_generate(&base, &[], &[], &RunStats::default(), RenderOptions::default()).unwrap();
     assert_eq!(gen_empty, "summary: 0 written, 0 unchanged, 0 files skipped\n");
 
-    let ver_empty = render_verify(&base, &[], &[], &RunStats::default(), RenderOptions::default());
+    let ver_empty = render_verify(&base, &[], &[], &RunStats::default(), RenderOptions::default()).unwrap();
     assert_eq!(ver_empty, "summary: 0 barrels checked, 0 stale\n");
 
-    let empty_ws_explain = render_explain_workspace(&base, &[], &[], RenderOptions::default());
+    let empty_ws_explain = render_explain_workspace(&base, &[], &[], RenderOptions::default()).unwrap();
     assert_eq!(empty_ws_explain, "workspace: 0 projects discovered\n");
 
     let plan = sample_plan(Some(("tsconfig.json", &[])), true);
@@ -674,7 +736,8 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
         std::slice::from_ref(&plan),
         std::slice::from_ref(&err_diag),
         RenderOptions::default(),
-    );
+    )
+    .unwrap();
     assert!(text.contains("project: /proj"));
     assert!(text.contains("error packages/broken: bad tsconfig"));
 
@@ -683,7 +746,8 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
         &[plan.clone(), plan.clone()],
         &[],
         RenderOptions { format: RenderFormat::Text, verbose: false, quiet: false, limit: 1 },
-    );
+    )
+    .unwrap();
     assert!(truncated_ws_explain.contains("help: showing 1 of 2 projects; pass --limit 2"));
 
     let json = render_explain_workspace(
@@ -691,7 +755,8 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
         std::slice::from_ref(&plan),
         std::slice::from_ref(&err_diag),
         RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["workspaceRoot"], "/ws");
     assert_eq!(parsed["projects"].as_array().unwrap().len(), 1);
@@ -702,7 +767,8 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
         &[plan],
         &[err_diag],
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
-    );
+    )
+    .unwrap();
     assert!(toon.contains("projects[1]{project,tsconfig,entries,matched,excluded}:"));
     assert!(toon.contains("diagnostics[1]{level,code,file,message}:"));
 }

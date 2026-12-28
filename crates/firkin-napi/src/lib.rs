@@ -1,24 +1,20 @@
 //! Panic-contained NAPI-RS v3 bindings for `firkin`.
 //!
-//! All JavaScript entry points convert [`NapiOptions`] through a single [`TryFrom`] validation
-//! boundary, execute against a shared process-lifetime [`Session`], and map results onto explicit
-//! camelCase wire types.
+//! All JavaScript entry points convert [`NapiOptions`] directly into in-memory [`ProjectOverrides`],
+//! execute against a shared process-lifetime [`Session`] with per-run telemetry deltas, and project
+//! results through [`firkin::report`] onto explicit camelCase wire types.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::sync::LazyLock;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::Session;
-use firkin::config::{
-    CliOverrides, EntriesToml, FirkinToml, load_explicit_firkin_toml, load_firkin_toml, load_workspace_defaults,
-};
+use firkin::config::{EntryOverride, ProjectOverrides, load_workspace_defaults};
 use firkin::error::FirkinError;
-use firkin::file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, rel_display, resolve_path};
-use firkin::session::{aggregate_excluded_counts, explain_file_decision};
+use firkin::file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, resolve_path};
+use firkin::report::{ExplainReport, GenerateReport, ReportDiagnostic, VerifyReport};
 use firkin::types::{
-    CyclePolicy, DepthMode, Diagnostic, EntryGenerateResult, EntryVerifyResult, ProjectPlan, Provenanced, RunStats,
-    SpecifierExtension, TypeFormat, ValueSource,
+    CyclePolicy, DepthMode, EntriesMode, OverrideSource, ProjectPlan, RunStats, SpecifierExtension, TypeFormat,
 };
 use firkin::workspace::find_workspace_root;
 use napi::{Error as NapiError, Result as NapiResult, Status};
@@ -78,6 +74,8 @@ mod ffi {
         pub force: Option<bool>,
         /// Whether this project is enabled (`false` skips generation and verification).
         pub enabled: Option<bool>,
+        /// Include auto-detected setting diagnostics (`derived.*`) in returned diagnostics.
+        pub verbose: Option<bool>,
         /// Project-relative glob patterns excluded from scanning.
         pub exclude: Option<Vec<String>>,
         /// Entry names skipped during generation while preserving peer boundaries.
@@ -109,17 +107,17 @@ mod ffi {
         pub fields: Option<BTreeMap<String, String>>,
     }
 
-    /// Session telemetry counters returned with [`NapiGenerateResult`] and [`NapiVerifyResult`].
+    /// Per-run telemetry counters returned with [`NapiGenerateResult`] and [`NapiVerifyResult`].
     #[napi(object)]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct NapiRunStats {
-        /// Total candidate files examined.
+        /// Candidate files examined during this call.
         pub files_scanned: u32,
-        /// Total files freshly parsed with OXC.
+        /// Files freshly parsed with OXC during this call.
         pub files_parsed: u32,
-        /// Parse cache hits across the session.
+        /// Parse cache hits during this call.
         pub cache_hits: u32,
-        /// Distinct `tsconfig.json` resolvers created.
+        /// Distinct `tsconfig.json` resolvers created during this call.
         pub resolvers_created: u32,
     }
 
@@ -153,7 +151,7 @@ mod ffi {
         pub skipped_files: BTreeMap<String, u32>,
         /// All deterministically sorted project and entry diagnostics.
         pub diagnostics: Vec<NapiDiagnostic>,
-        /// Cumulative session telemetry counters.
+        /// Per-run telemetry counters.
         pub stats: NapiRunStats,
     }
 
@@ -189,7 +187,7 @@ mod ffi {
         pub stale: u32,
         /// All deterministically sorted project and entry diagnostics.
         pub diagnostics: Vec<NapiDiagnostic>,
-        /// Cumulative session telemetry counters.
+        /// Per-run telemetry counters.
         pub stats: NapiRunStats,
     }
 
@@ -235,6 +233,8 @@ mod ffi {
         pub excluded_by: Option<String>,
         /// Additional exclusion detail such as the matching glob or peer entry name.
         pub detail: Option<String>,
+        /// Diagnostics associated with this file, omitted when empty.
+        pub diagnostics: Option<Vec<NapiDiagnostic>>,
     }
 
     /// Structured explanation returned by [`explain`].
@@ -349,41 +349,12 @@ pub use ffi::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ParsedEntryOverride {
-    pub(crate) depth: Option<DepthMode>,
-    pub(crate) exclude_dirs: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WorkspaceEntriesMode {
-    Config,
-    PackageJson,
-}
-
-impl WorkspaceEntriesMode {
-    fn parse(value: &str) -> Result<Self, FirkinError> {
-        match value {
-            "config" => Ok(Self::Config),
-            "package-json" => Ok(Self::PackageJson),
-            _ => Err(FirkinError::InvalidConfigValue {
-                key: "workspace.entries".to_owned(),
-                value: value.to_owned(),
-                expected: "config, package-json",
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedOptions {
     pub(crate) cwd: Utf8PathBuf,
     pub(crate) explicit_config: Option<Utf8PathBuf>,
-    pub(crate) cli: CliOverrides,
+    pub(crate) overrides: ProjectOverrides,
     pub(crate) force: bool,
-    pub(crate) enabled: Option<bool>,
-    pub(crate) exclude: Option<Vec<String>>,
-    pub(crate) entry: BTreeMap<String, ParsedEntryOverride>,
-    pub(crate) workspace_entries: Option<WorkspaceEntriesMode>,
+    pub(crate) verbose: bool,
 }
 
 impl TryFrom<&NapiOptions> for ParsedOptions {
@@ -433,32 +404,34 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
     let fallback_entries = parse_entries_map("defaultEntries", options.default_entries.as_ref())?;
     let entry = parse_entry_overrides(options.entry.as_ref())?;
 
-    let workspace_entries = match options.workspace.as_ref().and_then(|ws| ws.entries.as_deref()) {
-        Some(raw) => Some(WorkspaceEntriesMode::parse(raw)?),
+    let entries_mode = match options.workspace.as_ref().and_then(|ws| ws.entries.as_deref()) {
+        Some(raw) => Some(EntriesMode::parse_for_key("workspace.entries", raw)?),
         None => None,
     };
 
-    let cli = CliOverrides {
+    let overrides = ProjectOverrides {
+        source: OverrideSource::Programmatic,
         tsconfig: options.tsconfig.clone(),
         type_format,
         strip_internal: options.strip_internal,
         specifier_extension,
         cycles,
         header: options.header,
+        exclude: options.exclude.clone(),
+        entries_mode,
+        enabled: options.enabled,
         entries,
         fallback_entries,
+        entry,
         skip: options.skip.clone().unwrap_or_default(),
     };
 
     Ok(ParsedOptions {
         cwd,
         explicit_config,
-        cli,
+        overrides,
         force: options.force.unwrap_or(false),
-        enabled: options.enabled,
-        exclude: options.exclude.clone(),
-        entry,
-        workspace_entries,
+        verbose: options.verbose.unwrap_or(false),
     })
 }
 
@@ -493,7 +466,7 @@ fn parse_entries_map(
 
 fn parse_entry_overrides(
     raw: Option<&HashMap<String, NapiEntryOverride>>,
-) -> Result<BTreeMap<String, ParsedEntryOverride>, FirkinError> {
+) -> Result<BTreeMap<String, EntryOverride>, FirkinError> {
     let Some(map) = raw else {
         return Ok(BTreeMap::new());
     };
@@ -509,22 +482,9 @@ fn parse_entry_overrides(
             });
         }
         let depth = override_cfg.depth.as_deref().map(DepthMode::parse).transpose()?;
-        parsed.insert(name.clone(), ParsedEntryOverride { depth, exclude_dirs: override_cfg.exclude_dirs.clone() });
+        parsed.insert(name.clone(), EntryOverride { depth, exclude_dirs: override_cfg.exclude_dirs.clone() });
     }
     Ok(parsed)
-}
-
-fn is_project_enabled(parsed: &ParsedOptions) -> Result<bool, FirkinError> {
-    if let Some(enabled) = parsed.enabled {
-        return Ok(enabled);
-    }
-    let project_root = canonicalize_best_effort(&parsed.cwd);
-    let toml = if let Some(explicit) = &parsed.explicit_config {
-        Some(load_explicit_firkin_toml(explicit)?)
-    } else {
-        load_firkin_toml(&project_root.join("firkin.toml"))?
-    };
-    Ok(toml.and_then(|cfg| cfg.enabled).unwrap_or(true))
 }
 
 pub(crate) fn generate_with_session(
@@ -533,44 +493,27 @@ pub(crate) fn generate_with_session(
 ) -> NapiResult<NapiGenerateResult> {
     let default_options = NapiOptions::default();
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
-
-    if !is_project_enabled(&parsed).map_err(|err| firkin_err_to_napi(&err))? {
-        return Ok(NapiGenerateResult {
-            entries: Vec::new(),
-            written: 0,
-            unchanged: 0,
-            skipped_files: BTreeMap::new(),
-            diagnostics: Vec::new(),
-            stats: convert_stats(&session.stats()),
-        });
-    }
+    let baseline = session.stats();
 
     let plan = plan_with_options(session, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
     let entries = session.generate_project(&plan, parsed.force).map_err(|err| firkin_err_to_napi(&err))?;
-    let stats = session.stats();
+    let stats = session.stats_since(&baseline);
 
-    Ok(build_generate_result(&plan.project_root, &entries, &plan.diagnostics, &stats))
+    let report = GenerateReport::from_results(&plan.project_root, &entries, &plan.diagnostics, &stats, parsed.verbose);
+    Ok(convert_generate_report(&report))
 }
 
 pub(crate) fn verify_with_session(session: &Session, options: Option<&NapiOptions>) -> NapiResult<NapiVerifyResult> {
     let default_options = NapiOptions::default();
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
-
-    if !is_project_enabled(&parsed).map_err(|err| firkin_err_to_napi(&err))? {
-        return Ok(NapiVerifyResult {
-            in_sync: true,
-            entries: Vec::new(),
-            stale: 0,
-            diagnostics: Vec::new(),
-            stats: convert_stats(&session.stats()),
-        });
-    }
+    let baseline = session.stats();
 
     let plan = plan_with_options(session, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
     let entries = session.verify_project(&plan).map_err(|err| firkin_err_to_napi(&err))?;
-    let stats = session.stats();
+    let stats = session.stats_since(&baseline);
 
-    Ok(build_verify_result(&plan.project_root, &entries, &plan.diagnostics, &stats))
+    let report = VerifyReport::from_results(&plan.project_root, &entries, &plan.diagnostics, &stats, parsed.verbose);
+    Ok(convert_verify_report(&report))
 }
 
 pub(crate) fn explain_with_session(
@@ -581,8 +524,8 @@ pub(crate) fn explain_with_session(
     let default_options = NapiOptions::default();
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
     let plan = plan_with_options(session, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
-    let query = file_path.map(Utf8Path::new);
-    Ok(build_explain_result(&plan, query))
+    let report = ExplainReport::from_plan(&plan, file_path.map(Utf8Path::new), parsed.verbose);
+    Ok(convert_explain_report(&report))
 }
 
 fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<ProjectPlan, FirkinError> {
@@ -591,256 +534,101 @@ fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<Projec
         find_workspace_root(&project_root).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
     let ws_defaults_ref = ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
 
-    let needs_config_overlay =
-        parsed.exclude.is_some() || !parsed.entry.is_empty() || parsed.workspace_entries.is_some();
-
-    if !needs_config_overlay {
-        return session.plan_project(&project_root, ws_defaults_ref, parsed.explicit_config.as_deref(), &parsed.cli);
-    }
-
-    let (original_config_path, existing) = if let Some(explicit) = &parsed.explicit_config {
-        (explicit.clone(), Some(load_explicit_firkin_toml(explicit)?))
-    } else {
-        let default_path = project_root.join("firkin.toml");
-        let loaded = load_firkin_toml(&default_path)?;
-        (default_path, loaded)
-    };
-    let mut merged: FirkinToml = existing.clone().unwrap_or_default();
-
-    if let Some(exclude) = &parsed.exclude {
-        merged.exclude = Some(exclude.clone());
-    }
-
-    for (name, override_cfg) in &parsed.entry {
-        let entry_toml = merged.entry.entry(name.clone()).or_default();
-        if let Some(depth) = override_cfg.depth {
-            entry_toml.depth = Some(depth.to_string());
-        }
-        if let Some(exclude_dirs) = &override_cfg.exclude_dirs {
-            entry_toml.exclude_dirs = Some(exclude_dirs.clone());
-        }
-    }
-
-    match parsed.workspace_entries {
-        Some(WorkspaceEntriesMode::PackageJson) => {
-            merged.entries = Some(EntriesToml::Mode("package-json".to_owned()));
-        }
-        Some(WorkspaceEntriesMode::Config) => {
-            if !matches!(merged.entries, Some(EntriesToml::Map(_))) {
-                merged.entries = Some(EntriesToml::Mode("config".to_owned()));
-            }
-            if let Some(ws) = &mut merged.workspace {
-                ws.entries = Some("config".to_owned());
-            }
-        }
-        None => {}
-    }
-
-    let serialized = toml::to_string(&merged)
-        .map_err(|err| FirkinError::InvalidConfig { path: original_config_path.clone(), detail: err.to_string() })?;
-
-    let mut temp_file = tempfile::Builder::new()
-        .prefix("firkin-napi-")
-        .suffix(".toml")
-        .tempfile()
-        .map_err(|err| FileIoError::new(FileIoOp::CreateTemp, &project_root, err))?;
-    temp_file
-        .write_all(serialized.as_bytes())
-        .map_err(|err| FileIoError::new(FileIoOp::Write, &original_config_path, err))?;
-    temp_file.flush().map_err(|err| FileIoError::new(FileIoOp::Write, &original_config_path, err))?;
-
-    let temp_path = into_utf8_path(temp_file.path().to_path_buf())?;
-    let mut plan = session.plan_project(&parsed.cwd, ws_defaults_ref, Some(&temp_path), &parsed.cli)?;
-
-    let replacement_source =
-        if existing.is_some() { ValueSource::ProjectConfig(original_config_path) } else { ValueSource::CliFlag };
-    rewrite_temp_provenance(&mut plan, &temp_path, &replacement_source);
-
-    Ok(plan)
+    session.plan_project(&project_root, ws_defaults_ref, parsed.explicit_config.as_deref(), &parsed.overrides)
 }
 
-fn rewrite_temp_provenance(plan: &mut ProjectPlan, temp_path: &Utf8Path, replacement: &ValueSource) {
-    rewrite_provenanced_source(&mut plan.settings.type_format, temp_path, replacement);
-    rewrite_provenanced_source(&mut plan.settings.strip_internal, temp_path, replacement);
-    rewrite_provenanced_source(&mut plan.settings.specifier_extension, temp_path, replacement);
-    rewrite_provenanced_source(&mut plan.settings.cycles, temp_path, replacement);
-    rewrite_provenanced_source(&mut plan.settings.header, temp_path, replacement);
-    rewrite_provenanced_source(&mut plan.settings.exclude, temp_path, replacement);
-    rewrite_provenanced_source(&mut plan.settings.entries, temp_path, replacement);
-}
-
-fn rewrite_provenanced_source<T>(provenanced: &mut Provenanced<T>, temp_path: &Utf8Path, replacement: &ValueSource) {
-    if let ValueSource::ProjectConfig(path) = &provenanced.source
-        && path == temp_path
-    {
-        provenanced.source = replacement.clone();
-    }
-}
-
-fn build_generate_result(
-    base_dir: &Utf8Path,
-    entries: &[EntryGenerateResult],
-    project_diagnostics: &[Diagnostic],
-    stats: &RunStats,
-) -> NapiGenerateResult {
-    let written = entries.iter().filter(|entry| entry.changed).count();
-    let unchanged = entries.len().saturating_sub(written);
-
-    let mut skipped_files = BTreeMap::new();
-    for entry in entries {
-        for (reason, count) in &entry.excluded_counts {
-            let total = skipped_files.entry(reason.to_string()).or_insert(0usize);
-            *total = total.saturating_add(*count);
-        }
-    }
-
-    let mut all_diagnostics: Vec<Diagnostic> = project_diagnostics.to_vec();
-    for entry in entries {
-        all_diagnostics.extend(entry.diagnostics.iter().cloned());
-    }
-    Diagnostic::sort_deterministic(&mut all_diagnostics);
-
+fn convert_generate_report(report: &GenerateReport) -> NapiGenerateResult {
     NapiGenerateResult {
-        entries: entries
+        entries: report
+            .entries
             .iter()
             .map(|entry| NapiGenerateEntryResult {
                 name: entry.name.clone(),
-                file: rel_display(&entry.file, base_dir),
+                file: entry.file.clone(),
                 changed: entry.changed,
                 export_count: to_u32(entry.export_count),
-                diagnostics: convert_visible_diagnostics(&entry.diagnostics, base_dir),
+                diagnostics: entry.diagnostics.iter().map(convert_diagnostic).collect(),
             })
             .collect(),
-        written: to_u32(written),
-        unchanged: to_u32(unchanged),
-        skipped_files: skipped_files.into_iter().map(|(k, v)| (k, to_u32(v))).collect(),
-        diagnostics: convert_visible_diagnostics(&all_diagnostics, base_dir),
-        stats: convert_stats(stats),
+        written: to_u32(report.written),
+        unchanged: to_u32(report.unchanged),
+        skipped_files: report.skipped_files.iter().map(|(k, v)| (k.clone(), to_u32(*v))).collect(),
+        diagnostics: report.diagnostics.iter().map(convert_diagnostic).collect(),
+        stats: convert_stats(&report.stats),
     }
 }
 
-fn build_verify_result(
-    base_dir: &Utf8Path,
-    entries: &[EntryVerifyResult],
-    project_diagnostics: &[Diagnostic],
-    stats: &RunStats,
-) -> NapiVerifyResult {
-    let stale = entries.iter().filter(|entry| !entry.in_sync).count();
-
-    let mut all_diagnostics: Vec<Diagnostic> = project_diagnostics.to_vec();
-    for entry in entries {
-        all_diagnostics.extend(entry.diagnostics.iter().cloned());
-    }
-    Diagnostic::sort_deterministic(&mut all_diagnostics);
-
+fn convert_verify_report(report: &VerifyReport) -> NapiVerifyResult {
     NapiVerifyResult {
-        in_sync: stale == 0,
-        entries: entries
+        in_sync: report.in_sync,
+        entries: report
+            .entries
             .iter()
             .map(|entry| NapiVerifyEntryResult {
                 name: entry.name.clone(),
-                file: rel_display(&entry.file, base_dir),
+                file: entry.file.clone(),
                 in_sync: entry.in_sync,
                 diff: entry.diff.clone(),
                 missing_exports: entry.missing_exports.clone(),
                 extra_exports: entry.extra_exports.clone(),
-                diagnostics: convert_visible_diagnostics(&entry.diagnostics, base_dir),
+                diagnostics: entry.diagnostics.iter().map(convert_diagnostic).collect(),
             })
             .collect(),
-        stale: to_u32(stale),
-        diagnostics: convert_visible_diagnostics(&all_diagnostics, base_dir),
-        stats: convert_stats(stats),
+        stale: to_u32(report.stale),
+        diagnostics: report.diagnostics.iter().map(convert_diagnostic).collect(),
+        stats: convert_stats(&report.stats),
     }
 }
 
-fn build_explain_result(plan: &ProjectPlan, query_path: Option<&Utf8Path>) -> NapiExplainResult {
-    let base = &plan.project_root;
-    let settings = vec![
-        NapiExplainSetting {
-            setting: "type_format".to_owned(),
-            value: plan.settings.type_format.value.to_string(),
-            source: plan.settings.type_format.source.to_string(),
-        },
-        NapiExplainSetting {
-            setting: "strip_internal".to_owned(),
-            value: plan.settings.strip_internal.value.to_string(),
-            source: plan.settings.strip_internal.source.to_string(),
-        },
-        NapiExplainSetting {
-            setting: "specifier_extension".to_owned(),
-            value: plan.settings.specifier_extension.value.to_string(),
-            source: plan.settings.specifier_extension.source.to_string(),
-        },
-        NapiExplainSetting {
-            setting: "cycles".to_owned(),
-            value: plan.settings.cycles.value.to_string(),
-            source: plan.settings.cycles.source.to_string(),
-        },
-        NapiExplainSetting {
-            setting: "header".to_owned(),
-            value: plan.settings.header.value.to_string(),
-            source: plan.settings.header.source.to_string(),
-        },
-    ];
-
-    let matched_files: usize = plan.entries.iter().map(|entry| entry.matched_files.len()).sum();
-    let excluded_files: BTreeMap<String, u32> = aggregate_excluded_counts(plan)
-        .into_iter()
-        .map(|(reason, count)| (reason.to_string(), to_u32(count)))
-        .collect();
-
+fn convert_explain_report(report: &ExplainReport) -> NapiExplainResult {
     NapiExplainResult {
-        project_root: plan.project_root.to_string(),
-        tsconfig: plan.settings.tsconfig_path.as_deref().map(|path| rel_display(path, base)),
-        tsconfig_extends: plan.settings.tsconfig_extends.iter().map(|path| rel_display(path, base)).collect(),
-        settings,
-        entries: plan
+        project_root: report.project_root.clone(),
+        tsconfig: report.tsconfig.clone(),
+        tsconfig_extends: report.tsconfig_extends.clone(),
+        settings: report
             .settings
+            .iter()
+            .map(|s| NapiExplainSetting {
+                setting: s.setting.clone(),
+                value: s.value.clone(),
+                source: s.source.clone(),
+            })
+            .collect(),
+        entries: report
             .entries
-            .value
             .iter()
             .map(|entry| NapiExplainEntry {
                 name: entry.name.clone(),
-                output: rel_display(&entry.output_path, base),
+                output: entry.output.clone(),
                 depth: entry.depth.to_string(),
                 skipped: entry.skipped,
             })
             .collect(),
-        matched_files: to_u32(matched_files),
-        excluded_files,
-        file_query: query_path.map(|query| explain_single_file(plan, query)),
+        matched_files: to_u32(report.matched_files),
+        excluded_files: report.excluded_files.iter().map(|(k, v)| (k.clone(), to_u32(*v))).collect(),
+        file_query: report.file_query.as_ref().map(|fq| {
+            let diagnostics: Vec<NapiDiagnostic> = fq.file_diagnostics.iter().map(convert_diagnostic).collect();
+            NapiFileExplain {
+                path: fq.path.clone(),
+                included: fq.included,
+                entry: fq.entry.clone(),
+                barrel: fq.barrel.clone(),
+                excluded_by: fq.excluded_by.clone(),
+                detail: fq.detail.clone(),
+                diagnostics: (!diagnostics.is_empty()).then_some(diagnostics),
+            }
+        }),
     }
 }
 
-fn explain_single_file(plan: &ProjectPlan, query: &Utf8Path) -> NapiFileExplain {
-    let (decision, barrel) = explain_file_decision(plan, query);
-    let included = decision.entry.is_some();
-    NapiFileExplain {
-        path: decision.path.to_string(),
-        included,
-        entry: decision.entry,
-        barrel: barrel.map(|b| rel_display(&b, &plan.project_root)),
-        excluded_by: if included {
-            None
-        } else {
-            Some(decision.excluded_by.map_or_else(|| "outside all entry territories".to_owned(), |r| r.to_string()))
-        },
-        detail: decision.detail,
+fn convert_diagnostic(diag: &ReportDiagnostic) -> NapiDiagnostic {
+    NapiDiagnostic {
+        level: diag.level.to_string(),
+        code: diag.code.clone(),
+        message: diag.message.clone(),
+        file: diag.file.clone(),
+        fields: (!diag.fields.is_empty()).then(|| diag.fields.clone()),
     }
-}
-
-fn convert_visible_diagnostics(diagnostics: &[Diagnostic], base_dir: &Utf8Path) -> Vec<NapiDiagnostic> {
-    diagnostics
-        .iter()
-        .filter(|diag| !diag.is_derived_info())
-        .map(|diag| NapiDiagnostic {
-            level: diag.level.to_string(),
-            code: diag.code.clone(),
-            message: diag.message.clone(),
-            file: diag.file.as_deref().map(|path| rel_display(path, base_dir)),
-            fields: (!diag.fields.is_empty()).then(|| diag.fields.clone()),
-        })
-        .collect()
 }
 
 fn convert_stats(stats: &RunStats) -> NapiRunStats {
@@ -857,14 +645,8 @@ fn to_u32(value: usize) -> u32 {
 }
 
 fn firkin_err_to_napi(err: &FirkinError) -> NapiError {
-    let status = match err {
-        FirkinError::InvalidConfig { .. }
-        | FirkinError::UnknownConfigKey { .. }
-        | FirkinError::InvalidConfigValue { .. }
-        | FirkinError::EntryPathEscapesRoot { .. } => Status::InvalidArg,
-        _ => Status::GenericFailure,
-    };
-    NapiError::new(status, err.to_string())
+    let status = if err.is_config_or_usage_error() { Status::InvalidArg } else { Status::GenericFailure };
+    NapiError::new(status, format!("[{}] {err}", err.code()))
 }
 
 #[cfg(test)]

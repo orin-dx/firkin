@@ -45,13 +45,13 @@ exclude = ["**/*.mock.ts"]
 "#;
 
     let cfg = parse_firkin_toml(Utf8Path::new("firkin.toml"), content).unwrap();
-    assert_eq!(cfg.tsconfig.as_deref(), Some("tsconfig.build.json"));
-    assert_eq!(cfg.type_format.as_deref(), Some("modifier"));
-    assert_eq!(cfg.strip_internal, Some(true));
-    assert_eq!(cfg.specifier_extension.as_deref(), Some("js"));
-    assert_eq!(cfg.cycles.as_deref(), Some("error"));
-    assert_eq!(cfg.header, Some(false));
-    assert_eq!(cfg.exclude, Some(vec!["**/*.stories.*".to_owned(), "**/__fixtures__/**".to_owned(),]));
+    assert_eq!(cfg.common.tsconfig.as_deref(), Some("tsconfig.build.json"));
+    assert_eq!(cfg.common.type_format, Some(TypeFormat::Modifier));
+    assert_eq!(cfg.common.strip_internal, Some(true));
+    assert_eq!(cfg.common.specifier_extension, Some(SpecifierExtension::Js));
+    assert_eq!(cfg.common.cycles, Some(CyclePolicy::Error));
+    assert_eq!(cfg.common.header, Some(false));
+    assert_eq!(cfg.common.exclude, Some(vec!["**/*.stories.*".to_owned(), "**/__fixtures__/**".to_owned()]));
     assert_eq!(cfg.skip, Some(vec!["icons".to_owned()]));
     assert_eq!(cfg.enabled, Some(true));
 
@@ -61,13 +61,13 @@ exclude = ["**/*.mock.ts"]
     assert_eq!(entries.get("index").map(String::as_str), Some("src/index.ts"));
     assert_eq!(entries.get("icons/brands").map(String::as_str), Some("src/icons/brands/index.ts"));
 
-    assert_eq!(cfg.entry.get("index").and_then(|e| e.depth.as_deref()), Some("recursive"));
+    assert_eq!(cfg.entry.get("index").and_then(|e| e.depth), Some(DepthMode::Recursive));
     assert_eq!(cfg.entry.get("index").and_then(|e| e.exclude_dirs.as_ref()), Some(&vec!["internal".to_owned()]));
-    assert_eq!(cfg.entry.get("icons/brands").and_then(|e| e.depth.as_deref()), Some("directory-modules"));
+    assert_eq!(cfg.entry.get("icons/brands").and_then(|e| e.depth), Some(DepthMode::DirectoryModules));
 
     let defaults = cfg.defaults.unwrap();
-    assert_eq!(defaults.cycles.as_deref(), Some("warn"));
-    assert_eq!(defaults.header, Some(true));
+    assert_eq!(defaults.common.cycles, Some(CyclePolicy::Warn));
+    assert_eq!(defaults.common.header, Some(true));
 }
 
 #[test]
@@ -127,8 +127,11 @@ fn parse_rejects_invalid_enum_values() {
         ("type_format = \"inline\"\n", "type_format", "inline"),
         ("specifier_extension = \"mjs\"\n", "specifier_extension", "mjs"),
         ("cycles = \"ignore\"\n", "cycles", "ignore"),
+        ("entries = \"magic\"\n", "entries", "magic"),
+        ("[workspace]\nentries = \"magic\"\n", "workspace.entries", "magic"),
         ("[entry.index]\ndepth = \"flat\"\n", "depth", "flat"),
         ("[defaults]\ncycles = \"silent\"\n", "cycles", "silent"),
+        ("[defaults]\nentries = \"bogus\"\n", "defaults.entries", "bogus"),
     ];
 
     for (toml_str, expected_key, expected_value) in cases {
@@ -161,11 +164,11 @@ fn load_firkin_toml_handles_absent_and_present_files() {
 
     fs::write(&cfg_path, "header = false\n").unwrap();
     let loaded = load_firkin_toml(&cfg_path).unwrap().unwrap();
-    assert_eq!(loaded.header, Some(false));
+    assert_eq!(loaded.common.header, Some(false));
 }
 
 #[test]
-fn json_schema_string_emits_valid_draft_2020_12() {
+fn json_schema_string_emits_valid_draft_2020_12_with_typed_enums() {
     let raw = json_schema_string().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
@@ -187,10 +190,31 @@ fn json_schema_string_emits_valid_draft_2020_12() {
         "enabled",
         "entries",
         "entry",
+        "workspace",
         "defaults",
     ] {
         assert!(props.contains_key(key), "schema missing property `{key}`");
     }
+
+    let defs = parsed.get("$defs").and_then(serde_json::Value::as_object).unwrap();
+    let enum_values = |def_name: &str| -> Vec<&str> {
+        let def = defs.get(def_name).unwrap_or_else(|| panic!("missing $defs.{def_name}"));
+        if let Some(arr) = def.get("enum").and_then(serde_json::Value::as_array) {
+            arr.iter().filter_map(serde_json::Value::as_str).collect()
+        } else {
+            def.get("oneOf")
+                .and_then(serde_json::Value::as_array)
+                .unwrap_or_else(|| panic!("expected enum or oneOf on $defs.{def_name}"))
+                .iter()
+                .filter_map(|branch| branch.get("const").and_then(serde_json::Value::as_str))
+                .collect()
+        }
+    };
+    assert_eq!(enum_values("TypeFormat"), vec!["declaration", "modifier"]);
+    assert_eq!(enum_values("SpecifierExtension"), vec!["auto", "none", "js", "ts"]);
+    assert_eq!(enum_values("CyclePolicy"), vec!["warn", "error", "off"]);
+    assert_eq!(enum_values("DepthMode"), vec!["recursive", "shallow", "directory-modules"]);
+    assert_eq!(enum_values("EntriesMode"), vec!["config", "package-json"]);
 }
 
 #[test]
@@ -290,11 +314,11 @@ fn read_package_json_parses_metadata_and_maps_exports() {
     assert_eq!(info.exports_entries.get("icons/brands"), Some(&root.join("src/icons/brands/index.ts")));
     assert_eq!(info.exports_entries.len(), 3);
 
-    assert_eq!(info.unmapped_exports, vec!["./*".to_owned(), "./dual".to_owned(), "./missing".to_owned(),]);
+    assert_eq!(info.unmapped_exports, vec!["./*".to_owned(), "./dual".to_owned(), "./missing".to_owned()]);
 }
 
 #[test]
-fn read_package_json_falls_back_to_module_and_main() {
+fn read_package_json_falls_back_to_module_main_types_and_typings() {
     let (_tmp, root) = temp_utf8_dir();
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -306,6 +330,35 @@ fn read_package_json_falls_back_to_module_and_main() {
     let info = read_package_json(&root, Some(Utf8Path::new("dist")), None).unwrap().unwrap();
     assert_eq!(info.exports_entries.get("index"), Some(&root.join("src/index.ts")));
     assert_eq!(info.unmapped_exports, Vec::<String>::new());
+
+    // Type-only package with top-level `types` fallback.
+    fs::write(root.join("src/types.ts"), "").unwrap();
+    fs::write(root.join("package.json"), r#"{ "name": "types-only", "types": "./dist/types.d.ts" }"#).unwrap();
+    let types_info = read_package_json(&root, Some(Utf8Path::new("dist")), None).unwrap().unwrap();
+    assert_eq!(types_info.exports_entries.get("index"), Some(&root.join("src/types.ts")));
+
+    // Legacy `typings` fallback.
+    fs::write(root.join("package.json"), r#"{ "name": "typings-only", "typings": "./dist/types.d.ts" }"#).unwrap();
+    let typings_info = read_package_json(&root, Some(Utf8Path::new("dist")), None).unwrap().unwrap();
+    assert_eq!(typings_info.exports_entries.get("index"), Some(&root.join("src/types.ts")));
+}
+
+#[test]
+fn read_nearest_package_type_walks_ancestors_and_stops_at_first_package_json() {
+    let (_tmp, root) = temp_utf8_dir();
+    let nested = root.join("packages/sub/deep");
+    fs::create_dir_all(&nested).unwrap();
+
+    fs::write(root.join("package.json"), r#"{ "type": "module" }"#).unwrap();
+    assert_eq!(read_nearest_package_type(&nested).as_deref(), Some("module"));
+
+    // An intervening package.json without `"type"` stops the walk (Node.js / tsc boundary).
+    fs::write(root.join("packages/package.json"), r#"{ "name": "cjs-boundary" }"#).unwrap();
+    assert_eq!(read_nearest_package_type(&nested), None);
+
+    // Explicit `"type": "commonjs"` at the nearer boundary returns `"commonjs"`.
+    fs::write(root.join("packages/sub/package.json"), r#"{ "type": "commonjs" }"#).unwrap();
+    assert_eq!(read_nearest_package_type(&nested).as_deref(), Some("commonjs"));
 }
 
 #[test]
@@ -315,7 +368,7 @@ fn resolve_project_settings_precedence_and_provenance() {
     let proj_path = Utf8Path::new("/repo/packages/ui/firkin.toml");
 
     // 1. Built-in defaults only.
-    let defaults_only = resolve_project_settings(root, None, None, None, None, &CliOverrides::default()).unwrap();
+    let defaults_only = resolve_project_settings(root, None, None, None, None, &ProjectOverrides::default()).unwrap();
     assert_eq!(defaults_only.type_format.value, TypeFormat::Declaration);
     assert_eq!(defaults_only.type_format.source, ValueSource::Default);
     assert!(!defaults_only.strip_internal.value);
@@ -334,17 +387,19 @@ fn resolve_project_settings_precedence_and_provenance() {
 
     // 2. Workspace defaults override built-in defaults.
     let ws_defaults = DefaultsToml {
-        tsconfig: None,
-        type_format: Some("modifier".to_owned()),
-        strip_internal: Some(true),
-        specifier_extension: Some("js".to_owned()),
-        cycles: Some("error".to_owned()),
-        header: Some(false),
-        exclude: Some(vec!["**/*.mock.ts".to_owned()]),
+        common: CommonSettingsToml {
+            tsconfig: None,
+            type_format: Some(TypeFormat::Modifier),
+            strip_internal: Some(true),
+            specifier_extension: Some(SpecifierExtension::Js),
+            cycles: Some(CyclePolicy::Error),
+            header: Some(false),
+            exclude: Some(vec!["**/*.mock.ts".to_owned()]),
+        },
         entries: None,
     };
     let with_ws =
-        resolve_project_settings(root, None, Some((ws_path, &ws_defaults)), None, None, &CliOverrides::default())
+        resolve_project_settings(root, None, Some((ws_path, &ws_defaults)), None, None, &ProjectOverrides::default())
             .unwrap();
     assert_eq!(with_ws.type_format.value, TypeFormat::Modifier);
     assert_eq!(with_ws.type_format.source, ValueSource::WorkspaceDefaults(ws_path.to_owned()));
@@ -356,9 +411,12 @@ fn resolve_project_settings_precedence_and_provenance() {
 
     // 3. Project firkin.toml overrides workspace defaults; lists replace instead of merging.
     let proj_toml = FirkinToml {
-        type_format: Some("declaration".to_owned()),
-        cycles: Some("off".to_owned()),
-        exclude: Some(vec!["**/local/**".to_owned()]),
+        common: CommonSettingsToml {
+            type_format: Some(TypeFormat::Declaration),
+            cycles: Some(CyclePolicy::Off),
+            exclude: Some(vec!["**/local/**".to_owned()]),
+            ..CommonSettingsToml::default()
+        },
         ..FirkinToml::default()
     };
     let with_proj = resolve_project_settings(
@@ -367,7 +425,7 @@ fn resolve_project_settings_precedence_and_provenance() {
         Some((ws_path, &ws_defaults)),
         None,
         None,
-        &CliOverrides::default(),
+        &ProjectOverrides::default(),
     )
     .unwrap();
     assert_eq!(with_proj.type_format.value, TypeFormat::Declaration);
@@ -380,14 +438,15 @@ fn resolve_project_settings_precedence_and_provenance() {
     assert!(with_proj.strip_internal.value);
     assert_eq!(with_proj.strip_internal.source, ValueSource::WorkspaceDefaults(ws_path.to_owned()));
 
-    // 4. CLI flags override everything.
-    let cli = CliOverrides {
+    // 4. CLI flags override everything with CliFlag provenance.
+    let cli = ProjectOverrides {
         type_format: Some(TypeFormat::Modifier),
         strip_internal: Some(false),
         specifier_extension: Some(SpecifierExtension::Ts),
         cycles: Some(CyclePolicy::Warn),
         header: Some(true),
-        ..CliOverrides::default()
+        exclude: Some(vec!["**/cli/**".to_owned()]),
+        ..ProjectOverrides::default()
     };
     let with_cli =
         resolve_project_settings(root, Some((proj_path, &proj_toml)), Some((ws_path, &ws_defaults)), None, None, &cli)
@@ -402,6 +461,26 @@ fn resolve_project_settings_precedence_and_provenance() {
     assert_eq!(with_cli.cycles.source, ValueSource::CliFlag);
     assert!(with_cli.header.value);
     assert_eq!(with_cli.header.source, ValueSource::CliFlag);
+    assert_eq!(with_cli.exclude.value, vec!["**/cli/**".to_owned()]);
+    assert_eq!(with_cli.exclude.source, ValueSource::CliFlag);
+
+    // 5. Programmatic overrides report ProgrammaticOverride provenance.
+    let programmatic = ProjectOverrides {
+        source: OverrideSource::Programmatic,
+        exclude: Some(vec!["**/napi/**".to_owned()]),
+        ..ProjectOverrides::default()
+    };
+    let with_programmatic = resolve_project_settings(
+        root,
+        Some((proj_path, &proj_toml)),
+        Some((ws_path, &ws_defaults)),
+        None,
+        None,
+        &programmatic,
+    )
+    .unwrap();
+    assert_eq!(with_programmatic.exclude.source, ValueSource::ProgrammaticOverride);
+    assert_eq!(with_programmatic.exclude.source.to_string(), "programmatic option");
 }
 
 #[test]
@@ -409,9 +488,8 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
     let root = Utf8Path::new("/repo/packages/ui");
     let proj_path = Utf8Path::new("/repo/packages/ui/firkin.toml");
 
-    // Package.json exports used when firkin.toml has no [entries].
     let mut pkg_entries = BTreeMap::new();
-    pkg_entries.insert("index".to_owned(), root.join("src/index.ts"));
+    pkg_entries.insert("index".to_owned(), root.join("src/from-pkg.ts"));
     let pkg = PackageJsonInfo {
         path: root.join("package.json"),
         name: Some("@scope/ui".to_owned()),
@@ -424,27 +502,41 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
 
     // By default, package.json exports are ignored so handwritten subpath modules stay safe.
     let default_entries =
-        resolve_project_settings(root, None, None, None, Some(&pkg), &CliOverrides::default()).unwrap();
+        resolve_project_settings(root, None, None, None, Some(&pkg), &ProjectOverrides::default()).unwrap();
     assert_eq!(default_entries.entries.source, ValueSource::Default);
     assert_eq!(default_entries.entries.value.len(), 1);
     assert_eq!(default_entries.entries.value[0].output_path, root.join("src/index.ts"));
 
     // Opting in via `entries = "package-json"` derives entries from package.json.
-    let pkg_opt_in =
-        FirkinToml { entries: Some(EntriesToml::Mode("package-json".to_owned())), ..FirkinToml::default() };
+    let pkg_opt_in = FirkinToml { entries: Some(EntriesToml::Mode(EntriesMode::PackageJson)), ..FirkinToml::default() };
     let from_pkg = resolve_project_settings(
         root,
         Some((proj_path, &pkg_opt_in)),
         None,
         None,
         Some(&pkg),
-        &CliOverrides::default(),
+        &ProjectOverrides::default(),
     )
     .unwrap();
     assert_eq!(from_pkg.entries.source, ValueSource::PackageJson(root.join("package.json")));
-    assert_eq!(from_pkg.entries.value.len(), 1);
+    assert_eq!(from_pkg.entries.value[0].output_path, root.join("src/from-pkg.ts"));
 
-    // Project [entries] + [entry.<name>] overrides + skip + CLI --entry & --skip.
+    // Explicit `[entries]` in firkin.toml MUST NOT be overwritten by programmatic `entries_mode = PackageJson`.
+    let mut explicit_entries = BTreeMap::new();
+    explicit_entries.insert("index".to_owned(), "src/from-toml.ts".to_owned());
+    let explicit_toml = FirkinToml { entries: Some(EntriesToml::Map(explicit_entries)), ..FirkinToml::default() };
+    let pkg_mode_override = ProjectOverrides {
+        source: OverrideSource::Programmatic,
+        entries_mode: Some(EntriesMode::PackageJson),
+        ..ProjectOverrides::default()
+    };
+    let explicit_wins =
+        resolve_project_settings(root, Some((proj_path, &explicit_toml)), None, None, Some(&pkg), &pkg_mode_override)
+            .unwrap();
+    assert_eq!(explicit_wins.entries.source, ValueSource::ProjectConfig(proj_path.to_owned()));
+    assert_eq!(explicit_wins.entries.value[0].output_path, root.join("src/from-toml.ts"));
+
+    // Project [entries] + [entry.<name>] overrides + in-memory entry overrides + skip + CLI --entry & --skip.
     let mut toml_entries = BTreeMap::new();
     toml_entries.insert("index".to_owned(), "src/index.ts".to_owned());
     toml_entries.insert("icons".to_owned(), "src/icons/index.ts".to_owned());
@@ -452,7 +544,7 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
     let mut entry_overrides = BTreeMap::new();
     entry_overrides.insert(
         "icons".to_owned(),
-        EntryOverrideToml { depth: Some("directory-modules".to_owned()), exclude_dirs: Some(vec!["raw".to_owned()]) },
+        EntryOverrideToml { depth: Some(DepthMode::DirectoryModules), exclude_dirs: Some(vec!["raw".to_owned()]) },
     );
 
     let proj_toml = FirkinToml {
@@ -464,7 +556,17 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
 
     let mut cli_entries = BTreeMap::new();
     cli_entries.insert("server".to_owned(), "src/server.ts".to_owned());
-    let cli = CliOverrides { entries: cli_entries, skip: vec!["server".to_owned()], ..CliOverrides::default() };
+    let mut mem_entry_overrides = BTreeMap::new();
+    mem_entry_overrides.insert(
+        "index".to_owned(),
+        EntryOverride { depth: Some(DepthMode::Shallow), exclude_dirs: Some(vec!["private".to_owned()]) },
+    );
+    let cli = ProjectOverrides {
+        entries: cli_entries,
+        entry: mem_entry_overrides,
+        skip: vec!["server".to_owned()],
+        ..ProjectOverrides::default()
+    };
 
     let settings = resolve_project_settings(root, Some((proj_path, &proj_toml)), None, None, Some(&pkg), &cli).unwrap();
 
@@ -481,13 +583,14 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
 
     let index = settings.entries.value.iter().find(|e| e.name == "index").unwrap();
     assert!(!index.skipped);
+    assert_eq!(index.depth, DepthMode::Shallow);
+    assert_eq!(index.exclude_dirs, vec!["private".to_owned()]);
     assert_eq!(index.peer_excluded_subtrees, vec![RelativePath::new("icons")]);
     assert_eq!(index.peer_output_paths, vec![root.join("src/server.ts")]);
 }
 
 #[test]
 fn firkin_toml_predicates_and_io_errors_and_closest_key_ranking() {
-    // is_workspace_only & has_project_entries
     let empty = FirkinToml::default();
     assert!(!empty.is_workspace_only());
     assert!(!empty.has_project_entries());
@@ -501,7 +604,7 @@ fn firkin_toml_predicates_and_io_errors_and_closest_key_ranking() {
 
     let ws_with_entries = FirkinToml {
         defaults: Some(DefaultsToml::default()),
-        entries: Some(EntriesToml::Mode("package-json".to_owned())),
+        entries: Some(EntriesToml::Mode(EntriesMode::PackageJson)),
         ..FirkinToml::default()
     };
     assert!(!ws_with_entries.is_workspace_only());
@@ -510,10 +613,9 @@ fn firkin_toml_predicates_and_io_errors_and_closest_key_ranking() {
     let empty_map_entries = FirkinToml { entries: Some(EntriesToml::Map(BTreeMap::new())), ..FirkinToml::default() };
     assert!(!empty_map_entries.has_project_entries());
 
-    let auto_entries = FirkinToml { entries: Some(EntriesToml::Mode("auto".to_owned())), ..FirkinToml::default() };
-    assert!(!auto_entries.has_project_entries());
+    let config_entries = FirkinToml { entries: Some(EntriesToml::Mode(EntriesMode::Config)), ..FirkinToml::default() };
+    assert!(!config_entries.has_project_entries());
 
-    // Non-NotFound I/O errors (passing a directory path) must propagate instead of returning Ok(None).
     let (_tmp, root) = temp_utf8_dir();
     let cfg_dir = root.join("firkin.toml");
     fs::create_dir(&cfg_dir).unwrap();
@@ -523,7 +625,6 @@ fn firkin_toml_predicates_and_io_errors_and_closest_key_ranking() {
     fs::create_dir(&pkg_dir).unwrap();
     assert!(matches!(read_package_json(&root, None, None), Err(FirkinError::Io(_))));
 
-    // Closest-key suggestion chooses the highest Jaro-Winkler score when multiple keys exceed threshold.
     assert_eq!(find_closest_key(concat!("entr", "ie"), TOP_LEVEL_KEYS), Some("entries"));
 }
 
@@ -539,6 +640,7 @@ fn read_package_json_side_effects_and_root_out_dir_edge_cases() {
         r#"{
   "name": "edge-pkg",
   "sideEffects": true,
+  "workspaces": false,
   "exports": {
     ".": "./index.js",
     "./direct": "./lib/direct.ts",
@@ -549,9 +651,9 @@ fn read_package_json_side_effects_and_root_out_dir_edge_cases() {
     )
     .unwrap();
 
-    // outDir == project_root (empty relative_dir) and rootDir == lib/ (non-empty relative_dir).
     let info = read_package_json(&root, Some(&root), Some(&root.join("lib"))).unwrap().unwrap();
     assert!(!info.side_effects_false);
+    assert!(!info.has_workspaces);
     assert_eq!(info.exports_entries.get("index"), Some(&root.join("lib/index.ts")));
     assert_eq!(info.exports_entries.get("direct"), Some(&root.join("lib/direct.ts")));
     assert_eq!(info.unmapped_exports, vec!["./abs".to_owned(), "./parent".to_owned()]);

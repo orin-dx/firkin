@@ -8,6 +8,7 @@ pub mod error;
 pub mod file_io;
 pub mod generator;
 pub mod output;
+pub mod report;
 pub mod scanner;
 pub mod session;
 pub mod tsconfig;

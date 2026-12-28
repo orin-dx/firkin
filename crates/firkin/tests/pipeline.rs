@@ -284,8 +284,10 @@ fn cli_schema_and_init_yes_work_end_to_end() {
 
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let cli =
-        firkin::cli::Cli { command: Some(firkin::cli::Command::Schema), common: default_common(Some(root.clone())) };
+    let cli = firkin::cli::Cli {
+        command: Some(firkin::cli::Command::Schema),
+        generate: firkin::cli::GenerateArgs::default(),
+    };
     let code = firkin::cli::execute(cli, &mut out, &mut err);
     assert_eq!(code, std::process::ExitCode::SUCCESS);
     let schema_json: serde_json::Value = serde_json::from_slice(&out).unwrap();
@@ -294,8 +296,8 @@ fn cli_schema_and_init_yes_work_end_to_end() {
     out.clear();
     err.clear();
     let init_cli = firkin::cli::Cli {
-        command: Some(firkin::cli::Command::Init { yes: true }),
-        common: default_common(Some(root.clone())),
+        command: Some(firkin::cli::Command::Init { yes: true, cwd: Some(root.clone()), force: false }),
+        generate: firkin::cli::GenerateArgs::default(),
     };
     let code = firkin::cli::execute(init_cli, &mut out, &mut err);
     assert_eq!(code, std::process::ExitCode::SUCCESS);
@@ -304,31 +306,6 @@ fn cli_schema_and_init_yes_work_end_to_end() {
     // Generated firkin.toml parses cleanly.
     let parsed = firkin::config::load_firkin_toml(&root.join("firkin.toml")).unwrap();
     assert!(parsed.is_some());
-}
-
-#[cfg(feature = "cli")]
-fn default_common(cwd: Option<Utf8PathBuf>) -> firkin::cli::CommonArgs {
-    firkin::cli::CommonArgs {
-        cwd,
-        workspace: false,
-        root: None,
-        config: None,
-        tsconfig: None,
-        entries: Vec::new(),
-        skip: Vec::new(),
-        type_format: None,
-        strip_internal: false,
-        no_strip_internal: false,
-        specifier_extension: None,
-        cycles: None,
-        header: false,
-        no_header: false,
-        force: false,
-        format: "text".to_owned(),
-        verbose: false,
-        quiet: false,
-        limit: 50,
-    }
 }
 
 #[test]

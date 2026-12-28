@@ -3,14 +3,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind, RemoveKind};
 use tempfile::TempDir;
 
 use super::*;
-use crate::file_io::canonicalize_utf8;
+use crate::config::ProjectOverrides;
+use crate::file_io::{atomic_write, canonicalize_utf8};
+use crate::session::{ExecutionTarget, TargetRequest, resolve_execution_target};
 
 fn tempdir_utf8() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -26,6 +28,49 @@ fn write_file(path: &Utf8Path, content: &str) {
     fs::write(path, content).unwrap();
 }
 
+fn single_target(root: &Utf8Path) -> ExecutionTarget {
+    ExecutionTarget::Single {
+        project_root: root.to_owned(),
+        workspace_root: None,
+        workspace_defaults: None,
+        explicit_config: None,
+    }
+}
+
+fn workspace_target(ws_root: &Utf8Path) -> ExecutionTarget {
+    resolve_execution_target(&TargetRequest {
+        cwd: ws_root,
+        workspace: true,
+        explicit_root: Some(ws_root),
+        explicit_config: None,
+        has_explicit_entries: false,
+    })
+    .unwrap()
+}
+
+fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if cond() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    cond()
+}
+
+fn recv_matching<T>(rx: &mpsc::Receiver<T>, timeout: Duration, mut pred: impl FnMut(&T) -> bool) -> T {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for matching watch cycle");
+        let item = rx.recv_timeout(remaining).expect("timed out receiving watch cycle");
+        if pred(&item) {
+            return item;
+        }
+    }
+}
+
 #[test]
 fn watch_options_default_debounce_and_force() {
     let opts = WatchOptions::default();
@@ -34,7 +79,7 @@ fn watch_options_default_debounce_and_force() {
 }
 
 #[test]
-fn is_relevant_change_blocks_self_barrel_outputs() {
+fn is_relevant_change_blocks_self_barrel_outputs_and_accepts_mts_cts() {
     let territories = vec![Utf8PathBuf::from("/proj/src")];
     let barrels = vec![Utf8PathBuf::from("/proj/src/index.ts"), Utf8PathBuf::from("/proj/src/server.ts")];
 
@@ -42,6 +87,8 @@ fn is_relevant_change_blocks_self_barrel_outputs() {
     assert!(!is_relevant_change(Utf8Path::new("/proj/src/./index.ts"), &territories, &barrels));
     assert!(!is_relevant_change(Utf8Path::new("/proj/src/server.ts"), &territories, &barrels));
     assert!(is_relevant_change(Utf8Path::new("/proj/src/button.ts"), &territories, &barrels));
+    assert!(is_relevant_change(Utf8Path::new("/proj/src/esm.mts"), &territories, &barrels));
+    assert!(is_relevant_change(Utf8Path::new("/proj/src/cjs.cts"), &territories, &barrels));
 }
 
 #[test]
@@ -51,7 +98,6 @@ fn is_relevant_change_uses_path_component_territory_boundaries() {
 
     assert!(is_relevant_change(Utf8Path::new("/proj/src/foo/a.ts"), &territories, &barrels));
     assert!(is_relevant_change(Utf8Path::new("/proj/src/foo/nested/b.tsx"), &territories, &barrels));
-    // Must not match sibling directory sharing a string prefix.
     assert!(!is_relevant_change(Utf8Path::new("/proj/src/foobar/a.ts"), &territories, &barrels));
     assert!(!is_relevant_change(Utf8Path::new("/proj/src/foo.ts"), &territories, &barrels));
     assert!(!is_relevant_change(Utf8Path::new("/proj/src/foo"), &territories, &barrels));
@@ -73,7 +119,6 @@ fn is_relevant_change_filters_default_deny_dirs() {
         assert!(!is_relevant_change(&pkg_path, &territories, &barrels), "expected {pkg_path} to be ignored");
     }
 
-    // A denied directory name above the territory root must not suppress files inside the territory.
     let build_parent_territories = vec![Utf8PathBuf::from("/tmp/build/myproj/src")];
     assert!(is_relevant_change(Utf8Path::new("/tmp/build/myproj/src/button.ts"), &build_parent_territories, &barrels));
 }
@@ -139,7 +184,32 @@ fn prune_recursive_dirs_removes_nested_paths_without_string_prefix_bugs() {
 }
 
 #[test]
-fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
+fn active_watches_diffs_and_emits_unwatch_for_removed_directories() {
+    let (_dir, root) = tempdir_utf8();
+    let dir_a = root.join("packages/a");
+    let dir_b = root.join("packages/b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    let mut watches = ActiveWatches::default();
+    let targets_both = WatchTargets { project_roots: vec![dir_a.clone(), dir_b.clone()], ..WatchTargets::default() };
+    let initial = watches.plan_update(&targets_both);
+    assert_eq!(initial.unwatch_ops.len(), 0);
+    assert_eq!(initial.watch_ops.len(), 2);
+    watches.commit(initial.next_state);
+
+    // Removing `dir_b` from targets emits an unwatch op for `dir_b` and zero watch_ops.
+    let targets_only_a = WatchTargets { project_roots: vec![dir_a], ..WatchTargets::default() };
+    let diff = watches.plan_update(&targets_only_a);
+    assert_eq!(diff.unwatch_ops.len(), 1);
+    assert_eq!(diff.unwatch_ops[0].as_path(), dir_b.as_std_path());
+    assert_eq!(diff.watch_ops.len(), 0);
+    watches.commit(diff.next_state);
+    assert_eq!(watches.recursive.len(), 1);
+}
+
+#[test]
+fn classify_event_scopes_tsconfig_invalidation_and_detects_rescan() {
     let targets = WatchTargets {
         project_roots: vec![Utf8PathBuf::from("/proj")],
         unplanned_roots: Vec::new(),
@@ -147,6 +217,8 @@ fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
         barrel_outputs: vec![Utf8PathBuf::from("/proj/src/index.ts")],
         config_files: Vec::new(),
         tsconfig_files: vec![Utf8PathBuf::from("/proj/tsconfig.json")],
+        workspace_markers: Vec::new(),
+        member_parent_dirs: Vec::new(),
     };
 
     let access_event = Event::new(EventKind::Access(AccessKind::Open(AccessMode::Read)))
@@ -159,113 +231,143 @@ fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
 
     let barrel_remove =
         Event::new(EventKind::Remove(RemoveKind::File)).add_path(std::path::PathBuf::from("/proj/src/index.ts"));
-    assert_eq!(classify_event(&barrel_remove, &targets), Some(EventImpact { config_changed: false }));
+    assert_eq!(classify_event(&barrel_remove, &targets), Some(EventImpact::default()));
 
     let dir_rename = Event::new(EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)))
         .add_path(std::path::PathBuf::from("/proj/src/components"));
-    assert_eq!(classify_event(&dir_rename, &targets), Some(EventImpact { config_changed: false }));
+    assert_eq!(classify_event(&dir_rename, &targets), Some(EventImpact::default()));
 
-    // Atomic-write temp files (`.tmpXXXXXX`) emit Name events during persist and must not self-trigger.
     let temp_rename = Event::new(EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)))
         .add_path(std::path::PathBuf::from("/proj/src/.tmpAbCdEf"));
     assert_eq!(classify_event(&temp_rename, &targets), None);
 
     let ts_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(std::path::PathBuf::from("/proj/src/button.ts"));
-    assert_eq!(classify_event(&ts_event, &targets), Some(EventImpact { config_changed: false }));
+    assert_eq!(classify_event(&ts_event, &targets), Some(EventImpact::default()));
 
     let tsconfig_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(std::path::PathBuf::from("/proj/tsconfig.json"));
-    assert_eq!(classify_event(&tsconfig_event, &targets), Some(EventImpact { config_changed: true }));
+    assert_eq!(
+        classify_event(&tsconfig_event, &targets),
+        Some(EventImpact {
+            invalidated_tsconfigs: vec![Utf8PathBuf::from("/proj/tsconfig.json")],
+            clear_all_cache: false,
+            reload_target: false,
+        })
+    );
 
     let mut rescan_event = Event::new(EventKind::Other);
     rescan_event.attrs.set_flag(Flag::Rescan);
-    assert_eq!(classify_event(&rescan_event, &targets), Some(EventImpact { config_changed: true }));
+    assert_eq!(
+        classify_event(&rescan_event, &targets),
+        Some(EventImpact { invalidated_tsconfigs: Vec::new(), clear_all_cache: true, reload_target: true })
+    );
 }
 
 #[test]
-fn watch_projects_regenerates_barrel_on_source_change_and_stops_cleanly() {
+fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_edits() {
     let (_dir, root) = tempdir_utf8();
-    write_file(&root.join("tsconfig.json"), r#"{"compilerOptions":{"moduleResolution":"bundler"}}"#);
-    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n");
+    write_file(&root.join("tsconfig.base.json"), r#"{ "compilerOptions": { "stripInternal": false } }"#);
+    write_file(
+        &root.join("tsconfig.json"),
+        r#"{ "extends": "./tsconfig.base.json", "compilerOptions": { "moduleResolution": "NodeNext" } }"#,
+    );
+    write_file(&root.join("package.json"), r#"{ "type": "commonjs" }"#);
+    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n/** @internal */\nexport const secret = 2;\n");
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
     let root_worker = root.clone();
 
-    let (cycle_tx, cycle_rx) = mpsc::channel::<Vec<(String, bool, String)>>();
+    let (cycle_tx, cycle_rx) = mpsc::channel::<(Vec<(String, bool, String)>, Vec<String>, RunStats)>();
 
     let handle = thread::spawn(move || {
         let session = Session::new();
-        let projects = vec![root_worker];
-        let opts = WatchOptions { debounce: Duration::from_millis(40), force: false };
-        watch_projects(
-            &session,
-            &projects,
-            None,
-            None,
-            &CliOverrides::default(),
-            opts,
-            &stop_worker,
-            |results, _diagnostics| {
-                let summary: Vec<(String, bool, String)> =
-                    results.iter().map(|r| (r.name.clone(), r.changed, r.content.clone())).collect();
-                cycle_tx.send(summary).expect("send watch cycle");
-            },
-        )
+        let overrides = ProjectOverrides::default();
+        let request = WatchRequest {
+            target: single_target(&root_worker),
+            overrides: &overrides,
+            options: WatchOptions { debounce: Duration::from_millis(60), force: false },
+        };
+        watch_projects(&session, &request, &stop_worker, |results, diagnostics, stats| {
+            let summary: Vec<(String, bool, String)> =
+                results.iter().map(|r| (r.name.clone(), r.changed, r.content.clone())).collect();
+            let codes: Vec<String> = diagnostics.iter().map(|d| d.code.clone()).collect();
+            cycle_tx.send((summary, codes, stats.clone())).expect("send watch cycle");
+        })
     });
 
-    // Wait for initial generation pass (watcher is already registered before initial on_cycle fires).
-    let initial = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("initial watch cycle");
+    // 1. Initial cycle.
+    let (initial, _, initial_stats) = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("initial watch cycle");
     assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].0, "index");
     assert!(initial[0].1);
-    assert_eq!(
-        fs::read_to_string(root.join("src/index.ts")).unwrap(),
-        concat!("// Generated by firkin. Do not edit.\n", "export { alpha } from \"./alpha\";\n")
-    );
+    assert_eq!(initial_stats.files_parsed, 1);
+    assert!(initial[0].2.contains("export { alpha, secret } from \"./alpha\";"));
 
-    // Give the OS watcher backend a short settle window, then add a new source file.
-    thread::sleep(Duration::from_millis(100));
-    write_file(&root.join("src/beta.ts"), "export const beta = 2;\n");
+    // 2. Atomic rename-over save triggers regeneration and returns per-cycle delta stats.
+    atomic_write(&root.join("src/beta.ts"), b"export const beta = 2;\n").unwrap();
+    let (_, _, beta_stats) = recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, content)| content.contains("export { beta } from \"./beta\";"))
+    });
+    assert_eq!(beta_stats.files_parsed, 1);
+    assert_eq!(beta_stats.cache_hits, 1);
 
-    let updated = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("regenerated watch cycle");
-    assert_eq!(updated.len(), 1);
-    assert_eq!(updated[0].0, "index");
-    assert!(updated[0].1);
-    assert_eq!(
-        fs::read_to_string(root.join("src/index.ts")).unwrap(),
-        concat!(
-            "// Generated by firkin. Do not edit.\n",
-            "export { alpha } from \"./alpha\";\n",
-            "export { beta } from \"./beta\";\n"
-        )
-    );
+    // 3. Burst debounce coalescing: rapidly writing 4 files produces barrel containing all 4.
+    for i in 0..4 {
+        write_file(&root.join(format!("src/burst_{i}.ts")), &format!("export const b{i} = {i};\n"));
+    }
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, c)| c.contains("b0") && c.contains("b1") && c.contains("b2") && c.contains("b3"))
+    }));
 
-    // Modify an existing source file and confirm the barrel reflects the added export.
-    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\nexport const alphaTwo = 2;\n");
+    // 4. Deleting a `.ts` file removes its export.
+    fs::remove_file(root.join("src/beta.ts")).unwrap();
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, c)| !c.contains("beta") && c.contains("alpha"))
+    }));
 
-    let modified = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("modified watch cycle");
-    assert_eq!(modified.len(), 1);
-    assert!(modified[0].1);
-    assert_eq!(
-        fs::read_to_string(root.join("src/index.ts")).unwrap(),
-        concat!(
-            "// Generated by firkin. Do not edit.\n",
-            "export { alpha, alphaTwo } from \"./alpha\";\n",
-            "export { beta } from \"./beta\";\n"
-        )
-    );
+    // 5. Editing external `tsconfig.base.json` strips `@internal`.
+    write_file(&root.join("tsconfig.base.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, c)| !c.contains("secret") && c.contains("alpha"))
+    }));
+
+    // 6. Editing `package.json` `"type": "module"` switches NodeNext to `.js` specifiers.
+    write_file(&root.join("package.json"), r#"{ "type": "module" }"#);
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, c)| c.contains("\"./alpha.js\""))
+    }));
+
+    // 7. Editing `firkin.toml` updates header option; invalid `firkin.toml` emits `watch.cycle-error`,
+    //    and fixing it back to the exact same settings still notifies `on_cycle` (error recovery!).
+    write_file(&root.join("firkin.toml"), "header = false\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, c)| !c.starts_with("// Generated"))
+    }));
+
+    write_file(&root.join("firkin.toml"), "[broken toml\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(_, codes, _)| {
+        codes.iter().any(|c| c == "watch.cycle-error")
+    }));
+
+    write_file(&root.join("firkin.toml"), "header = false\n");
+    let (recovered_entries, recovered_codes, _) =
+        recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, codes, _)| {
+            !entries.is_empty() && !codes.iter().any(|c| c == "watch.cycle-error")
+        });
+    assert!(!recovered_entries[0].1, "barrel bytes were unchanged, yet recovery cycle still fired");
+    assert!(recovered_codes.is_empty() || recovered_codes.iter().all(|c| c != "watch.cycle-error"));
+
+    // 8. Deleting and recreating `src/` re-watches and regenerates cleanly.
+    fs::remove_dir_all(root.join("src")).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || !root.join("src").exists()));
+    write_file(&root.join("src/fresh.ts"), "export const Fresh = 99;\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
+        entries.iter().any(|(_, _, c)| c.contains("export { Fresh } from \"./fresh.js\";"))
+    }));
 
     // Confirm writing the barrel itself does not trigger an extra feedback cycle.
     assert!(cycle_rx.recv_timeout(Duration::from_millis(200)).is_err());
-
-    // Editing tsconfig.json clears cached tsconfig/parse state and triggers a rebuild.
-    write_file(&root.join("tsconfig.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#);
-    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n/** @internal */\nexport const alphaTwo = 2;\n");
-    let rebuilt = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("tsconfig rebuild cycle");
-    assert_eq!(rebuilt.len(), 1);
-    assert!(rebuilt[0].1);
 
     stop.store(true, Ordering::Relaxed);
     let result = handle.join().expect("watch thread join");
@@ -276,35 +378,47 @@ fn watch_projects_regenerates_barrel_on_source_change_and_stops_cleanly() {
 fn watch_projects_handles_multi_project_workspace_and_empty_projects() {
     let session = Session::new();
     let stop = AtomicBool::new(true);
+    let overrides = ProjectOverrides::default();
+    let empty_req = WatchRequest {
+        target: ExecutionTarget::Workspace {
+            workspace_root: Utf8PathBuf::from("."),
+            workspace_defaults: None,
+            projects: Vec::new(),
+            skipped_disabled: 0,
+            skipped_non_library: 0,
+            discovery_diagnostics: Vec::new(),
+            auto_detected_marker: None,
+        },
+        overrides: &overrides,
+        options: WatchOptions::default(),
+    };
     let mut called = 0usize;
-    watch_projects(&session, &[], None, None, &CliOverrides::default(), WatchOptions::default(), &stop, |_, _| {
+    watch_projects(&session, &empty_req, &stop, |_, _, _| {
         called += 1;
     })
     .unwrap();
     assert_eq!(called, 1);
 
-    let dir = TempDir::new().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let (_dir, root) = tempdir_utf8();
+    write_file(&root.join("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
     let p1 = root.join("packages/a");
     let p2 = root.join("packages/b");
+    write_file(&p1.join("package.json"), r#"{"name":"a","main":"dist/index.js"}"#);
     write_file(&p1.join("tsconfig.json"), "{}");
     write_file(&p1.join("src/one.ts"), "export const One = 1;\n");
+    write_file(&p2.join("package.json"), r#"{"name":"b","main":"dist/index.js"}"#);
     write_file(&p2.join("tsconfig.json"), "{}");
     write_file(&p2.join("src/two.ts"), "export const Two = 2;\n");
 
+    let ws_req = WatchRequest {
+        target: workspace_target(&root),
+        overrides: &overrides,
+        options: WatchOptions { debounce: Duration::from_millis(10), force: false },
+    };
     let mut total_entries = 0usize;
-    watch_projects(
-        &session,
-        &[p1.clone(), p2.clone()],
-        None,
-        None,
-        &CliOverrides::default(),
-        WatchOptions { debounce: Duration::from_millis(10), force: false },
-        &stop,
-        |entries, _| {
-            total_entries += entries.len();
-        },
-    )
+    watch_projects(&session, &ws_req, &stop, |entries, _, _| {
+        total_entries += entries.len();
+    })
     .unwrap();
     assert_eq!(total_entries, 2);
     assert!(p1.join("src/index.ts").exists());
@@ -312,48 +426,59 @@ fn watch_projects_handles_multi_project_workspace_and_empty_projects() {
 }
 
 #[test]
-fn watch_projects_reloads_workspace_root_defaults_on_edit() {
+fn watch_projects_reloads_workspace_defaults_and_rediscovers_member_projects() {
     let (_dir, ws_root) = tempdir_utf8();
     write_file(&ws_root.join("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
     write_file(&ws_root.join("firkin.toml"), "[defaults]\nheader = true\n");
     let pkg = ws_root.join("packages/alpha");
+    write_file(&pkg.join("package.json"), r#"{"name":"alpha","main":"dist/index.js"}"#);
     write_file(&pkg.join("tsconfig.json"), "{}");
     write_file(&pkg.join("src/a.ts"), "export const Alpha = 1;\n");
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
     let ws_worker = ws_root.clone();
-    let pkg_worker = pkg.clone();
-    let (cycle_tx, cycle_rx) = mpsc::channel::<Vec<String>>();
+    let (cycle_tx, cycle_rx) = mpsc::channel::<Vec<(Utf8PathBuf, String)>>();
 
     let handle = thread::spawn(move || {
         let session = Session::new();
-        let projects = vec![pkg_worker];
-        let opts = WatchOptions { debounce: Duration::from_millis(40), force: false };
-        watch_projects(
-            &session,
-            &projects,
-            Some(&ws_worker),
-            None,
-            &CliOverrides::default(),
-            opts,
-            &stop_worker,
-            |results, _diagnostics| {
-                let contents: Vec<String> = results.iter().map(|r| r.content.clone()).collect();
-                cycle_tx.send(contents).expect("send watch cycle");
-            },
-        )
+        let overrides = ProjectOverrides::default();
+        let request = WatchRequest {
+            target: workspace_target(&ws_worker),
+            overrides: &overrides,
+            options: WatchOptions { debounce: Duration::from_millis(40), force: false },
+        };
+        watch_projects(&session, &request, &stop_worker, |results, _diagnostics, _stats| {
+            let contents: Vec<(Utf8PathBuf, String)> =
+                results.iter().map(|r| (r.file.clone(), r.content.clone())).collect();
+            cycle_tx.send(contents).expect("send watch cycle");
+        })
     });
 
     let initial = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("initial workspace watch cycle");
-    assert_eq!(initial, vec!["// Generated by firkin. Do not edit.\nexport { Alpha } from \"./a\";\n"]);
+    assert_eq!(
+        initial,
+        vec![(
+            pkg.join("src/index.ts"),
+            "// Generated by firkin. Do not edit.\nexport { Alpha } from \"./a\";\n".to_owned()
+        )]
+    );
 
-    thread::sleep(Duration::from_millis(100));
+    // Editing workspace root firkin.toml reloads defaults.
     write_file(&ws_root.join("firkin.toml"), "[defaults]\nheader = false\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |entries| {
+        entries.iter().any(|(f, c)| f == &pkg.join("src/index.ts") && c == "export { Alpha } from \"./a\";\n")
+    }));
 
-    let updated = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("reloaded workspace defaults cycle");
-    assert_eq!(updated, vec!["export { Alpha } from \"./a\";\n"]);
-    assert_eq!(fs::read_to_string(pkg.join("src/index.ts")).unwrap(), "export { Alpha } from \"./a\";\n");
+    // Adding a new workspace package triggers workspace re-discovery and builds its barrel.
+    let pkg_beta = ws_root.join("packages/beta");
+    write_file(&pkg_beta.join("package.json"), r#"{"name":"beta","main":"dist/index.js"}"#);
+    write_file(&pkg_beta.join("tsconfig.json"), "{}");
+    write_file(&pkg_beta.join("src/b.ts"), "export const Beta = 2;\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |entries| {
+        entries.iter().any(|(f, c)| f == &pkg_beta.join("src/index.ts") && c == "export { Beta } from \"./b\";\n")
+    }));
+    assert_eq!(fs::read_to_string(pkg_beta.join("src/index.ts")).unwrap(), "export { Beta } from \"./b\";\n");
 
     stop.store(true, Ordering::Relaxed);
     let result = handle.join().expect("watch thread join");
@@ -363,79 +488,74 @@ fn watch_projects_reloads_workspace_root_defaults_on_edit() {
 #[test]
 fn watch_projects_isolates_broken_workspace_project_and_recreates_removed_barrel() {
     let (_dir, root) = tempdir_utf8();
+    write_file(&root.join("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
     let healthy = root.join("packages/healthy");
     let broken = root.join("packages/broken");
+    write_file(&healthy.join("package.json"), r#"{"name":"healthy","main":"dist/index.js"}"#);
     write_file(&healthy.join("tsconfig.json"), "{}");
     write_file(&healthy.join("src/ok.ts"), "export const OkVal = 1;\n");
+    write_file(&broken.join("package.json"), r#"{"name":"broken","main":"dist/index.js"}"#);
     write_file(&broken.join("tsconfig.json"), "{ invalid json");
     write_file(&broken.join("src/bad.ts"), "export const BadVal = 1;\n");
 
     let stop = Arc::new(AtomicBool::new(true));
     let session = Session::new();
+    let overrides = ProjectOverrides::default();
+    let req = WatchRequest {
+        target: workspace_target(&root),
+        overrides: &overrides,
+        options: WatchOptions { debounce: Duration::from_millis(10), force: false },
+    };
     let mut captured_entries = Vec::new();
     let mut captured_diags = Vec::new();
-    watch_projects(
-        &session,
-        &[healthy.clone(), broken.clone()],
-        None,
-        None,
-        &CliOverrides::default(),
-        WatchOptions { debounce: Duration::from_millis(10), force: false },
-        &stop,
-        |entries, diags| {
-            captured_entries.extend(entries.iter().map(|e| e.file.clone()));
-            captured_diags.extend(diags.iter().cloned());
-        },
-    )
+    watch_projects(&session, &req, &stop, |entries, diags, _| {
+        captured_entries.extend(entries.iter().map(|e| e.file.clone()));
+        captured_diags.extend(diags.iter().cloned());
+    })
     .unwrap();
     assert_eq!(captured_entries, vec![healthy.join("src/index.ts")]);
     assert!(healthy.join("src/index.ts").is_file());
     assert!(captured_diags.iter().any(|d| d.level == DiagnosticLevel::Error && d.code == "workspace.project-error"));
 
-    // Deleting a barrel during live watch triggers regeneration.
     let stop_live = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop_live);
-    let healthy_worker = healthy.clone();
-    let broken_worker = broken.clone();
+    let root_worker = root.clone();
     let (tx, rx) = mpsc::channel::<Vec<Utf8PathBuf>>();
     let handle = thread::spawn(move || {
         let live_session = Session::new();
-        watch_projects(
-            &live_session,
-            &[healthy_worker, broken_worker],
-            None,
-            None,
-            &CliOverrides::default(),
-            WatchOptions { debounce: Duration::from_millis(30), force: false },
-            &stop_worker,
-            |entries, _| {
-                tx.send(entries.iter().map(|e| e.file.clone()).collect()).expect("send cycle");
-            },
-        )
+        let live_overrides = ProjectOverrides::default();
+        let live_req = WatchRequest {
+            target: workspace_target(&root_worker),
+            overrides: &live_overrides,
+            options: WatchOptions { debounce: Duration::from_millis(30), force: false },
+        };
+        watch_projects(&live_session, &live_req, &stop_worker, |entries, _, _| {
+            tx.send(entries.iter().map(|e| e.file.clone()).collect()).expect("send cycle");
+        })
     });
 
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("initial cycle"), vec![healthy.join("src/index.ts")]);
-    thread::sleep(Duration::from_millis(100));
 
-    // Fixing broken package's tsconfig.json recovers it while healthy project is also planned.
+    // Fixing broken package's tsconfig.json recovers it.
     write_file(&broken.join("tsconfig.json"), "{}");
-    let recovered = rx.recv_timeout(Duration::from_secs(5)).expect("recovered broken package cycle");
-    assert!(recovered.contains(&broken.join("src/index.ts")), "expected broken barrel to recover: {recovered:?}");
+    drop(recv_matching(&rx, Duration::from_secs(5), |files| files.contains(&broken.join("src/index.ts"))));
     assert!(broken.join("src/index.ts").is_file());
 
     // Deleting a barrel triggers immediate recreation.
     fs::remove_file(healthy.join("src/index.ts")).unwrap();
-    let recreated = rx.recv_timeout(Duration::from_secs(5)).expect("removed barrel cycle");
-    assert!(recreated.contains(&healthy.join("src/index.ts")));
-    assert!(healthy.join("src/index.ts").is_file());
+    drop(recv_matching(&rx, Duration::from_secs(5), |files| {
+        files.contains(&healthy.join("src/index.ts")) && healthy.join("src/index.ts").is_file()
+    }));
 
     // Renaming a subdirectory inside a watched territory updates barrel specifiers immediately.
     write_file(&healthy.join("src/components/Btn.ts"), "export const Btn = 1;\n");
-    let _added = rx.recv_timeout(Duration::from_secs(5)).expect("added component cycle");
-    assert!(fs::read_to_string(healthy.join("src/index.ts")).unwrap().contains("./components/Btn"));
+    drop(recv_matching(&rx, Duration::from_secs(5), |_| {
+        fs::read_to_string(healthy.join("src/index.ts")).is_ok_and(|c| c.contains("./components/Btn"))
+    }));
     fs::rename(healthy.join("src/components"), healthy.join("src/ui")).unwrap();
-    let _renamed = rx.recv_timeout(Duration::from_secs(5)).expect("renamed dir cycle");
-    assert!(fs::read_to_string(healthy.join("src/index.ts")).unwrap().contains("./ui/Btn"));
+    drop(recv_matching(&rx, Duration::from_secs(5), |_| {
+        fs::read_to_string(healthy.join("src/index.ts")).is_ok_and(|c| c.contains("./ui/Btn"))
+    }));
 
     stop_live.store(true, Ordering::Relaxed);
     handle.join().expect("join watch").unwrap();

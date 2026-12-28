@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
 use crate::error::{FirkinError, Result};
-use crate::file_io::FileIoError;
+use crate::file_io::{FileIoError, normalize_lexical};
 use crate::scanner::compute_peer_boundaries;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
-    CyclePolicy, DepthMode, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, SpecifierExtension,
-    TypeFormat, ValueSource,
+    CyclePolicy, DepthMode, EntriesMode, OverrideSource, ProjectSettings, Provenanced, ResolvedEntry,
+    ResolvedExtension, SpecifierExtension, TypeFormat, ValueSource,
 };
 
 const JARO_WINKLER_THRESHOLD: f64 = 0.72;
@@ -43,12 +43,38 @@ const WORKSPACE_KEYS: &[&str] = &["entries"];
 
 const ENTRY_OVERRIDE_KEYS: &[&str] = &["depth", "exclude_dirs"];
 
+/// Settings shared between top-level `firkin.toml` and `[defaults]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct CommonSettingsToml {
+    /// Path to the `tsconfig.json` file relative to the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tsconfig: Option<String>,
+    /// Output syntax for type re-exports (`declaration` or `modifier`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_format: Option<TypeFormat>,
+    /// Whether `@internal` exports are stripped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_internal: Option<bool>,
+    /// Specifier extension mode (`auto`, `none`, `js`, or `ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specifier_extension: Option<SpecifierExtension>,
+    /// Severity policy for barrel-induced cycles (`warn`, `error`, or `off`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycles: Option<CyclePolicy>,
+    /// Whether generated barrels include the leading header comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<bool>,
+    /// Project-relative glob patterns excluded from scanning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<Vec<String>>,
+}
+
 /// Entry configuration under `entries` in `firkin.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum EntriesToml {
     /// Entry discovery mode (`"config"` or `"package-json"`).
-    Mode(String),
+    Mode(EntriesMode),
     /// Explicit mapping of logical entry names to project-relative barrel output paths.
     Map(BTreeMap<String, String>),
 }
@@ -58,33 +84,16 @@ pub enum EntriesToml {
 pub struct WorkspaceToml {
     /// Entry discovery mode (`"config"` or `"package-json"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entries: Option<String>,
+    pub entries: Option<EntriesMode>,
 }
 
 /// Parsed `firkin.toml` configuration file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct FirkinToml {
-    /// Path to the `tsconfig.json` file relative to the project root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tsconfig: Option<String>,
-    /// Output syntax for type re-exports (`declaration` or `modifier`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub type_format: Option<String>,
-    /// Whether `@internal` exports are stripped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strip_internal: Option<bool>,
-    /// Specifier extension mode (`auto`, `none`, `js`, or `ts`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub specifier_extension: Option<String>,
-    /// Severity policy for barrel-induced cycles (`warn`, `error`, or `off`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cycles: Option<String>,
-    /// Whether generated barrels include the leading header comment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub header: Option<bool>,
-    /// Project-relative glob patterns excluded from scanning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude: Option<Vec<String>>,
+    /// Shared project settings (`tsconfig`, `type_format`, `strip_internal`, `specifier_extension`,
+    /// `cycles`, `header`, and `exclude`).
+    #[serde(flatten)]
+    pub common: CommonSettingsToml,
     /// Entry names owned by another tool and skipped during generation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip: Option<Vec<String>>,
@@ -119,7 +128,7 @@ impl FirkinToml {
     pub fn has_project_entries(&self) -> bool {
         match &self.entries {
             Some(EntriesToml::Map(map)) => !map.is_empty(),
-            Some(EntriesToml::Mode(mode)) => mode == "package-json",
+            Some(EntriesToml::Mode(mode)) => *mode == EntriesMode::PackageJson,
             None => false,
         }
     }
@@ -130,7 +139,7 @@ impl FirkinToml {
 pub struct EntryOverrideToml {
     /// Directory scanning depth mode (`recursive`, `shallow`, or `directory-modules`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth: Option<String>,
+    pub depth: Option<DepthMode>,
     /// Directory names excluded by component match at any depth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude_dirs: Option<Vec<String>>,
@@ -139,30 +148,12 @@ pub struct EntryOverrideToml {
 /// Shared workspace defaults under `[defaults]` in the workspace root `firkin.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct DefaultsToml {
-    /// Path to the `tsconfig.json` file relative to each project root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tsconfig: Option<String>,
-    /// Output syntax for type re-exports (`declaration` or `modifier`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub type_format: Option<String>,
-    /// Whether `@internal` exports are stripped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strip_internal: Option<bool>,
-    /// Specifier extension mode (`auto`, `none`, `js`, or `ts`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub specifier_extension: Option<String>,
-    /// Severity policy for barrel-induced cycles (`warn`, `error`, or `off`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cycles: Option<String>,
-    /// Whether generated barrels include the leading header comment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub header: Option<bool>,
-    /// Project-relative glob patterns excluded from scanning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude: Option<Vec<String>>,
+    /// Shared settings inherited by every member project in the workspace.
+    #[serde(flatten)]
+    pub common: CommonSettingsToml,
     /// Default entry discovery mode (`"config"` or `"package-json"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entries: Option<String>,
+    pub entries: Option<EntriesMode>,
 }
 
 /// Extracted metadata and reverse-mapped entry points from a `package.json` manifest.
@@ -174,7 +165,7 @@ pub struct PackageJsonInfo {
     pub name: Option<String>,
     /// Package `type` field (`"module"` or `"commonjs"`), if present.
     pub module_type: Option<String>,
-    /// Whether the manifest declares a `workspaces` field.
+    /// Whether the manifest declares a non-empty `workspaces` definition.
     pub has_workspaces: bool,
     /// Entry paths reverse-mapped back to source `.ts`/`.tsx` files.
     pub exports_entries: BTreeMap<String, Utf8PathBuf>,
@@ -184,9 +175,20 @@ pub struct PackageJsonInfo {
     pub side_effects_false: bool,
 }
 
-/// Command-line overrides applied at the highest configuration precedence.
+/// In-memory per-entry scanning override supplied via CLI or programmatic options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CliOverrides {
+pub struct EntryOverride {
+    /// Directory scanning depth mode.
+    pub depth: Option<DepthMode>,
+    /// Directory names excluded by component match at any depth.
+    pub exclude_dirs: Option<Vec<String>>,
+}
+
+/// In-memory overrides applied at the highest configuration precedence (CLI flags or programmatic API).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectOverrides {
+    /// Origin of these overrides for `explain` provenance reporting.
+    pub source: OverrideSource,
     /// Explicit `tsconfig.json` path override.
     pub tsconfig: Option<String>,
     /// Output syntax for type re-exports.
@@ -199,14 +201,25 @@ pub struct CliOverrides {
     pub cycles: Option<CyclePolicy>,
     /// Whether generated barrels include the header comment.
     pub header: Option<bool>,
-    /// Entry definitions supplied via `--entry`, adding to or overriding configured entries.
+    /// Project-relative glob patterns overriding `exclude`.
+    pub exclude: Option<Vec<String>>,
+    /// Entry discovery mode override (`config` or `package-json`).
+    pub entries_mode: Option<EntriesMode>,
+    /// Explicit project enable/disable override.
+    pub enabled: Option<bool>,
+    /// Entry definitions supplied via `--entry` or programmatic `entries`, adding to or overriding configured entries.
     pub entries: BTreeMap<String, String>,
     /// Low-precedence fallback entries (for example from a bundler plugin) used only when neither
     /// `entries`, `firkin.toml` `[entries]`, nor opted-in `package.json` exports declare entries.
     pub fallback_entries: BTreeMap<String, String>,
-    /// Entry names skipped via `--skip`.
+    /// Per-entry scanning overrides keyed by entry name.
+    pub entry: BTreeMap<String, EntryOverride>,
+    /// Entry names skipped via `--skip` or programmatic `skip`.
     pub skip: Vec<String>,
 }
+
+/// Backwards-compatible alias for [`ProjectOverrides`].
+pub type CliOverrides = ProjectOverrides;
 
 /// Parses and validates a `firkin.toml` string, rejecting unknown keys and invalid enum values.
 ///
@@ -214,8 +227,9 @@ pub struct CliOverrides {
 /// ```
 /// # use camino::Utf8Path;
 /// # use firkin::config::parse_firkin_toml;
+/// # use firkin::types::TypeFormat;
 /// let cfg = parse_firkin_toml(Utf8Path::new("firkin.toml"), "type_format = \"modifier\"\n")?;
-/// assert_eq!(cfg.type_format.as_deref(), Some("modifier"));
+/// assert_eq!(cfg.common.type_format, Some(TypeFormat::Modifier));
 /// # Ok::<(), firkin::FirkinError>(())
 /// ```
 pub fn parse_firkin_toml(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
@@ -241,12 +255,15 @@ pub fn parse_firkin_toml(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
         }
     }
 
-    let config: FirkinToml = toml::from_str(content)
-        .map_err(|err| FirkinError::InvalidConfig { path: path.to_owned(), detail: err.to_string() })?;
-
-    validate_config_enums(&config)?;
-
-    Ok(config)
+    match toml::Value::Table(table.clone()).try_into::<FirkinToml>() {
+        Ok(config) => Ok(config),
+        Err(err) => {
+            if let Some(enum_err) = classify_enum_error(&table) {
+                return Err(enum_err);
+            }
+            Err(FirkinError::InvalidConfig { path: path.to_owned(), detail: err.to_string() })
+        }
+    }
 }
 
 /// Loads and validates a `firkin.toml` file from disk, returning `Ok(None)` when absent.
@@ -300,6 +317,62 @@ pub fn json_schema_string() -> Result<String> {
         .map_err(|err| FirkinError::InvalidConfig { path: Utf8PathBuf::from("<schema>"), detail: err.to_string() })
 }
 
+/// Extracts workspace member glob patterns from a parsed `package.json` JSON value.
+///
+/// Accepts either a non-empty array of strings (`"workspaces": ["packages/*"]`) or a Yarn-style
+/// object (`"workspaces": { "packages": ["packages/*"] }`). Rejects `false`, `[]`, `{}`, and `null`.
+pub(crate) fn package_json_workspaces_globs(value: &JsonValue) -> Option<Vec<String>> {
+    let workspaces = value.as_object()?.get("workspaces")?;
+    let array = match workspaces {
+        JsonValue::Array(items) => items,
+        JsonValue::Object(map) => map.get("packages")?.as_array()?,
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => return None,
+    };
+    let patterns: Vec<String> = array
+        .iter()
+        .filter_map(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    (!patterns.is_empty()).then_some(patterns)
+}
+
+/// Walks `start_dir` and its ancestors to find the nearest existing `package.json` and returns its
+/// `"type"` field (`"module"` or `"commonjs"`), stopping at the first `package.json` encountered
+/// even when `"type"` is omitted (matching Node.js and `tsc` ESM boundary semantics).
+///
+/// # Examples
+/// ```
+/// # use camino::Utf8Path;
+/// # use firkin::config::read_nearest_package_type;
+/// assert_eq!(read_nearest_package_type(Utf8Path::new("/nonexistent/dir")), None);
+/// ```
+#[must_use]
+pub fn read_nearest_package_type(start_dir: &Utf8Path) -> Option<String> {
+    find_nearest_package_json_path(start_dir).and_then(|path| {
+        let content = fs::read_to_string(&path).ok()?;
+        let value: JsonValue = serde_json::from_str(&content).ok()?;
+        value
+            .as_object()?
+            .get("type")
+            .and_then(JsonValue::as_str)
+            .filter(|t| *t == "module" || *t == "commonjs")
+            .map(ToOwned::to_owned)
+    })
+}
+
+/// Finds the nearest existing `package.json` walking upward from `start_dir`.
+pub(crate) fn find_nearest_package_json_path(start_dir: &Utf8Path) -> Option<Utf8PathBuf> {
+    for dir in start_dir.ancestors() {
+        let candidate = dir.join("package.json");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Reads `<project_root>/package.json` when present and reverse-maps built export paths to source files.
 pub fn read_package_json(
     project_root: &Utf8Path,
@@ -326,7 +399,7 @@ pub fn read_package_json(
         .and_then(JsonValue::as_str)
         .filter(|t| *t == "module" || *t == "commonjs")
         .map(ToOwned::to_owned);
-    let has_workspaces = obj.get("workspaces").is_some_and(|v| !v.is_null());
+    let has_workspaces = package_json_workspaces_globs(&value).is_some();
     let side_effects_false = obj.get("sideEffects").and_then(JsonValue::as_bool) == Some(false);
 
     let rel_out_dir = out_dir.and_then(|dir| relative_dir(project_root, dir));
@@ -349,6 +422,8 @@ pub fn read_package_json(
         .and_then(JsonValue::as_str)
         .map(|s| ("module", s))
         .or_else(|| obj.get("main").and_then(JsonValue::as_str).map(|s| ("main", s)))
+        .or_else(|| obj.get("types").and_then(JsonValue::as_str).map(|s| ("types", s)))
+        .or_else(|| obj.get("typings").and_then(JsonValue::as_str).map(|s| ("typings", s)))
     {
         if let Some(mapped) =
             map_target_to_source(project_root, target, rel_out_dir.as_deref(), rel_root_dir.as_deref())
@@ -453,7 +528,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
     Ok(resolved)
 }
 
-/// Resolves effective [`ProjectSettings`] with full provenance across CLI, project config,
+/// Resolves effective [`ProjectSettings`] with full provenance across overrides, project config,
 /// workspace defaults, `tsconfig.json`, `package.json`, and built-in defaults.
 pub fn resolve_project_settings(
     project_root: &Utf8Path,
@@ -461,15 +536,16 @@ pub fn resolve_project_settings(
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
     tsconfig: Option<&LoadedTsconfig>,
     pkg_json: Option<&PackageJsonInfo>,
-    cli: &CliOverrides,
+    overrides: &ProjectOverrides,
 ) -> Result<ProjectSettings> {
-    let type_format = resolve_type_format(cli, project_toml, workspace_defaults)?;
-    let strip_internal = resolve_strip_internal(cli, project_toml, workspace_defaults, tsconfig);
-    let specifier_extension = resolve_specifier_extension(cli, project_toml, workspace_defaults, tsconfig, pkg_json)?;
-    let cycles = resolve_cycles(cli, project_toml, workspace_defaults)?;
-    let header = resolve_header(cli, project_toml, workspace_defaults);
-    let exclude = resolve_exclude(project_toml, workspace_defaults);
-    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, cli)?;
+    let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
+    let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults, tsconfig);
+    let specifier_extension =
+        resolve_specifier_extension(project_root, overrides, project_toml, workspace_defaults, tsconfig, pkg_json);
+    let cycles = resolve_cycles(overrides, project_toml, workspace_defaults);
+    let header = resolve_header(overrides, project_toml, workspace_defaults);
+    let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
+    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides)?;
 
     Ok(ProjectSettings {
         project_root: project_root.to_owned(),
@@ -483,33 +559,6 @@ pub fn resolve_project_settings(
         exclude,
         entries,
     })
-}
-
-/// Lexically normalizes `.` and `..` path components without hitting the filesystem.
-pub(crate) fn normalize_lexical(path: &Utf8Path) -> Utf8PathBuf {
-    let mut parts: Vec<Utf8Component<'_>> = Vec::new();
-    for component in path.components() {
-        match component {
-            Utf8Component::CurDir => {}
-            Utf8Component::ParentDir => match parts.last() {
-                Some(Utf8Component::Normal(_)) => {
-                    parts.pop();
-                }
-                Some(Utf8Component::RootDir | Utf8Component::Prefix(_)) => {}
-                Some(Utf8Component::ParentDir | Utf8Component::CurDir) | None => {
-                    parts.push(component);
-                }
-            },
-            Utf8Component::Prefix(_) | Utf8Component::RootDir | Utf8Component::Normal(_) => {
-                parts.push(component);
-            }
-        }
-    }
-    let mut out = Utf8PathBuf::new();
-    for part in parts {
-        out.push(part.as_str());
-    }
-    out
 }
 
 fn find_closest_key<'a>(candidate: &str, allowed: &[&'a str]) -> Option<&'a str> {
@@ -540,94 +589,102 @@ fn validate_keys(path: &Utf8Path, table: &toml::Table, allowed: &[&str], prefix:
     Ok(())
 }
 
-fn validate_config_enums(config: &FirkinToml) -> Result<()> {
-    if let Some(value) = config.type_format.as_deref() {
-        TypeFormat::parse(value)?;
+/// Inspects a raw TOML table only after typed deserialization fails so invalid enum strings
+/// surface crisp [`FirkinError::InvalidConfigValue`] diagnostics with the accepted values.
+fn classify_enum_error(table: &toml::Table) -> Option<FirkinError> {
+    if let Some(err) = classify_common_enum_error(table) {
+        return Some(err);
     }
-    if let Some(value) = config.specifier_extension.as_deref() {
-        SpecifierExtension::parse(value)?;
-    }
-    if let Some(value) = config.cycles.as_deref() {
-        CyclePolicy::parse(value)?;
-    }
-    if let Some(EntriesToml::Mode(mode)) = &config.entries {
-        validate_entries_mode("entries", mode)?;
-    }
-    if let Some(workspace) = &config.workspace
-        && let Some(mode) = workspace.entries.as_deref()
+    if let Some(mode) = table.get("entries").and_then(toml::Value::as_str)
+        && let Err(err) = EntriesMode::parse_for_key("entries", mode)
     {
-        validate_entries_mode("workspace.entries", mode)?;
+        return Some(err);
     }
-    if let Some(defaults) = &config.defaults {
-        if let Some(value) = defaults.type_format.as_deref() {
-            TypeFormat::parse(value)?;
-        }
-        if let Some(value) = defaults.specifier_extension.as_deref() {
-            SpecifierExtension::parse(value)?;
-        }
-        if let Some(value) = defaults.cycles.as_deref() {
-            CyclePolicy::parse(value)?;
-        }
-        if let Some(mode) = defaults.entries.as_deref() {
-            validate_entries_mode("defaults.entries", mode)?;
-        }
+    if let Some(workspace) = table.get("workspace").and_then(toml::Value::as_table)
+        && let Some(mode) = workspace.get("entries").and_then(toml::Value::as_str)
+        && let Err(err) = EntriesMode::parse_for_key("workspace.entries", mode)
+    {
+        return Some(err);
     }
-    for entry_cfg in config.entry.values() {
-        if let Some(depth) = entry_cfg.depth.as_deref() {
-            DepthMode::parse(depth)?;
+    if let Some(defaults) = table.get("defaults").and_then(toml::Value::as_table) {
+        if let Some(err) = classify_common_enum_error(defaults) {
+            return Some(err);
+        }
+        if let Some(mode) = defaults.get("entries").and_then(toml::Value::as_str)
+            && let Err(err) = EntriesMode::parse_for_key("defaults.entries", mode)
+        {
+            return Some(err);
         }
     }
-    Ok(())
+    if let Some(entries) = table.get("entry").and_then(toml::Value::as_table) {
+        for entry_val in entries.values() {
+            if let Some(entry_table) = entry_val.as_table()
+                && let Some(depth) = entry_table.get("depth").and_then(toml::Value::as_str)
+                && let Err(err) = DepthMode::parse(depth)
+            {
+                return Some(err);
+            }
+        }
+    }
+    None
 }
 
-fn validate_entries_mode(key: &str, value: &str) -> Result<()> {
-    match value {
-        "config" | "package-json" => Ok(()),
-        other => Err(FirkinError::InvalidConfigValue {
-            key: key.to_owned(),
-            value: other.to_owned(),
-            expected: "config, package-json",
-        }),
+fn classify_common_enum_error(table: &toml::Table) -> Option<FirkinError> {
+    if let Some(value) = table.get("type_format").and_then(toml::Value::as_str)
+        && let Err(err) = TypeFormat::parse(value)
+    {
+        return Some(err);
     }
+    if let Some(value) = table.get("specifier_extension").and_then(toml::Value::as_str)
+        && let Err(err) = SpecifierExtension::parse(value)
+    {
+        return Some(err);
+    }
+    if let Some(value) = table.get("cycles").and_then(toml::Value::as_str)
+        && let Err(err) = CyclePolicy::parse(value)
+    {
+        return Some(err);
+    }
+    None
 }
 
 fn resolve_type_format(
-    cli: &CliOverrides,
+    overrides: &ProjectOverrides,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-) -> Result<Provenanced<TypeFormat>> {
-    if let Some(value) = cli.type_format {
-        return Ok(Provenanced::new(value, ValueSource::CliFlag));
+) -> Provenanced<TypeFormat> {
+    if let Some(value) = overrides.type_format {
+        return Provenanced::new(value, overrides.source.value_source());
     }
     if let Some((path, cfg)) = project_toml
-        && let Some(raw) = cfg.type_format.as_deref()
-    {
-        return Ok(Provenanced::new(TypeFormat::parse(raw)?, ValueSource::ProjectConfig(path.to_owned())));
-    }
-    if let Some((path, defaults)) = workspace_defaults
-        && let Some(raw) = defaults.type_format.as_deref()
-    {
-        return Ok(Provenanced::new(TypeFormat::parse(raw)?, ValueSource::WorkspaceDefaults(path.to_owned())));
-    }
-    Ok(Provenanced::new(TypeFormat::Declaration, ValueSource::Default))
-}
-
-fn resolve_strip_internal(
-    cli: &CliOverrides,
-    project_toml: Option<(&Utf8Path, &FirkinToml)>,
-    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-    tsconfig: Option<&LoadedTsconfig>,
-) -> Provenanced<bool> {
-    if let Some(value) = cli.strip_internal {
-        return Provenanced::new(value, ValueSource::CliFlag);
-    }
-    if let Some((path, cfg)) = project_toml
-        && let Some(value) = cfg.strip_internal
+        && let Some(value) = cfg.common.type_format
     {
         return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
     }
     if let Some((path, defaults)) = workspace_defaults
-        && let Some(value) = defaults.strip_internal
+        && let Some(value) = defaults.common.type_format
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(TypeFormat::Declaration, ValueSource::Default)
+}
+
+fn resolve_strip_internal(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    tsconfig: Option<&LoadedTsconfig>,
+) -> Provenanced<bool> {
+    if let Some(value) = overrides.strip_internal {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.strip_internal
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.strip_internal
     {
         return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
     }
@@ -640,32 +697,34 @@ fn resolve_strip_internal(
 }
 
 fn resolve_specifier_extension(
-    cli: &CliOverrides,
+    project_root: &Utf8Path,
+    overrides: &ProjectOverrides,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
     tsconfig: Option<&LoadedTsconfig>,
     pkg_json: Option<&PackageJsonInfo>,
-) -> Result<Provenanced<ResolvedExtension>> {
-    let (configured, source) = if let Some(value) = cli.specifier_extension {
-        (value, ValueSource::CliFlag)
+) -> Provenanced<ResolvedExtension> {
+    let (configured, source) = if let Some(value) = overrides.specifier_extension {
+        (value, overrides.source.value_source())
     } else if let Some((path, cfg)) = project_toml
-        && let Some(raw) = cfg.specifier_extension.as_deref()
+        && let Some(value) = cfg.common.specifier_extension
     {
-        (SpecifierExtension::parse(raw)?, ValueSource::ProjectConfig(path.to_owned()))
+        (value, ValueSource::ProjectConfig(path.to_owned()))
     } else if let Some((path, defaults)) = workspace_defaults
-        && let Some(raw) = defaults.specifier_extension.as_deref()
+        && let Some(value) = defaults.common.specifier_extension
     {
-        (SpecifierExtension::parse(raw)?, ValueSource::WorkspaceDefaults(path.to_owned()))
+        (value, ValueSource::WorkspaceDefaults(path.to_owned()))
     } else {
         (SpecifierExtension::Auto, ValueSource::Default)
     };
 
-    let resolved = match configured {
+    match configured {
         SpecifierExtension::None => Provenanced::new(ResolvedExtension::None, source),
         SpecifierExtension::Js => Provenanced::new(ResolvedExtension::Js, source),
         SpecifierExtension::Ts => Provenanced::new(ResolvedExtension::Ts, source),
         SpecifierExtension::Auto => {
-            let pkg_type = pkg_json.and_then(|pkg| pkg.module_type.as_deref());
+            let ancestor_pkg_type = if pkg_json.is_none() { read_nearest_package_type(project_root) } else { None };
+            let pkg_type = pkg_json.map_or(ancestor_pkg_type.as_deref(), |pkg| pkg.module_type.as_deref());
             match tsconfig {
                 Some(ts) => {
                     let (ext, detail) = ts.resolve_specifier_extension(pkg_type);
@@ -674,47 +733,45 @@ fn resolve_specifier_extension(
                 None => Provenanced::new(ResolvedExtension::None, ValueSource::Default),
             }
         }
-    };
-
-    Ok(resolved)
+    }
 }
 
 fn resolve_cycles(
-    cli: &CliOverrides,
+    overrides: &ProjectOverrides,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-) -> Result<Provenanced<CyclePolicy>> {
-    if let Some(value) = cli.cycles {
-        return Ok(Provenanced::new(value, ValueSource::CliFlag));
+) -> Provenanced<CyclePolicy> {
+    if let Some(value) = overrides.cycles {
+        return Provenanced::new(value, overrides.source.value_source());
     }
     if let Some((path, cfg)) = project_toml
-        && let Some(raw) = cfg.cycles.as_deref()
-    {
-        return Ok(Provenanced::new(CyclePolicy::parse(raw)?, ValueSource::ProjectConfig(path.to_owned())));
-    }
-    if let Some((path, defaults)) = workspace_defaults
-        && let Some(raw) = defaults.cycles.as_deref()
-    {
-        return Ok(Provenanced::new(CyclePolicy::parse(raw)?, ValueSource::WorkspaceDefaults(path.to_owned())));
-    }
-    Ok(Provenanced::new(CyclePolicy::Warn, ValueSource::Default))
-}
-
-fn resolve_header(
-    cli: &CliOverrides,
-    project_toml: Option<(&Utf8Path, &FirkinToml)>,
-    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-) -> Provenanced<bool> {
-    if let Some(value) = cli.header {
-        return Provenanced::new(value, ValueSource::CliFlag);
-    }
-    if let Some((path, cfg)) = project_toml
-        && let Some(value) = cfg.header
+        && let Some(value) = cfg.common.cycles
     {
         return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
     }
     if let Some((path, defaults)) = workspace_defaults
-        && let Some(value) = defaults.header
+        && let Some(value) = defaults.common.cycles
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(CyclePolicy::Warn, ValueSource::Default)
+}
+
+fn resolve_header(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<bool> {
+    if let Some(value) = overrides.header {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.header
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.header
     {
         return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
     }
@@ -722,16 +779,20 @@ fn resolve_header(
 }
 
 fn resolve_exclude(
+    overrides: &ProjectOverrides,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
 ) -> Provenanced<Vec<String>> {
+    if let Some(list) = &overrides.exclude {
+        return Provenanced::new(list.clone(), overrides.source.value_source());
+    }
     if let Some((path, cfg)) = project_toml
-        && let Some(list) = &cfg.exclude
+        && let Some(list) = &cfg.common.exclude
     {
         return Provenanced::new(list.clone(), ValueSource::ProjectConfig(path.to_owned()));
     }
     if let Some((path, defaults)) = workspace_defaults
-        && let Some(list) = &defaults.exclude
+        && let Some(list) = &defaults.common.exclude
     {
         return Provenanced::new(list.clone(), ValueSource::WorkspaceDefaults(path.to_owned()));
     }
@@ -739,22 +800,30 @@ fn resolve_exclude(
 }
 
 /// Returns `true` when effective configuration precedence opts into `package.json` entry derivation.
+///
+/// Explicit `[entries]` maps in `firkin.toml` always take precedence over `entries_mode` so setting
+/// `workspace.entries = "package-json"` never overwrites an explicit `[entries]` table.
 #[must_use]
-pub fn uses_package_json_entries(project_toml: Option<&FirkinToml>, workspace_defaults: Option<&DefaultsToml>) -> bool {
-    match project_toml.and_then(|cfg| cfg.entries.as_ref()) {
-        Some(EntriesToml::Map(_)) => false,
-        Some(EntriesToml::Mode(mode)) => mode == "package-json",
-        None => {
-            if let Some(mode) = project_toml.and_then(|cfg| cfg.workspace.as_ref()).and_then(|ws| ws.entries.as_deref())
-            {
-                mode == "package-json"
-            } else if let Some(mode) = workspace_defaults.and_then(|defaults| defaults.entries.as_deref()) {
-                mode == "package-json"
-            } else {
-                false
-            }
-        }
+pub fn uses_package_json_entries(
+    project_toml: Option<&FirkinToml>,
+    workspace_defaults: Option<&DefaultsToml>,
+    override_entries_mode: Option<EntriesMode>,
+) -> bool {
+    if let Some(EntriesToml::Map(entries)) = project_toml.and_then(|cfg| cfg.entries.as_ref())
+        && !entries.is_empty()
+    {
+        return false;
     }
+    if let Some(mode) = override_entries_mode {
+        return mode == EntriesMode::PackageJson;
+    }
+    if let Some(EntriesToml::Mode(mode)) = project_toml.and_then(|cfg| cfg.entries.as_ref()) {
+        return *mode == EntriesMode::PackageJson;
+    }
+    if let Some(mode) = project_toml.and_then(|cfg| cfg.workspace.as_ref()).and_then(|ws| ws.entries) {
+        return mode == EntriesMode::PackageJson;
+    }
+    workspace_defaults.and_then(|defaults| defaults.entries) == Some(EntriesMode::PackageJson)
 }
 
 fn resolve_entries(
@@ -762,10 +831,13 @@ fn resolve_entries(
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
     pkg_json: Option<&PackageJsonInfo>,
-    cli: &CliOverrides,
+    overrides: &ProjectOverrides,
 ) -> Result<Provenanced<Vec<ResolvedEntry>>> {
-    let use_package_json =
-        uses_package_json_entries(project_toml.map(|(_, cfg)| cfg), workspace_defaults.map(|(_, d)| d));
+    let use_package_json = uses_package_json_entries(
+        project_toml.map(|(_, cfg)| cfg),
+        workspace_defaults.map(|(_, d)| d),
+        overrides.entries_mode,
+    );
 
     let (mut raw_entries, mut source): (BTreeMap<String, String>, ValueSource) = if let Some((path, cfg)) = project_toml
         && let Some(EntriesToml::Map(entries)) = cfg.entries.as_ref()
@@ -779,15 +851,15 @@ fn resolve_entries(
         (BTreeMap::new(), ValueSource::Default)
     };
 
-    if !cli.entries.is_empty() {
-        for (name, path) in &cli.entries {
+    if !overrides.entries.is_empty() {
+        for (name, path) in &overrides.entries {
             raw_entries.insert(name.clone(), path.clone());
         }
-        source = ValueSource::CliFlag;
+        source = overrides.source.value_source();
     }
 
-    if raw_entries.is_empty() && !cli.fallback_entries.is_empty() {
-        raw_entries = cli.fallback_entries.clone();
+    if raw_entries.is_empty() && !overrides.fallback_entries.is_empty() {
+        raw_entries = overrides.fallback_entries.clone();
         source = ValueSource::Default;
     }
 
@@ -804,7 +876,7 @@ fn resolve_entries(
             skip_set.insert(name.as_str());
         }
     }
-    for name in &cli.skip {
+    for name in &overrides.skip {
         skip_set.insert(name.as_str());
     }
 
@@ -816,12 +888,16 @@ fn resolve_entries(
             .filter(|p| !p.as_str().is_empty())
             .map_or_else(|| project_root.to_owned(), Utf8Path::to_owned);
 
-        let override_cfg = project_toml.and_then(|(_, cfg)| cfg.entry.get(&name));
-        let depth = match override_cfg.and_then(|o| o.depth.as_deref()) {
-            Some(raw_depth) => DepthMode::parse(raw_depth)?,
-            None => DepthMode::Recursive,
-        };
-        let exclude_dirs = override_cfg.and_then(|o| o.exclude_dirs.clone()).unwrap_or_default();
+        let toml_override = project_toml.and_then(|(_, cfg)| cfg.entry.get(&name));
+        let mem_override = overrides.entry.get(&name);
+        let depth = mem_override
+            .and_then(|o| o.depth)
+            .or_else(|| toml_override.and_then(|o| o.depth))
+            .unwrap_or(DepthMode::Recursive);
+        let exclude_dirs = mem_override
+            .and_then(|o| o.exclude_dirs.clone())
+            .or_else(|| toml_override.and_then(|o| o.exclude_dirs.clone()))
+            .unwrap_or_default();
         let skipped = skip_set.contains(name.as_str());
 
         resolved.push(ResolvedEntry {

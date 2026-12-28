@@ -31,6 +31,7 @@ export interface FirkinOptions {
   exclude?: string[];
   skip?: string[];
   enabled?: boolean;
+  verbose?: boolean;
   force?: boolean;
   entries?: Record<string, string>;
   defaultEntries?: Record<string, string>;
@@ -108,6 +109,7 @@ export interface FileExplain {
   barrel?: string;
   excludedBy?: string;
   detail?: string;
+  diagnostics?: Diagnostic[];
 }
 
 export interface ExplainResult {
