@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ3RJ5YN2FNWT6MDQHC38NR",
+  "strategy": "manual-commit",
+  "branch": "refactor/architecture-cli-watch-napi",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "crates/firkin/src/cli/init.rs",
+    "crates/firkin/src/cli/tests.rs",
+    "crates/firkin/src/report/mod.rs",
+    "crates/firkin/src/report/tests.rs",
+    "crates/firkin/src/types/mod.rs",
+    "crates/firkin/src/workspace/mod.rs",
+    "crates/firkin/src/workspace/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48673,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6039540,
+    "output_tokens": 12896,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 172,
+    "layers": {
+      "betterleaks": 8,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 161,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d108aae891beefe9240295d202e2d63687a41951"
+  ]
+}
