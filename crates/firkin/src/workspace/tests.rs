@@ -200,10 +200,30 @@ fn discover_projects_parses_inline_pnpm_yaml_and_moon_map_and_complex_fallback()
     let moon_map_disc = discover_projects(&moon_root, false).unwrap();
     assert_eq!(moon_map_disc.projects, vec![ui.clone()]);
 
-    // 3. `.moon/workspace.yml` structured `globs:` / `sources:` falls back safely to full walk.
-    fs::write(moon_root.join(".moon/workspace.yml"), "projects:\n  globs:\n    - 'packages/*'\n").unwrap();
+    // 3. `.moon/workspace.yml` structured `globs:` / `sources:` falls back safely to full walk without dropping `sources:`.
+    let web = moon_root.join("apps/web");
+    create_base_project(&web, r#"{ "name": "web", "main": "dist/index.js" }"#);
+    fs::create_dir_all(web.join("src")).unwrap();
+    fs::write(
+        moon_root.join(".moon/workspace.yml"),
+        "projects:\n  globs:\n    - 'packages/*'\n  sources:\n    web: 'apps/web'\n",
+    )
+    .unwrap();
     let moon_fallback_disc = discover_projects(&moon_root, false).unwrap();
-    assert_eq!(moon_fallback_disc.projects, vec![ui, extra]);
+    assert_eq!(moon_fallback_disc.projects, vec![web, ui, extra]);
+
+    // 4. Zero-indent YAML sequence in `pnpm-workspace.yaml` still applies `!` negation globs.
+    let (_tmp3, zero_indent_root) = temp_utf8_dir();
+    fs::write(zero_indent_root.join("pnpm-workspace.yaml"), "packages:\n- 'packages/*'\n- '!packages/excluded'\n")
+        .unwrap();
+    let pkg_ok = zero_indent_root.join("packages/ok");
+    create_base_project(&pkg_ok, r#"{ "name": "ok", "main": "dist/index.js" }"#);
+    fs::create_dir_all(pkg_ok.join("src")).unwrap();
+    let pkg_ex = zero_indent_root.join("packages/excluded");
+    create_base_project(&pkg_ex, r#"{ "name": "excluded", "main": "dist/index.js" }"#);
+    fs::create_dir_all(pkg_ex.join("src")).unwrap();
+    let zero_indent_disc = discover_projects(&zero_indent_root, false).unwrap();
+    assert_eq!(zero_indent_disc.projects, vec![pkg_ok]);
 }
 
 #[test]

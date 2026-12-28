@@ -153,7 +153,7 @@ pub enum DepthMode {
     Recursive,
     /// Scan only files directly inside the entry source root.
     Shallow,
-    /// Stop descending at subdirectories containing an `index.tsx` or `index.ts`.
+    /// Stop descending at subdirectories containing an `index.tsx`, `index.ts`, `index.mts`, or `index.cts`.
     DirectoryModules,
 }
 

@@ -344,6 +344,14 @@ fn parse_yaml_list_for_key(path: &Utf8Path, target_key: &str) -> Option<Vec<Stri
 
         let indent = raw_line.len() - raw_line.trim_start().len();
         if indent == 0 {
+            if in_section && (trimmed == "-" || trimmed.starts_with("- ")) {
+                let item = trimmed.strip_prefix('-').unwrap_or("");
+                let cleaned = unquote_yaml_scalar(item.trim());
+                if !cleaned.is_empty() {
+                    items.push(cleaned);
+                }
+                continue;
+            }
             if let Some(rest) = trimmed.strip_prefix(&key_prefix) {
                 let rest = rest.trim();
                 if let Some(inline) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
@@ -362,7 +370,9 @@ fn parse_yaml_list_for_key(path: &Utf8Path, target_key: &str) -> Option<Vec<Stri
             continue;
         }
 
-        if in_section && let Some(item) = trimmed.strip_prefix('-') {
+        if in_section {
+            // Non-sequence child under the target key means this section is a YAML mapping, not a list.
+            let item = trimmed.strip_prefix('-')?;
             let cleaned = unquote_yaml_scalar(item.trim());
             if !cleaned.is_empty() {
                 items.push(cleaned);

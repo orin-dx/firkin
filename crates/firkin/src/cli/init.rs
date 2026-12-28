@@ -208,7 +208,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
         chosen_tsconfig.as_deref(),
         spec_ext,
         strip_internal,
-        cycles_to_emit.unwrap_or(CyclePolicy::Warn),
+        cycles_to_emit,
         &skipped_entries,
         &active_entries,
         depth,
@@ -307,7 +307,7 @@ pub(super) fn render_init_toml(
     chosen_tsconfig: Option<&Utf8Path>,
     spec_ext: crate::types::ResolvedExtension,
     strip_internal: bool,
-    cycles: CyclePolicy,
+    cycles: Option<CyclePolicy>,
     skipped_entries: &[String],
     active_entries: &BTreeMap<String, Utf8PathBuf>,
     depth: DepthMode,
@@ -324,7 +324,7 @@ pub(super) fn render_init_toml(
     {
         lines.push(format!("tsconfig = {}", toml_string(&rel_display(ts, cwd))));
     }
-    if cycles != CyclePolicy::Warn {
+    if let Some(cycles) = cycles {
         lines.push(format!("cycles = {}", toml_string(&cycles.to_string())));
     }
     if !skipped_entries.is_empty() {

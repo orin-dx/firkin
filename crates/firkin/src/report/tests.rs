@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
+use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use tempfile::TempDir;
 
 use super::*;
+use crate::config::ProjectOverrides;
+use crate::session::Session;
 use crate::types::{
     CyclePolicy, EntryPlan, ExcludeReason, FileDecision, ProjectSettings, Provenanced, ResolvedEntry,
     ResolvedExtension, TypeFormat, ValueSource,
@@ -143,4 +147,21 @@ fn generate_and_verify_reports_aggregate_counts_and_filter_derived() {
     assert_eq!(ver_report.stale, 1);
     assert_eq!(ver_report.diagnostics.len(), 1);
     assert!(!ver_report.has_error);
+}
+
+#[test]
+fn explain_file_in_disabled_project_reports_project_disabled() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/button.ts"), "export const Button = 1;\n").unwrap();
+    fs::write(root.join("firkin.toml"), "enabled = false\n").unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+    let report = ExplainReport::from_plan(&plan, Some(Utf8Path::new("src/button.ts")), false);
+    let fq = report.file_query.unwrap();
+    assert!(!fq.included);
+    assert_eq!(fq.excluded_by.as_deref(), Some("project disabled"));
+    assert_eq!(fq.detail.as_deref(), Some("enabled = false"));
 }

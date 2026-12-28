@@ -362,8 +362,9 @@ pub fn project_diagnostics_list(
 }
 
 fn build_file_explanation(plan: &ProjectPlan, query: &Utf8Path, include_derived: bool) -> FileExplanation {
+    let project_disabled = plan.diagnostics.iter().any(|diag| diag.code == "project.disabled");
     let (decision, barrel) = explain_file_decision(plan, query);
-    let included = decision.entry.is_some();
+    let included = !project_disabled && decision.entry.is_some();
     let queried_rel = decision.path.as_str();
     let queried_abs = canonicalize_best_effort(&plan.project_root.join(&decision.path));
 
@@ -380,17 +381,26 @@ fn build_file_explanation(plan: &ProjectPlan, query: &Utf8Path, include_derived:
     Diagnostic::sort_deterministic(&mut matching_diags);
     matching_diags.dedup();
 
+    let (entry, barrel, excluded_by, detail) = if project_disabled {
+        (None, None, Some("project disabled".to_owned()), Some("enabled = false".to_owned()))
+    } else if included {
+        (decision.entry, barrel.map(|b| rel_display(&b, &plan.project_root)), None, decision.detail)
+    } else {
+        (
+            None,
+            None,
+            Some(decision.excluded_by.map_or_else(|| "outside all entry territories".to_owned(), |r| r.to_string())),
+            decision.detail,
+        )
+    };
+
     FileExplanation {
         path: decision.path.to_string(),
         included,
-        entry: decision.entry,
-        barrel: barrel.map(|b| rel_display(&b, &plan.project_root)),
-        excluded_by: if included {
-            None
-        } else {
-            Some(decision.excluded_by.map_or_else(|| "outside all entry territories".to_owned(), |r| r.to_string()))
-        },
-        detail: decision.detail,
+        entry,
+        barrel,
+        excluded_by,
+        detail,
         file_diagnostics: project_diagnostics_list(&matching_diags, &plan.project_root, include_derived),
     }
 }

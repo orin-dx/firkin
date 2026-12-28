@@ -237,7 +237,7 @@ fn render_init_toml_emits_overrides_skips_and_properly_escaped_entries() {
         Some(&cwd.join("tsconfig.build.json")),
         ResolvedExtension::Js,
         true,
-        CyclePolicy::Error,
+        Some(CyclePolicy::Error),
         &["icons/brands".to_owned()],
         &entries,
         DepthMode::DirectoryModules,
@@ -260,7 +260,7 @@ fn render_init_toml_emits_overrides_skips_and_properly_escaped_entries() {
         Some(&cwd.join("tsconfig.json")),
         ResolvedExtension::None,
         false,
-        CyclePolicy::Warn,
+        None,
         &[],
         &non_index,
         DepthMode::DirectoryModules,
@@ -269,4 +269,18 @@ fn render_init_toml_emits_overrides_skips_and_properly_escaped_entries() {
     assert!(!rendered_non_index.contains("[entry.index]"));
     assert!(rendered_non_index.contains("[entry.\"client/ui\"]\ndepth = \"directory-modules\""));
     assert!(crate::config::parse_firkin_toml(Utf8Path::new("firkin.toml"), &rendered_non_index).is_ok());
+
+    // Explicit `Some(CyclePolicy::Warn)` (e.g. overriding workspace `cycles = "error"`) must be emitted.
+    let explicit_warn = render_init_toml(
+        &cwd,
+        Some(&cwd.join("tsconfig.json")),
+        ResolvedExtension::None,
+        false,
+        Some(CyclePolicy::Warn),
+        &[],
+        &non_index,
+        DepthMode::Recursive,
+        &[],
+    );
+    assert!(explicit_warn.contains("cycles = \"warn\""));
 }
