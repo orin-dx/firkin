@@ -24,7 +24,7 @@ Run one cargo command at a time; parallel cargo processes serialize on the `targ
 
 ## Current state
 
-Scaffold and spec only. No Rust code beyond an empty crate yet. Modules are declared in `lib.rs` as they are implemented, not ahead of time, and a dependency is listed only once code uses it. `Cargo.lock` does not exist until the first `cargo generate-lockfile`.
+Core Rust engine and CLI (`crates/firkin`, shipping `firkin` and `frk` binaries) are implemented and verified against TypeScript 7.1.2 (`tsc --noEmit`, `--listFilesOnly`, `--showConfig`). `Cargo.lock` is checked in; keep it up to date when adding dependencies.
 
 ## Non-negotiables
 
