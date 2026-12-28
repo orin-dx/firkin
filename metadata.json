@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAXHHZKFXK8X0Y3GT56N933S",
+  "strategy": "manual-commit",
+  "branch": "feat/land-v0-1-0",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/0-initial-release.md",
+    ".github/workflows/callisto-release.yml",
+    ".github/workflows/ci.yml",
+    "crates/firkin/src/generator/tests.rs",
+    "crates/firkin/src/scanner/tests.rs",
+    "crates/firkin/src/verify/tests.rs",
+    "packages/firkin/README.md",
+    "packages/firkin/npm/darwin-arm64/package.json",
+    "packages/firkin/npm/darwin-x64/package.json",
+    "packages/firkin/npm/linux-arm64-gnu/package.json",
+    "packages/firkin/npm/linux-x64-gnu/package.json",
+    "packages/firkin/package.json",
+    "packages/firkin/tsdown.config.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 278996,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4042134,
+    "output_tokens": 23889,
+    "api_call_count": 25
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "30cd094126dbe7f2b52fe7c3d0ba2028e84a2391"
+  ]
+}
