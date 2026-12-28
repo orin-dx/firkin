@@ -359,8 +359,11 @@ fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_
     assert!(recovered_codes.is_empty() || recovered_codes.iter().all(|c| c != "watch.cycle-error"));
 
     // 8. Deleting and recreating `src/` re-watches and regenerates cleanly.
-    fs::remove_dir_all(root.join("src")).unwrap();
-    assert!(wait_until(Duration::from_secs(3), || !root.join("src").exists()));
+    // The watcher can write the barrel back into `src/` while it is being removed, so retry until it is gone.
+    assert!(wait_until(Duration::from_secs(3), || {
+        drop(fs::remove_dir_all(root.join("src")));
+        !root.join("src").exists()
+    }));
     write_file(&root.join("src/fresh.ts"), "export const Fresh = 99;\n");
     drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
         entries.iter().any(|(_, _, c)| c.contains("export { Fresh } from \"./fresh.js\";"))
