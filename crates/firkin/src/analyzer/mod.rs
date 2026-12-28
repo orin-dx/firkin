@@ -9,10 +9,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BindingPattern, Comment, Declaration, ExportDefaultDeclarationKind, FunctionType, Statement,
+    ArrayPatternElement, BindingPattern, Comment, Declaration, ExportDefaultDeclarationKind, FunctionType, Statement,
     TSNamespaceDeclaration, TSNamespaceDeclarationBody,
 };
-use oxc_parser::{ParseOptions, Parser};
+use oxc_parser::{ParseOptions, Parser, ParserReturn};
 use oxc_resolver::Resolver;
 use oxc_span::SourceType;
 use oxc_syntax::module_record::{ExportExportName, ExportLocalName, ModuleRecord, RequestedModule};
@@ -343,14 +343,17 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
 pub fn inspect_barrel_source(source: &str, file_hint: &Utf8Path) -> ExistingBarrel {
     let allocator = Allocator::default();
     let source_type = source_type_for_path(file_hint);
-    let parse_opts = ParseOptions { enable_ident_hashes: false, ..ParseOptions::default() };
-    let ret = Parser::new(&allocator, source, source_type).with_options(parse_opts).parse();
+    let ret = parse_module(&allocator, source, source_type);
+    // Without a module record the file cannot be shown to be a pure barrel, so it is never overwritten.
+    let Some(module_record) = &ret.module_record else {
+        return ExistingBarrel { exports: Vec::new(), is_pure_barrel: false };
+    };
 
     let mut exports_map: FxHashMap<String, ExportKind> = FxHashMap::default();
-    for entry in &ret.module_record.local_export_entries {
+    for entry in &module_record.local_export_entries {
         record_export_entry(&mut exports_map, &entry.export_name, entry.is_type);
     }
-    for entry in &ret.module_record.indirect_export_entries {
+    for entry in &module_record.indirect_export_entries {
         record_export_entry(&mut exports_map, &entry.export_name, entry.is_type);
     }
 
@@ -954,7 +957,7 @@ fn collect_binding_names(pattern: &BindingPattern<'_>, out: &mut Vec<String>) {
             }
         }
         BindingPattern::ArrayPattern(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr.elements.iter().filter_map(ArrayPatternElement::as_binding_pattern) {
                 collect_binding_names(elem, out);
             }
             if let Some(rest) = &arr.rest {
@@ -1012,17 +1015,16 @@ fn parse_single_file(
 ) -> SingleFileParse {
     let parsed = {
         let source_type = source_type_for_path(path);
-        let parse_opts = ParseOptions { enable_ident_hashes: false, ..ParseOptions::default() };
-        let ret = Parser::new(allocator, source, source_type).with_options(parse_opts).parse();
+        let ret = parse_module(allocator, source, source_type);
 
-        if ret.diagnostics.is_empty() {
+        if let (true, Some(module_record)) = (ret.diagnostics.is_empty(), &ret.module_record) {
             let mut internal_cache: FxHashMap<u32, bool> = FxHashMap::default();
             let comments = &ret.program.comments;
             let semantics =
                 analyze_program_semantics(source, &ret.program.body, comments, strip_internal, &mut internal_cache);
             let mut exports: FxHashMap<String, ExportKind> = FxHashMap::default();
 
-            for entry in &ret.module_record.local_export_entries {
+            for entry in &module_record.local_export_entries {
                 if strip_internal {
                     if is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
                         || semantics.internal_impl_spans.contains(&entry.statement_span.start)
@@ -1048,7 +1050,7 @@ fn parse_single_file(
                 record_export_entry(&mut exports, &entry.export_name, entry.is_type || is_uninstantiated_ns);
             }
 
-            for entry in &ret.module_record.indirect_export_entries {
+            for entry in &module_record.indirect_export_entries {
                 if strip_internal
                     && is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
                 {
@@ -1058,7 +1060,7 @@ fn parse_single_file(
             }
 
             let mut star_exports = Vec::new();
-            for entry in &ret.module_record.star_export_entries {
+            for entry in &module_record.star_export_entries {
                 if strip_internal
                     && is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
                 {
@@ -1072,7 +1074,7 @@ fn parse_single_file(
                 }
             }
 
-            let imports = extract_recorded_imports(&ret.module_record);
+            let imports = extract_recorded_imports(module_record);
 
             SingleFileParse {
                 exports,
@@ -1082,7 +1084,10 @@ fn parse_single_file(
                 has_export_assignment: semantics.has_export_assignment,
             }
         } else {
-            let parse_errors = ret.diagnostics.iter().map(ToString::to_string).collect();
+            let mut parse_errors: Vec<String> = ret.diagnostics.iter().map(ToString::to_string).collect();
+            if ret.module_record.is_none() {
+                parse_errors.push("parser returned no module record".to_owned());
+            }
             SingleFileParse {
                 exports: FxHashMap::default(),
                 star_exports: Vec::new(),
@@ -1095,6 +1100,12 @@ fn parse_single_file(
 
     allocator.reset();
     parsed
+}
+
+/// Parses a module with the import/export record built; every export and import below is read from that record.
+fn parse_module<'a>(allocator: &'a Allocator, source: &'a str, source_type: SourceType) -> ParserReturn<'a> {
+    let options = ParseOptions { enable_ident_hashes: false, build_module_record: true, ..ParseOptions::default() };
+    Parser::new(allocator, source, source_type).with_options(options).parse()
 }
 
 fn record_export_entry(exports: &mut FxHashMap<String, ExportKind>, export_name: &ExportExportName<'_>, is_type: bool) {

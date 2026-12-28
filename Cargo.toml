@@ -62,11 +62,11 @@ blake3 = "1.8"
 tempfile = "3.27"
 
 # OXC (released in lockstep; bump together)
-oxc_parser = "0.161"
-oxc_ast = "0.161"
-oxc_span = "0.161"
-oxc_allocator = "0.161"
-oxc_syntax = "0.161"
+oxc_parser = "0.164"
+oxc_ast = "0.164"
+oxc_span = "0.164"
+oxc_allocator = "0.164"
+oxc_syntax = "0.164"
 oxc_resolver = "11.25"
 
 # Walking, matching, parallelism, watching

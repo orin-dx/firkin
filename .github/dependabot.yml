@@ -10,6 +10,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    # The Callisto action pins must match the commit .prototools pins, and dependabot follows Callisto's default
+    # branch, not its releases. Bump them by hand with .prototools.
+    ignore:
+      - dependency-name: "orin-dx/callisto*"
     groups:
       routine-actions:
         applies-to: version-updates
