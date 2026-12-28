@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ0RWV88KGW676A4AQFFWCF",
+  "strategy": "manual-commit",
+  "branch": "subagent-Docs---Spec-Reconciliation-Implementer-self-15dfc210-firkin",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/0-initial-release.md",
+    "ARCHITECTURE.md",
+    "CONTRIBUTING.md",
+    "PRINCIPLES.md",
+    "README.md",
+    "docs/benchmarks.md",
+    "docs/guide.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/04-cycles-and-diagnostics.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/10-implementation-plan.md",
+    "packages/firkin/README.md",
+    "scripts/verify-release.sh"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 193597,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3012955,
+    "output_tokens": 50816,
+    "api_call_count": 26
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1ed7cfb39ee17937f0f3c89583bfca91f655ee0e"
+  ]
+}
