@@ -5,5 +5,8 @@ export default defineConfig({
   format: ["esm"],
   dts: true,
   clean: true,
-  external: ["vite", "rolldown"],
+  fixedExtension: false,
+  deps: {
+    neverBundle: ["vite", "rolldown"],
+  },
 });

@@ -487,3 +487,41 @@ fn non_utf8_paths_emit_warning_and_continue() {
     assert_eq!(result.diagnostics[0].level, DiagnosticLevel::Warn);
     assert_eq!(result.diagnostics[0].code, "scan.non-utf8-path");
 }
+
+#[test]
+fn peer_boundaries_dedup_and_hidden_files_and_literal_separator_and_diagnostic_sort() {
+    let (_dir, root) = tempdir_utf8();
+    let src = root.join("src");
+    touch(&src.join(".helper.ts"));
+    touch(&src.join(".custom/mod.ts"));
+    touch(&src.join("top.gen.ts"));
+    touch(&src.join("nested/keep.gen.ts"));
+
+    // Two peers sharing src/hooks/ and two sibling outputs in reverse order must sort and dedup.
+    let mut entries = vec![
+        make_entry("index", src.join("index.ts"), DepthMode::Recursive),
+        make_entry("z", src.join("z.ts"), DepthMode::Recursive),
+        make_entry("a", src.join("a.ts"), DepthMode::Recursive),
+        make_entry("hooks_a", src.join("hooks/a.ts"), DepthMode::Recursive),
+        make_entry("hooks_b", src.join("hooks/b.ts"), DepthMode::Recursive),
+    ];
+    compute_peer_boundaries(&mut entries);
+    assert_eq!(entries[0].peer_excluded_subtrees, vec![RelativePath::new("hooks")]);
+    assert_eq!(entries[0].peer_output_paths, vec![src.join("a.ts"), src.join("z.ts")]);
+
+    // Single-star glob must not cross path separators, hidden non-denied paths stay included,
+    // and multiple invalid-pattern diagnostics are sorted deterministically.
+    let patterns = vec!["[z".to_owned(), "[a".to_owned(), "*.gen.ts".to_owned()];
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entries[0],
+        user_exclude_globs: &patterns,
+        tsconfig_filter: None,
+    })
+    .unwrap();
+
+    assert_eq!(rel_paths(&result), vec![".custom/mod.ts", ".helper.ts", "nested/keep.gen.ts"]);
+    assert_eq!(result.diagnostics.len(), 2);
+    assert_eq!(result.diagnostics[0].fields.get("pattern").map(String::as_str), Some("[a"));
+    assert_eq!(result.diagnostics[1].fields.get("pattern").map(String::as_str), Some("[z"));
+}

@@ -56,4 +56,16 @@ else
   fi
 fi
 
+for pkg in \
+  "@orin-dx/firkin" \
+  "@orin-dx/firkin-darwin-arm64" \
+  "@orin-dx/firkin-darwin-x64" \
+  "@orin-dx/firkin-linux-arm64-gnu" \
+  "@orin-dx/firkin-linux-x64-gnu"; do
+  check "npm package ${pkg}@${version} is published" \
+    bash -c "test \"\$(npm view '${pkg}@${version}' version 2>/dev/null)\" = '${version}'"
+  check "npm package ${pkg}@${version} carries provenance attestation" \
+    bash -c "npm view '${pkg}@${version}' dist.attestations --json 2>/dev/null | jq -e '.provenance.predicateType != null'"
+done
+
 exit "$failed"

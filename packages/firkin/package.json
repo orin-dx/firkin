@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "description": "tsconfig-aware, monorepo-aware TypeScript barrel file generator",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "homepage": "https://orin-dx.com",
   "repository": {
@@ -65,7 +68,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "tsdown": "^0.12.0",
+    "tsdown": "^0.23.13",
     "typescript": "^5.8.0"
   },
   "scripts": {

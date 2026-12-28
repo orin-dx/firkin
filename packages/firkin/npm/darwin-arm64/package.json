@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "description": "Prebuilt macOS arm64 native addon and binary for @orin-dx/firkin",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/orin-dx/firkin.git",

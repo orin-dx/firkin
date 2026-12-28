@@ -128,7 +128,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/callisto-validate@aebeedcdaa1dce8f0d9ad1836844ab6be68daf1f # callisto@0.20.0
+      - uses: orin-dx/callisto/.github/actions/callisto-validate@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
 
   node:
     name: Node
@@ -140,7 +140,31 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: "11.9.0"
+      - run: node scripts/check-packaging.mjs
       - run: node --test packages/firkin/test/plugins.test.mjs
+      - name: Build and verify npm package
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @orin-dx/firkin build
+          for file in dist/index.js dist/index.d.ts dist/vite-plugin.js dist/vite-plugin.d.ts dist/rolldown-plugin.js dist/rolldown-plugin.d.ts; do
+            test -f "packages/firkin/$file" || { echo "::error::missing built JS artifact packages/firkin/$file"; exit 1; }
+          done
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import * as main from "./packages/firkin/dist/index.js";
+            import * as vite from "./packages/firkin/dist/vite-plugin.js";
+            import * as roll from "./packages/firkin/dist/rolldown-plugin.js";
+            assert.equal(typeof main.firkinPlugin, "function");
+            assert.equal(typeof main.firkinRolldownPlugin, "function");
+            assert.equal(typeof main.resolveNativeBinaryPath, "function");
+            assert.equal(typeof vite.firkinPlugin, "function");
+            assert.equal(typeof roll.firkinRolldownPlugin, "function");
+          '
+          pnpm --filter @orin-dx/firkin pack --dry-run
 
   # The one check to require in branch protection.
   ci:

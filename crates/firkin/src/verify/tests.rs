@@ -219,3 +219,77 @@ fn prior_diagnostics_are_preserved_and_sorted_deterministically() {
     assert!(!stale.in_sync);
     assert_eq!(stale.diagnostics, in_sync.diagnostics);
 }
+
+#[test]
+fn extra_exports_only_and_trailing_newline_removal_and_lcs_cap() {
+    // Extra exports present while missing exports is empty.
+    let extra_only = verify_entry(
+        "index",
+        Utf8Path::new("src/index.ts"),
+        "export { A } from \"./a\";\n",
+        &names(&["A"]),
+        Some("export { A } from \"./a\";\nexport { Extra } from \"./extra\";\n"),
+        Some(&export_items(&["A", "Extra"])),
+        Vec::new(),
+    );
+    assert!(!extra_only.in_sync);
+    assert_eq!(extra_only.missing_exports, Vec::<String>::new());
+    assert_eq!(extra_only.extra_exports, vec!["Extra"]);
+    assert!(extra_only.diff.contains("@@ exports @@\n- Extra\n@@ lines @@"));
+
+    // Existing file has a trailing newline while expected does not.
+    let removed_nl = verify_entry(
+        "index",
+        Utf8Path::new("src/index.ts"),
+        "export { Button } from \"./button\";",
+        &names(&["Button"]),
+        Some("export { Button } from \"./button\";\n"),
+        Some(&export_items(&["Button"])),
+        Vec::new(),
+    );
+    assert!(!removed_nl.in_sync);
+    assert_eq!(
+        removed_nl.diff,
+        concat!("--- src/index.ts\n", "+++ src/index.ts (expected)\n", "@@ lines @@\n", "- <trailing newline>",)
+    );
+
+    // Missing file on disk with newline-only expected content does not emit a false trailing-newline hunk.
+    let missing_nl = verify_entry("index", Utf8Path::new("src/index.ts"), "\n", &[], None, None, Vec::new());
+    assert!(!missing_nl.in_sync);
+    assert_eq!(missing_nl.diff, "--- src/index.ts (missing)\n+++ src/index.ts (expected)\n@@ lines @@\n+ ");
+
+    // Large diff exceeding MAX_LCS_CELLS falls back to emitting all removals before all additions.
+    let mut old_lines = Vec::with_capacity(501);
+    let mut new_lines = Vec::with_capacity(501);
+    for i in 0..501 {
+        if i == 250 {
+            old_lines.push("shared".to_owned());
+            new_lines.push("shared".to_owned());
+        } else {
+            old_lines.push(format!("old_{i}"));
+            new_lines.push(format!("new_{i}"));
+        }
+    }
+    let ops = diff_lines(&old_lines.join("\n"), &new_lines.join("\n"));
+    assert_eq!(ops.len(), 1002);
+    assert!(ops[..501].iter().all(|line| line.starts_with("- ")));
+    assert!(ops[501..].iter().all(|line| line.starts_with("+ ")));
+}
+
+#[test]
+fn lcs_diff_finds_interleaved_common_subsequence_in_minimal_edits() {
+    let old =
+        concat!("keep_top\n", "old_1\n", "common_a\n", "old_2\n", "old_3\n", "common_b\n", "old_4\n", "keep_bot\n",);
+    let new =
+        concat!("keep_top\n", "new_1\n", "common_a\n", "new_2\n", "common_b\n", "new_3\n", "new_4\n", "keep_bot\n",);
+
+    assert_eq!(
+        diff_lines(old, new),
+        vec!["- old_1", "+ new_1", "- old_2", "- old_3", "+ new_2", "- old_4", "+ new_3", "+ new_4",]
+    );
+
+    // Asymmetric lengths where deletions and insertions alternate around a single shared anchor.
+    let old_asym = "a\nb\nc\nd\ne\n";
+    let new_asym = "x\nb\ny\nz\nd\n";
+    assert_eq!(diff_lines(old_asym, new_asym), vec!["- a", "+ x", "- c", "+ y", "+ z", "- e"]);
+}

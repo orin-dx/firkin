@@ -12,12 +12,19 @@ defaults:
 
 jobs:
   version-pr:
+    # After a release merge, decide reads the new tags: before execute pushes them it would re-infer released commits.
+    needs: [plan, execute]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.release != 'true' || needs.execute.result == 'success')
     runs-on: ubuntu-latest
     permissions: {contents: write, pull-requests: write}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
-      - uses: orin-dx/callisto/.github/actions/callisto-action@aebeedcdaa1dce8f0d9ad1836844ab6be68daf1f # callisto@0.20.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: {version: "11.9.0"}
+      - uses: orin-dx/callisto/.github/actions/callisto-action@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
         with: {mode: version-pr, branch: main}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -27,11 +34,8 @@ jobs:
     permissions: {contents: read}
     outputs:
       release: ${{ steps.decision.outputs.release }}
-      matrix: ${{ steps.matrix.outputs.matrix }}
-      has_napi: ${{ steps.matrix.outputs.has_napi }}
-      napi_dirs: ${{ steps.matrix.outputs.napi_dirs }}
-      has_artifacts: ${{ steps.matrix.outputs.has_artifacts }}
-      has_python: ${{ steps.matrix.outputs.has_python }}
+      has_artifacts: ${{ steps.probes.outputs.has_artifacts }}
+      has_npm: ${{ steps.probes.outputs.has_npm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
@@ -47,41 +51,31 @@ jobs:
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
       - if: steps.decision.outputs.release == 'true'
-        uses: orin-dx/callisto/.github/actions/setup-callisto@aebeedcdaa1dce8f0d9ad1836844ab6be68daf1f # callisto@0.20.0
-        with: {version: callisto@0.20.0, verification: require}
+        uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+        with: {version: callisto@0.23.0}
       - name: Plan the release
         if: steps.decision.outputs.release == 'true'
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/release-intent"
+          handoff_dir="$RUNNER_TEMP/release-intent"
+          mkdir -p "$handoff_dir"
           callisto release plan --from-release-commit "$GITHUB_SHA" --decision .callisto/release-decision.json \
             --orchestration-revision "$GITHUB_SHA" --artifact-repository "$GITHUB_REPOSITORY" \
-            --out "$RUNNER_TEMP/release-intent/release-intent.json"
-      - name: Build the matrix from napi targets and artifact slots
-        id: matrix
+            --out "$handoff_dir/release-intent.json"
+          (cd "$handoff_dir" && shasum -a 256 release-intent.json > release-intent.json.sha256)
+      - name: Inspect release intent
+        id: probes
         if: steps.decision.outputs.release == 'true'
         run: |
           set -euo pipefail
           intent="$RUNNER_TEMP/release-intent/release-intent.json"
-          report="$RUNNER_TEMP/matrix.json"
-          # Only packages in the release intent: an unrelated addon adds no build and cannot fail the plan.
+          jq -e 'has("artifactSlots") and (.artifactSlots | type) == "array" and (.operations | type) == "array"' "$intent" > /dev/null \
+            || { echo "::error::release intent has no .artifactSlots and .operations arrays"; exit 1; }
+          has_artifacts=$(jq '.artifactSlots | length > 0' "$intent")
+          has_npm=$(jq '[.operations[].id | select(.role.kind == "platformPublish" or (.role.kind == "registryPublish" and (.package | startswith("npm/"))))] | length > 0' "$intent")
           {
-            while IFS= read -r package; do
-              callisto --format json matrix --package "$package"
-            done < <(jq -r '[.operations[].id.package] | unique[]' "$intent")
-          } | jq -s '{platformTargets: (map(.platformTargets) | add // {})}' > "$report"
-          napi=$(jq -c '[.platformTargets[] | select(.kind=="napi") | .targets[] | {kind: "napi"} + .]' "$report")
-          slots=$(jq -c --slurpfile report "$report" '[.artifactSlots[] as $slot
-            | ([$report[0].platformTargets[] | select(.kind=="cargo") | .targets[]
-                | select(.artifactName == $slot.assetName and .triple == $slot.platform)] | first
-              // error("callisto matrix has no entry for artifact slot \($slot.assetName)"))
-            | {kind: "cargo"} + .]' "$RUNNER_TEMP/release-intent/release-intent.json")
-          {
-            echo "matrix=$(jq -cn --argjson napi "$napi" --argjson slots "$slots" '($napi + $slots) | map(if .hostRunner == "macos-latest" then .hostRunner = "macos-15-intel" else . end)')"
-            echo "has_napi=$(jq 'length > 0' <<< "$napi")"
-            echo "napi_dirs=$(jq -c '[.[].packageDir] | unique' <<< "$napi")"
-            echo "has_artifacts=$(jq 'length > 0' <<< "$slots")"
-            echo "has_python=$(jq '[.operations[].id | select(.role.kind == "registryPublish" and (.package | startswith("pypi/")))] | length > 0' "$intent")"
+            echo "has_artifacts=$has_artifacts"
+            echo "has_npm=$has_npm"
           } >> "$GITHUB_OUTPUT"
       - if: steps.decision.outputs.release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,27 +83,41 @@ jobs:
           name: release-intent
           path: ${{ runner.temp }}/release-intent
           if-no-files-found: error
+          retention-days: 7
 
   build:
+    name: Build ${{ matrix.id }}
     needs: plan
-    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.matrix != '[]'
+    if: needs.plan.outputs.release == 'true' && (needs.plan.outputs.has_artifacts == 'true' || needs.plan.outputs.has_npm == 'true')
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: ${{ matrix.hostRunner }}
-    permissions: {contents: read, id-token: write, attestations: write}
-    env:
-      KIND: ${{ matrix.kind }}
-      TRIPLE: ${{ matrix.triple }}
-      USE_CROSS: ${{ matrix.useCross }}
-      PACKAGE_DIR: ${{ matrix.packageDir }}
-      PACKAGE: ${{ matrix.packageName }}
-      MANIFEST_PATH: ${{ matrix.manifestPath }}
-      ASSET: ${{ matrix.artifactName }}
+        # Targets match [[release.artifact]] in callisto.toml and packages/firkin/npm/*.
+        # macos-15-intel builds both Apple targets to avoid macOS arm runner capacity issues.
+        include:
+          - id: macos
+            host: macos-15-intel
+            targets:
+              - {target: aarch64-apple-darwin, platform: darwin-arm64, asset: firkin-aarch64-apple-darwin.tar.gz}
+              - {target: x86_64-apple-darwin, platform: darwin-x64, asset: firkin-x86_64-apple-darwin.tar.gz}
+          - id: linux-x64-gnu
+            host: ubuntu-latest
+            zig: true
+            glibc: "2.28"
+            targets:
+              - {target: x86_64-unknown-linux-gnu, platform: linux-x64-gnu, asset: firkin-x86_64-unknown-linux-gnu.tar.gz}
+          - id: linux-arm64-gnu
+            host: ubuntu-latest
+            zig: true
+            glibc: "2.28"
+            targets:
+              - {target: aarch64-unknown-linux-gnu, platform: linux-arm64-gnu, asset: firkin-aarch64-unknown-linux-gnu.tar.gz}
+    runs-on: ${{ matrix.host }}
+    permissions: {contents: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
       - id: rust
         run: |
           version=$(sed -n 's/^rust = "\(.*\)"/\1/p' .prototools)
@@ -118,214 +126,298 @@ jobs:
       - uses: orin-dx/actions/setup-rust@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
         with:
           toolchain: ${{ steps.rust.outputs.version }}
-      - name: Install the Rust target
+      - name: Install Rust targets
+        env:
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
         run: |
           set -euo pipefail
-          rustup target add "$TRIPLE"
-          if [[ "$USE_CROSS" == true ]]; then cargo install cross --locked --version 0.2.5; fi
-      - name: Build the napi addon
-        if: matrix.kind == 'napi'
-        run: |
-          set -euo pipefail
-          args=(--platform --release --target "$TRIPLE" --output-dir "$RUNNER_TEMP/napi-out")
-          if [[ "$USE_CROSS" == true ]]; then args+=(--use-cross); fi
-          if [[ -n "$MANIFEST_PATH" ]]; then args+=(--manifest-path "$GITHUB_WORKSPACE/$MANIFEST_PATH"); fi
-          (cd "${PACKAGE_DIR:-.}" && npx --yes --package @napi-rs/cli@3.10.4 napi build "${args[@]}")
-      - if: matrix.kind == 'napi'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          targets=()
+          while IFS= read -r target; do
+            targets+=("$target")
+          done < <(jq -r '.[].target' <<< "$TARGETS_JSON")
+          rustup target add "${targets[@]}"
+      - if: matrix.zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          name: napi-${{ matrix.artifactName }}
-          path: ${{ runner.temp }}/napi-out/*.node
-          if-no-files-found: error
-      - name: Build and archive the release artifact
-        if: matrix.kind == 'cargo'
+          version: 0.14.1
+          use-cache: false
+      - if: matrix.zig
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-zigbuild
+      - name: Build napi addons
+        if: needs.plan.outputs.has_npm == 'true'
+        env:
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
+          ZIG: ${{ matrix.zig }}
+          GLIBC: ${{ matrix.glibc }}
         run: |
           set -euo pipefail
-          cargo_bin=cargo
-          if [[ "$USE_CROSS" == true ]]; then cargo_bin=cross; fi
-          cd "${PACKAGE_DIR:-.}"
-          "$cargo_bin" build --release --locked --target "$TRIPLE" --package "$PACKAGE"
-          metadata=$(cargo metadata --no-deps --format-version 1)
-          target_dir=$(jq -r .target_directory <<< "$metadata")
-          temp=$RUNNER_TEMP
-          if command -v cygpath > /dev/null; then target_dir=$(cygpath -u "$target_dir"); temp=$(cygpath -u "$temp"); fi
-          case "$TRIPLE" in *windows*) suffix=.exe ;; wasm32-*) suffix=.wasm ;; *) suffix= ;; esac
-          stage="$temp/release-stage"
-          out="$temp/release-assets"
-          mkdir -p "$stage" "$out"
-          jq -r --arg package "$PACKAGE" '.packages[] | select(.name == $package) | .targets[]
-            | select(.kind | index("bin")) | .name' <<< "$metadata" | while IFS= read -r bin; do
-            cp "$target_dir/$TRIPLE/release/$bin$suffix" "$stage/"
-          done
-          if [[ -z "$(ls -A "$stage")" ]]; then
-            echo "::error::$PACKAGE builds no binary target for $TRIPLE"
-            exit 1
-          fi
-          cd "$stage"
-          case "$ASSET" in
-            *.tar.gz | *.tgz) tar -czf "$out/$ASSET" ./* ;;
-            *.tar.xz) tar -cJf "$out/$ASSET" ./* ;;
-            *.zip) if command -v zip > /dev/null; then zip -q "$out/$ASSET" ./*; else 7z a -bd "$out/$ASSET" ./* > /dev/null; fi ;;
-            *)
-              binaries=(./*)
-              if [[ ${#binaries[@]} -ne 1 ]]; then
-                echo "::error::$ASSET is not an archive name, but $PACKAGE builds ${#binaries[@]} binaries"
+          mkdir -p "$RUNNER_TEMP/napi-out"
+          while IFS=' ' read -r target platform; do
+            cargo "${ZIG:+zig}build" --release --locked -p firkin-napi --target "${target}${GLIBC:+.$GLIBC}"
+            case "$target" in
+              *apple-darwin) lib="target/${target}/release/libfirkin_napi.dylib" ;;
+              *) lib="target/${target}/release/libfirkin_napi.so" ;;
+            esac
+            cp "$lib" "$RUNNER_TEMP/napi-out/firkin_napi.${platform}.node"
+          done < <(jq -r '.[] | "\(.target) \(.platform)"' <<< "$TARGETS_JSON")
+      - name: Build CLI binaries
+        env:
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
+          ZIG: ${{ matrix.zig }}
+          GLIBC: ${{ matrix.glibc }}
+        run: |
+          set -euo pipefail
+          target_args=()
+          while IFS= read -r target; do
+            target_args+=(--target "${target}${GLIBC:+.$GLIBC}")
+          done < <(jq -r '.[].target' <<< "$TARGETS_JSON")
+          cargo "${ZIG:+zig}build" --release --locked -p firkin --bin firkin "${target_args[@]}"
+          while IFS=' ' read -r target platform; do
+            mkdir -p "$RUNNER_TEMP/cli-out/cli-${platform}"
+            cp "target/${target}/release/firkin" "$RUNNER_TEMP/cli-out/cli-${platform}/firkin"
+          done < <(jq -r '.[] | "\(.target) \(.platform)"' <<< "$TARGETS_JSON")
+      - name: Check glibc floor
+        if: matrix.glibc
+        env:
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
+          GLIBC: ${{ matrix.glibc }}
+          HAS_NPM: ${{ needs.plan.outputs.has_npm }}
+        run: |
+          set -euo pipefail
+          while IFS=' ' read -r target platform; do
+            files=("target/${target}/release/firkin")
+            if [[ "$HAS_NPM" == true ]]; then
+              files+=("$RUNNER_TEMP/napi-out/firkin_napi.${platform}.node")
+            fi
+            for f in "${files[@]}"; do
+              newest=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1 || true)
+              echo "$f: newest imported symbol version ${newest:-none}"
+              if [[ -n "$newest" ]] && [[ "$(printf '%s\n' "${newest#GLIBC_}" "$GLIBC" | sort -V | tail -n 1)" != "$GLIBC" ]]; then
+                echo "::error::$f needs $newest, above the glibc $GLIBC floor"
                 exit 1
               fi
-              cp "${binaries[0]}" "$out/$ASSET"
-              ;;
-          esac
-      - if: matrix.kind == 'cargo'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release-assets/${{ matrix.artifactName }}
-      - if: matrix.kind == 'cargo'
+            done
+          done < <(jq -r '.[] | "\(.target) \(.platform)"' <<< "$TARGETS_JSON")
+      - name: Archive CLI release assets
+        if: needs.plan.outputs.has_artifacts == 'true'
+        env:
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          epoch=$(git show -s --format=%ct HEAD)
+          while IFS=' ' read -r target asset; do
+            python3 - "target/${target}/release/firkin" "$RUNNER_TEMP/release-assets/${asset}" "firkin" "$epoch" <<'PY'
+          import gzip, os, sys, tarfile
+          src, dst, arcname, mtime = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          with open(dst, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+              with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+                  info = tarfile.TarInfo(name=arcname)
+                  info.size = os.path.getsize(src)
+                  info.mtime = mtime
+                  info.mode = 0o755
+                  info.uid = 0
+                  info.gid = 0
+                  info.uname = ""
+                  info.gname = ""
+                  with open(src, "rb") as f:
+                      tf.addfile(info, f)
+          PY
+          done < <(jq -r '.[] | "\(.target) \(.asset)"' <<< "$TARGETS_JSON")
+      - if: needs.plan.outputs.has_npm == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: asset-${{ matrix.artifactName }}
-          path: ${{ runner.temp }}/release-assets/${{ matrix.artifactName }}
+          name: napi-${{ matrix.id }}
+          path: ${{ runner.temp }}/napi-out/*.node
           if-no-files-found: error
+          retention-days: 7
+      - if: needs.plan.outputs.has_npm == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.id }}
+          path: ${{ runner.temp }}/cli-out
+          if-no-files-found: error
+          retention-days: 7
+      - if: needs.plan.outputs.has_artifacts == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asset-${{ matrix.id }}
+          path: ${{ runner.temp }}/release-assets/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
-  # No registry credentials: the executing job uploads these exact files.
-  build-python:
-    needs: plan
-    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.has_python == 'true'
+  # Holds the OIDC token, so it has no checkout and runs no command: only the attestation action sees the build output.
+  attest:
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.has_artifacts == 'true'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions: {id-token: write, attestations: write}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: asset-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-assets/*
+
+  # No registry credentials: JS build and packing run here, and `execute` publishes these exact sealed tarballs.
+  pack-npm:
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.has_npm == 'true'
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@aebeedcdaa1dce8f0d9ad1836844ab6be68daf1f # callisto@0.20.0
-        with: {version: callisto@0.20.0, verification: require}
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+        with: {version: callisto@0.23.0}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: "24"}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: {version: "11.9.0"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-intent
           path: ${{ runner.temp }}/release-intent
-      - name: Build the Python distributions
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: napi-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/napi-artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cli-artifacts
+      - name: Place platform artifacts and build JS package
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/build-venv"
-          "$RUNNER_TEMP/build-venv/bin/python" -m pip install --quiet build==1.4.4
-          export PATH="$RUNNER_TEMP/build-venv/bin:$PATH"
-          mkdir -p "$RUNNER_TEMP/python-dist"
-          callisto release build-python --intent "$RUNNER_TEMP/release-intent/release-intent.json" \
-            --artifact-dir "$RUNNER_TEMP/python-dist"
+          (cd "$RUNNER_TEMP/release-intent" && shasum -a 256 -c release-intent.json.sha256)
+          pnpm install --frozen-lockfile --ignore-scripts
+          for plat in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu; do
+            pkg_dir="packages/firkin/npm/$plat"
+            node_file="$RUNNER_TEMP/napi-artifacts/firkin_napi.$plat.node"
+            cli_file="$RUNNER_TEMP/cli-artifacts/cli-$plat/firkin"
+            test -d "$pkg_dir" || { echo "::error::missing platform package directory $pkg_dir"; exit 1; }
+            test -f "$node_file" || { echo "::error::missing built napi addon $node_file"; exit 1; }
+            test -f "$cli_file" || { echo "::error::missing built CLI binary $cli_file"; exit 1; }
+            cp "$node_file" "$pkg_dir/firkin_napi.$plat.node"
+            mkdir -p "$pkg_dir/bin"
+            cp "$cli_file" "$pkg_dir/bin/firkin"
+            chmod +x "$pkg_dir/bin/firkin"
+            while IFS= read -r f; do
+              test -f "$pkg_dir/$f" || { echo "::error::missing required package file $pkg_dir/$f"; exit 1; }
+            done < <(jq -r '.files[]' "$pkg_dir/package.json")
+          done
+          pnpm --filter @orin-dx/firkin build
+          for file in dist/index.js dist/index.d.ts dist/vite-plugin.js dist/vite-plugin.d.ts dist/rolldown-plugin.js dist/rolldown-plugin.d.ts; do
+            test -f "packages/firkin/$file" || { echo "::error::missing built JS artifact packages/firkin/$file"; exit 1; }
+          done
+          test -z "$(git status --porcelain)" || { echo "::error::worktree is dirty before pack-npm"; git status --porcelain; exit 1; }
+      - name: Pack the npm packages
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/npm-dist"
+          callisto release pack-npm --intent "$RUNNER_TEMP/release-intent/release-intent.json" \
+            --artifact-dir "$RUNNER_TEMP/npm-dist"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-dist
-          path: ${{ runner.temp }}/python-dist/*
+          name: npm-dist
+          path: ${{ runner.temp }}/npm-dist/*
           if-no-files-found: error
+          retention-days: 7
 
   execute:
-    needs: [plan, build, build-python]
-    # A skipped build blocks only when it had nothing to build.
+    needs: [plan, build, attest, pack-npm]
+    # A skipped job blocks only when it had nothing to do.
     if: >-
       !cancelled() && needs.plan.outputs.release == 'true' &&
-      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.matrix == '[]')) &&
-      (needs.build-python.result == 'success' || (needs.build-python.result == 'skipped' && needs.plan.outputs.has_python != 'true'))
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.has_artifacts != 'true' && needs.plan.outputs.has_npm != 'true')) &&
+      (needs.attest.result == 'success' || (needs.attest.result == 'skipped' && needs.plan.outputs.has_artifacts != 'true')) &&
+      (needs.pack-npm.result == 'success' || (needs.pack-npm.result == 'skipped' && needs.plan.outputs.has_npm != 'true'))
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     concurrency: {group: callisto-release-execute, cancel-in-progress: false}
     permissions: {contents: write, id-token: write, attestations: read}
+    env:
+      NPM_CONFIG_PROVENANCE: "true"
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", fetch-depth: 0} # zizmor: ignore[artipacked] tag push needs persisted credentials
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@aebeedcdaa1dce8f0d9ad1836844ab6be68daf1f # callisto@0.20.0
-        with: {version: callisto@0.20.0, verification: require}
-      - name: Install twine
-        if: needs.plan.outputs.has_python == 'true'
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/publish-venv"
-          "$RUNNER_TEMP/publish-venv/bin/python" -m pip install --quiet twine==7.0.0
-          echo "$RUNNER_TEMP/publish-venv/bin" >> "$GITHUB_PATH"
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+        with: {version: callisto@0.23.0}
       # Downloads land under $RUNNER_TEMP: `release execute` requires a clean worktree.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-intent
           path: ${{ runner.temp }}/release-intent
-      - if: needs.plan.outputs.has_napi == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: napi-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/napi-artifacts
       - if: needs.plan.outputs.has_artifacts == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: asset-*
           merge-multiple: true
           path: ${{ runner.temp }}/release-assets
-      - if: needs.plan.outputs.has_napi == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - name: Place napi and CLI binary artifacts
-        if: needs.plan.outputs.has_napi == 'true'
-        run: |
-          set -euo pipefail
-          # Copy `.node` addons directly into the committed platform package directories instead of
-          # running `napi artifacts`, which overwrites tracked `npm/<plat>/package.json` manifests
-          # (stripping `bin/firkin` from `files` and dirtying the worktree).
-          for pair in \
-            "aarch64-apple-darwin:darwin-arm64" \
-            "x86_64-apple-darwin:darwin-x64" \
-            "aarch64-unknown-linux-gnu:linux-arm64-gnu" \
-            "x86_64-unknown-linux-gnu:linux-x64-gnu"; do
-            triple="${pair%%:*}"
-            plat="${pair##*:}"
-            pkg_dir="packages/firkin/npm/$plat"
-            node_file="$RUNNER_TEMP/napi-artifacts/firkin_napi.$plat.node"
-            archive="$RUNNER_TEMP/release-assets/firkin-$triple.tar.gz"
-            test -d "$pkg_dir" || { echo "::error::missing platform package directory $pkg_dir"; exit 1; }
-            test -f "$node_file" || { echo "::error::missing built napi addon $node_file"; exit 1; }
-            test -f "$archive" || { echo "::error::missing built CLI archive $archive"; exit 1; }
-            cp "$node_file" "$pkg_dir/firkin_napi.$plat.node"
-            mkdir -p "$pkg_dir/bin"
-            tar -xzf "$archive" -C "$pkg_dir/bin" ./firkin
-            chmod +x "$pkg_dir/bin/firkin"
-          done
-          git diff --exit-code -- packages/firkin/npm
-      - name: Build JS package
-        if: needs.plan.outputs.has_napi == 'true'
-        run: |
-          set -euo pipefail
-          cd packages/firkin
-          npm install --no-package-lock --no-audit --no-fund
-          npm run build
-          for file in dist/index.js dist/index.d.ts dist/vite-plugin.js dist/vite-plugin.d.ts dist/rolldown-plugin.js dist/rolldown-plugin.d.ts; do
-            test -f "$file" || { echo "::error::missing built JS artifact packages/firkin/$file"; exit 1; }
-          done
-          rm -rf node_modules
-      - if: needs.plan.outputs.has_python == 'true'
+      - if: needs.plan.outputs.has_npm == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: python-dist
+          name: npm-dist
           path: ${{ runner.temp }}/release-assets
       - name: Write the artifact manifest
-        if: needs.plan.outputs.has_artifacts == 'true' || needs.plan.outputs.has_python == 'true'
+        if: needs.plan.outputs.has_artifacts == 'true' || needs.plan.outputs.has_npm == 'true'
         env:
-          HAS_PYTHON: ${{ needs.plan.outputs.has_python }}
+          HAS_NPM: ${{ needs.plan.outputs.has_npm }}
         run: |
           set -euo pipefail
+          (cd "$RUNNER_TEMP/release-intent" && shasum -a 256 -c release-intent.json.sha256)
           args=(--intent "$RUNNER_TEMP/release-intent/release-intent.json" --artifact-dir "$RUNNER_TEMP/release-assets"
             --out "$RUNNER_TEMP/release-manifest.json")
-          if [[ "$HAS_PYTHON" == true ]]; then args+=(--seal-python); fi
+          if [[ "$HAS_NPM" == true ]]; then args+=(--seal-npm); fi
           callisto release artifact-manifest "${args[@]}"
       - name: Execute the release
         run: |
           set -euo pipefail
-          if [[ -n "${NPM_TOKEN:-}" ]]; then
-            umask 077
-            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/npmrc"
-            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
-          fi
+          (cd "$RUNNER_TEMP/release-intent" && shasum -a 256 -c release-intent.json.sha256)
           args=(--intent "$RUNNER_TEMP/release-intent/release-intent.json" --receipt "$RUNNER_TEMP/release-receipt.json"
             --orchestration-revision "$GITHUB_SHA")
           if [[ -f "$RUNNER_TEMP/release-manifest.json" ]]; then
             args+=(--artifact-manifest "$RUNNER_TEMP/release-manifest.json" --artifact-dir "$RUNNER_TEMP/release-assets")
           fi
+          if [[ -n "${NPM_TOKEN:-}" ]]; then
+            npmrc="$RUNNER_TEMP/publish-npmrc"
+            user_npmrc="${NPM_CONFIG_USERCONFIG:-${HOME:-}/.npmrc}"
+            if [[ -f "$user_npmrc" ]]; then cp "$user_npmrc" "$npmrc"; else : > "$npmrc"; fi
+            chmod 600 "$npmrc"
+            printf '\n%s\n' "//registry.npmjs.org/:_authToken=\${NPM_TOKEN}" >> "$npmrc"
+            export CALLISTO_PUBLISH_NPM_CONFIG="$npmrc"
+          fi
           callisto release execute "${args[@]}"
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}
+      - name: Summarize receipt
+        if: always()
+        run: |
+          receipt="$RUNNER_TEMP/release-receipt.json"
+          if [[ -f "$receipt" ]]; then
+            {
+              echo '### Release receipt'
+              echo '```json'
+              cat "$receipt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-receipt-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-receipt.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,3 +1,9 @@
 packages:
   - "packages/firkin"
   - "packages/firkin/npm/*"
+
+# Platform packages in packages/firkin/npm/* are declared in optionalDependencies and published
+# alongside @orin-dx/firkin. Ignoring them in the workspace install lets `--frozen-lockfile` succeed
+# before a version is published to npm.
+ignoredOptionalDependencies:
+  - "@orin-dx/firkin-*"

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/orin-dx/firkin/main/assets/brand/hero-dark.png">
+    <img src="https://raw.githubusercontent.com/orin-dx/firkin/main/assets/brand/hero-light.png" alt="firkin, an Orin DX tool" width="360">
+  </picture>
+</p>
+
 # firkin
 
 Fast, tsconfig-aware TypeScript barrel generator written in Rust on [OXC](https://oxc.rs). Part of [Orin DX](https://orin-dx.com).
