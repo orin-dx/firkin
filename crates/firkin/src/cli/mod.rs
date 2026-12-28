@@ -249,6 +249,11 @@ fn resolve_cwd(common: &CommonArgs) -> crate::error::Result<Utf8PathBuf> {
     resolve_path(dir)
 }
 
+enum ExecutionTarget {
+    Single { project_root: Utf8PathBuf, workspace_root: Option<Utf8PathBuf>, explicit_config: Option<Utf8PathBuf> },
+    Workspace { workspace_root: Utf8PathBuf, projects: Vec<Utf8PathBuf>, auto_detected_marker: Option<Utf8PathBuf> },
+}
+
 fn resolve_workspace_root(
     cwd: &Utf8Path,
     explicit_root: Option<&Utf8Path>,
@@ -257,6 +262,48 @@ fn resolve_workspace_root(
         return Ok(Some(resolve_path(root)?));
     }
     Ok(find_workspace_root(cwd).map(|ws| ws.root))
+}
+
+fn resolve_execution_target(
+    cwd: &Utf8Path,
+    common: &CommonArgs,
+    overrides: &CliOverrides,
+) -> crate::error::Result<ExecutionTarget> {
+    if common.workspace
+        && let Some(cfg) = &common.config
+    {
+        return Err(FirkinError::InvalidConfigValue {
+            key: "config".to_owned(),
+            value: cfg.to_string(),
+            expected: "omit --config in --workspace mode (use workspace root firkin.toml or --root)",
+        });
+    }
+
+    let auto_ws = if !common.workspace && overrides.entries.is_empty() && common.config.is_none() {
+        should_auto_workspace(cwd)
+    } else {
+        None
+    };
+
+    if common.workspace || auto_ws.is_some() {
+        let (ws_root, auto_detected_marker) = match (&common.root, auto_ws) {
+            (Some(r), _) => (resolve_path(r)?, None),
+            (None, Some(ws)) => (ws.root, Some(ws.marker_path)),
+            (None, None) => (find_workspace_root(cwd).map_or_else(|| cwd.to_path_buf(), |ws| ws.root), None),
+        };
+        let ws_root = crate::file_io::canonicalize_utf8(&ws_root).unwrap_or(ws_root);
+        let ws_defaults = load_workspace_defaults(&ws_root)?;
+        let discovered = discover_projects(&ws_root, ws_defaults.is_some())?;
+        return Ok(ExecutionTarget::Workspace {
+            workspace_root: ws_root,
+            projects: discovered.projects,
+            auto_detected_marker,
+        });
+    }
+
+    let workspace_root = resolve_workspace_root(cwd, common.root.as_deref())?;
+    let explicit_config = common.config.as_deref().map(|p| if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) });
+    Ok(ExecutionTarget::Single { project_root: cwd.to_path_buf(), workspace_root, explicit_config })
 }
 
 fn execute_inner<W1: std::io::Write, W2: std::io::Write>(
@@ -312,70 +359,58 @@ fn run_explain<W: std::io::Write>(
     stdout: &mut W,
 ) -> crate::error::Result<ExitCode> {
     let session = Session::new();
-    let auto_ws = if !common.workspace && overrides.entries.is_empty() && common.config.is_none() {
-        should_auto_workspace(cwd)
-    } else {
-        None
-    };
+    match resolve_execution_target(cwd, common, overrides)? {
+        ExecutionTarget::Workspace { workspace_root, projects, .. } => {
+            let ws_defaults = load_workspace_defaults(&workspace_root)?;
+            if let Some(query) = query_path {
+                let query_abs =
+                    if query.is_absolute() { resolve_path(query)? } else { resolve_path(&cwd.join(query))? };
+                let owner = projects
+                    .iter()
+                    .map(|p| crate::file_io::canonicalize_utf8(p).unwrap_or_else(|_| p.clone()))
+                    .filter(|root| query_abs.starts_with(root))
+                    .max_by_key(|root| root.components().count());
 
-    if common.workspace || auto_ws.is_some() {
-        let ws_root = match (&common.root, auto_ws) {
-            (Some(r), _) => resolve_path(r)?,
-            (None, Some(ws)) => ws.root,
-            (None, None) => find_workspace_root(cwd).map_or_else(|| cwd.to_path_buf(), |ws| ws.root),
-        };
-        let ws_root = crate::file_io::canonicalize_utf8(&ws_root).unwrap_or(ws_root);
-        let ws_defaults = load_workspace_defaults(&ws_root)?;
-        let discovered = discover_projects(&ws_root, ws_defaults.is_some())?;
+                let Some(project_root) = owner else {
+                    return Err(FirkinError::InvalidConfigValue {
+                        key: "explain".to_owned(),
+                        value: query.to_string(),
+                        expected: "a file inside a discovered workspace project, or omit the file path with --workspace",
+                    });
+                };
+                let plan = session.plan_project(
+                    &project_root,
+                    ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+                    None,
+                    overrides,
+                )?;
+                let rendered = render_explain(&plan, Some(&query_abs), render_opts);
+                write_block(stdout, &rendered)?;
+                return Ok(ExitCode::SUCCESS);
+            }
 
-        if let Some(query) = query_path {
-            let query_abs = if query.is_absolute() { resolve_path(query)? } else { resolve_path(&cwd.join(query))? };
-            let owner = discovered
-                .projects
-                .iter()
-                .map(|p| crate::file_io::canonicalize_utf8(p).unwrap_or_else(|_| p.clone()))
-                .filter(|root| query_abs.starts_with(root))
-                .max_by_key(|root| root.components().count());
-
-            let Some(project_root) = owner else {
-                return Err(FirkinError::InvalidConfigValue {
-                    key: "explain".to_owned(),
-                    value: query.to_string(),
-                    expected: "a file inside a discovered workspace project, or omit the file path with --workspace",
-                });
-            };
+            let (plans, plan_errors) = session.plan_workspace_isolated(
+                &projects,
+                ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+                overrides,
+            )?;
+            let rendered = render_explain_workspace(&workspace_root, &plans, &plan_errors, render_opts);
+            write_block(stdout, &rendered)?;
+            Ok(if has_error_diagnostic(&plan_errors) { ExitCode::from(1) } else { ExitCode::SUCCESS })
+        }
+        ExecutionTarget::Single { project_root, workspace_root, explicit_config } => {
+            let ws_defaults = workspace_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
             let plan = session.plan_project(
                 &project_root,
                 ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
-                common.config.as_deref(),
+                explicit_config.as_deref(),
                 overrides,
             )?;
-            let rendered = render_explain(&plan, Some(&query_abs), render_opts);
+            let rendered = render_explain(&plan, query_path, render_opts);
             write_block(stdout, &rendered)?;
-            return Ok(ExitCode::SUCCESS);
+            Ok(ExitCode::SUCCESS)
         }
-
-        let (plans, plan_errors) = session.plan_workspace_isolated(
-            &discovered.projects,
-            ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
-            overrides,
-        )?;
-        let rendered = render_explain_workspace(&ws_root, &plans, &plan_errors, render_opts);
-        write_block(stdout, &rendered)?;
-        return Ok(if has_error_diagnostic(&plan_errors) { ExitCode::from(1) } else { ExitCode::SUCCESS });
     }
-
-    let ws_root = resolve_workspace_root(cwd, common.root.as_deref())?;
-    let ws_defaults = ws_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
-    let plan = session.plan_project(
-        cwd,
-        ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
-        common.config.as_deref(),
-        overrides,
-    )?;
-    let rendered = render_explain(&plan, query_path, render_opts);
-    write_block(stdout, &rendered)?;
-    Ok(ExitCode::SUCCESS)
 }
 
 fn run_pipeline<W: std::io::Write>(
@@ -388,44 +423,52 @@ fn run_pipeline<W: std::io::Write>(
 ) -> crate::error::Result<ExitCode> {
     let session = Session::new();
 
-    let auto_ws = if !common.workspace && overrides.entries.is_empty() && common.config.is_none() {
-        should_auto_workspace(cwd)
-    } else {
-        None
-    };
-
-    let use_workspace = common.workspace || auto_ws.is_some();
-
-    if use_workspace {
-        let ws_root = match (&common.root, auto_ws) {
-            (Some(r), _) => resolve_path(r)?,
-            (None, Some(ws)) => {
-                if render_opts.format == RenderFormat::Text && !render_opts.quiet {
-                    write_line(stdout, &format!("workspace mode (detected {})", ws.marker_path))?;
-                }
-                ws.root
+    match resolve_execution_target(cwd, common, overrides)? {
+        ExecutionTarget::Workspace { workspace_root, projects, auto_detected_marker } => {
+            if let Some(marker) = auto_detected_marker
+                && render_opts.format == RenderFormat::Text
+                && !render_opts.quiet
+            {
+                write_line(stdout, &format!("workspace mode (detected {marker})"))?;
             }
-            (None, None) => find_workspace_root(cwd).map_or_else(|| cwd.to_path_buf(), |ws| ws.root),
-        };
-        let ws_root = crate::file_io::canonicalize_utf8(&ws_root).unwrap_or(ws_root);
-        let ws_defaults = load_workspace_defaults(&ws_root)?;
-        let discovered = discover_projects(&ws_root, ws_defaults.is_some())?;
-        let (plans, mut all_project_diags) = session.plan_workspace_isolated(
-            &discovered.projects,
-            ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
-            overrides,
-        )?;
-        let stats = session.stats();
+            let ws_defaults = load_workspace_defaults(&workspace_root)?;
+            let (plans, mut all_project_diags) = session.plan_workspace_isolated(
+                &projects,
+                ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+                overrides,
+            )?;
+            let stats = session.stats();
 
-        for plan in &plans {
-            all_project_diags.extend(plan.diagnostics.iter().cloned());
-        }
-
-        if verify_only {
-            let mut all_verify = Vec::new();
             for plan in &plans {
-                match session.verify_project(plan) {
-                    Ok(entries) => all_verify.extend(entries),
+                all_project_diags.extend(plan.diagnostics.iter().cloned());
+            }
+
+            if verify_only {
+                let mut all_verify = Vec::new();
+                for plan in &plans {
+                    match session.verify_project(plan) {
+                        Ok(entries) => all_verify.extend(entries),
+                        Err(err) => all_project_diags.push(Diagnostic::new(
+                            DiagnosticLevel::Error,
+                            "workspace.project-error",
+                            err.to_string(),
+                            Some(plan.project_root.clone()),
+                        )),
+                    }
+                }
+                Diagnostic::sort_deterministic(&mut all_project_diags);
+                let stale = all_verify.iter().any(|r| !r.in_sync);
+                let has_err = has_error_diagnostic(&all_project_diags)
+                    || all_verify.iter().any(|r| has_error_diagnostic(&r.diagnostics));
+                let rendered = render_verify(&workspace_root, &all_verify, &all_project_diags, &stats, render_opts);
+                write_block(stdout, &rendered)?;
+                return Ok(if stale || has_err { ExitCode::from(1) } else { ExitCode::SUCCESS });
+            }
+
+            let mut all_gen = Vec::new();
+            for plan in &plans {
+                match session.generate_project(plan, common.force) {
+                    Ok(entries) => all_gen.extend(entries),
                     Err(err) => all_project_diags.push(Diagnostic::new(
                         DiagnosticLevel::Error,
                         "workspace.project-error",
@@ -435,60 +478,40 @@ fn run_pipeline<W: std::io::Write>(
                 }
             }
             Diagnostic::sort_deterministic(&mut all_project_diags);
-            let stale = all_verify.iter().any(|r| !r.in_sync);
             let has_err = has_error_diagnostic(&all_project_diags)
-                || all_verify.iter().any(|r| has_error_diagnostic(&r.diagnostics));
-            let rendered = render_verify(&ws_root, &all_verify, &all_project_diags, &stats, render_opts);
+                || all_gen.iter().any(|r| has_error_diagnostic(&r.diagnostics));
+            let rendered = render_generate(&workspace_root, &all_gen, &all_project_diags, &stats, render_opts);
             write_block(stdout, &rendered)?;
-            return Ok(if stale || has_err { ExitCode::from(1) } else { ExitCode::SUCCESS });
+            Ok(if has_err { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
+        ExecutionTarget::Single { project_root, workspace_root, explicit_config } => {
+            let ws_defaults = workspace_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
+            let plan = session.plan_project(
+                &project_root,
+                ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+                explicit_config.as_deref(),
+                overrides,
+            )?;
+            let stats = session.stats();
 
-        let mut all_gen = Vec::new();
-        for plan in &plans {
-            match session.generate_project(plan, common.force) {
-                Ok(entries) => all_gen.extend(entries),
-                Err(err) => all_project_diags.push(Diagnostic::new(
-                    DiagnosticLevel::Error,
-                    "workspace.project-error",
-                    err.to_string(),
-                    Some(plan.project_root.clone()),
-                )),
+            if verify_only {
+                let results = session.verify_project(&plan)?;
+                let stale = results.iter().any(|r| !r.in_sync);
+                let has_err = has_error_diagnostic(&plan.diagnostics)
+                    || results.iter().any(|r| has_error_diagnostic(&r.diagnostics));
+                let rendered = render_verify(&plan.project_root, &results, &plan.diagnostics, &stats, render_opts);
+                write_block(stdout, &rendered)?;
+                return Ok(if stale || has_err { ExitCode::from(1) } else { ExitCode::SUCCESS });
             }
+
+            let results = session.generate_project(&plan, common.force)?;
+            let has_err =
+                has_error_diagnostic(&plan.diagnostics) || results.iter().any(|r| has_error_diagnostic(&r.diagnostics));
+            let rendered = render_generate(&plan.project_root, &results, &plan.diagnostics, &stats, render_opts);
+            write_block(stdout, &rendered)?;
+            Ok(if has_err { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
-        Diagnostic::sort_deterministic(&mut all_project_diags);
-        let has_err =
-            has_error_diagnostic(&all_project_diags) || all_gen.iter().any(|r| has_error_diagnostic(&r.diagnostics));
-        let rendered = render_generate(&ws_root, &all_gen, &all_project_diags, &stats, render_opts);
-        write_block(stdout, &rendered)?;
-        return Ok(if has_err { ExitCode::from(1) } else { ExitCode::SUCCESS });
     }
-
-    let ws_root = resolve_workspace_root(cwd, common.root.as_deref())?;
-    let ws_defaults = ws_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
-    let plan = session.plan_project(
-        cwd,
-        ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
-        common.config.as_deref(),
-        overrides,
-    )?;
-    let stats = session.stats();
-
-    if verify_only {
-        let results = session.verify_project(&plan)?;
-        let stale = results.iter().any(|r| !r.in_sync);
-        let has_err =
-            has_error_diagnostic(&plan.diagnostics) || results.iter().any(|r| has_error_diagnostic(&r.diagnostics));
-        let rendered = render_verify(&plan.project_root, &results, &plan.diagnostics, &stats, render_opts);
-        write_block(stdout, &rendered)?;
-        return Ok(if stale || has_err { ExitCode::from(1) } else { ExitCode::SUCCESS });
-    }
-
-    let results = session.generate_project(&plan, common.force)?;
-    let has_err =
-        has_error_diagnostic(&plan.diagnostics) || results.iter().any(|r| has_error_diagnostic(&r.diagnostics));
-    let rendered = render_generate(&plan.project_root, &results, &plan.diagnostics, &stats, render_opts);
-    write_block(stdout, &rendered)?;
-    Ok(if has_err { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }
 
 pub(super) fn write_line<W: std::io::Write>(writer: &mut W, line: &str) -> crate::error::Result<()> {
@@ -532,25 +555,13 @@ fn run_watch_with_stop<W: std::io::Write>(
     stdout: &mut W,
 ) -> crate::error::Result<ExitCode> {
     let session = Session::new();
-    let auto_ws = if !common.workspace && overrides.entries.is_empty() && common.config.is_none() {
-        should_auto_workspace(cwd)
-    } else {
-        None
-    };
-    let use_workspace = common.workspace || auto_ws.is_some();
-
-    let (base_dir, projects, ws_root) = if use_workspace {
-        let ws_root = match (&common.root, auto_ws) {
-            (Some(r), _) => resolve_path(r)?,
-            (None, Some(ws)) => ws.root,
-            (None, None) => find_workspace_root(cwd).map_or_else(|| cwd.to_path_buf(), |ws| ws.root),
-        };
-        let defaults = load_workspace_defaults(&ws_root)?;
-        let discovered = discover_projects(&ws_root, defaults.is_some())?;
-        (ws_root.clone(), discovered.projects, Some(ws_root))
-    } else {
-        let ws_root = resolve_workspace_root(cwd, common.root.as_deref())?;
-        (cwd.to_path_buf(), vec![cwd.to_path_buf()], ws_root)
+    let (base_dir, projects, ws_root, explicit_config) = match resolve_execution_target(cwd, common, overrides)? {
+        ExecutionTarget::Workspace { workspace_root, projects, .. } => {
+            (workspace_root.clone(), projects, Some(workspace_root), None)
+        }
+        ExecutionTarget::Single { project_root, workspace_root, explicit_config } => {
+            (project_root.clone(), vec![project_root], workspace_root, explicit_config)
+        }
     };
 
     let base_dir = crate::file_io::canonicalize_utf8(&base_dir).unwrap_or(base_dir);
@@ -558,7 +569,7 @@ fn run_watch_with_stop<W: std::io::Write>(
         &session,
         &projects,
         ws_root.as_deref(),
-        common.config.as_deref(),
+        explicit_config.as_deref(),
         overrides,
         opts,
         stop,

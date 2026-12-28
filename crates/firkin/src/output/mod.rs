@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use camino::Utf8Path;
 use michi::kv::{KvItem, KvValue};
 use michi::toon::Value as ToonValue;
-use michi::{AgentResponse, OutputFormat as MichiFormat, Section, truncate_by_count};
+use michi::{AgentResponse, OutputFormat as MichiFormat, Section, TruncationOutcome, truncate_by_count};
 use serde::Serialize;
 
 use crate::types::{
@@ -336,17 +336,7 @@ fn render_generate_text(
                     &format!("{verb} {} ({} exports)", rel_display(&entry.file, base_dir), entry.export_count),
                 );
             }
-            if outcome.truncated() {
-                push_line(
-                    &mut out,
-                    &format!(
-                        "help: showing {} of {} barrels; pass --limit {}",
-                        outcome.kept.len(),
-                        outcome.total_before,
-                        outcome.total_before
-                    ),
-                );
-            }
+            render_text_truncation_hint(&mut out, &outcome, "barrels", opts.quiet);
             let total_skipped: usize = skipped_files.values().sum();
             if total_skipped > 0 {
                 push_line(
@@ -356,19 +346,7 @@ fn render_generate_text(
             }
         }
     }
-    for diag in visible_diags {
-        if opts.quiet && diag.level != DiagnosticLevel::Error {
-            continue;
-        }
-        match &diag.file {
-            Some(file) => {
-                push_line(&mut out, &format!("{} {}: {}", diag.level, rel_display(file, base_dir), diag.message));
-            }
-            None => {
-                push_line(&mut out, &format!("{} {}", diag.level, diag.message));
-            }
-        }
-    }
+    render_text_diagnostics(&mut out, base_dir, visible_diags, opts.quiet);
     if let Some(first_warn) = visible_diags.iter().find(|d| d.level == DiagnosticLevel::Warn && d.file.is_some())
         && let Some(file) = &first_warn.file
         && !opts.quiet
@@ -494,23 +472,8 @@ pub fn render_verify(
                     }
                 }
             }
-            if outcome.truncated() && !opts.quiet {
-                push_line(
-                    &mut out,
-                    &format!(
-                        "help: showing {} of {} barrels; pass --limit {}",
-                        outcome.kept.len(),
-                        outcome.total_before,
-                        outcome.total_before
-                    ),
-                );
-            }
-            for diag in &visible_diags {
-                if opts.quiet && diag.level != DiagnosticLevel::Error {
-                    continue;
-                }
-                push_line(&mut out, &diag.to_string());
-            }
+            render_text_truncation_hint(&mut out, &outcome, "barrels", opts.quiet);
+            render_text_diagnostics(&mut out, base_dir, &visible_diags, opts.quiet);
             if stale > 0 && !opts.quiet {
                 push_line(&mut out, "help: firkin generate to update");
             }
@@ -623,33 +586,23 @@ pub fn render_explain_workspace(
         }
         RenderFormat::Text => {
             let mut out = String::new();
-            if plans.is_empty() && !opts.quiet {
-                push_line(&mut out, "workspace: 0 projects discovered");
-            }
-            for (idx, plan) in plans.iter().enumerate() {
-                if !opts.quiet {
-                    if idx > 0 {
-                        out.push('\n');
+            if !opts.quiet {
+                if plans.is_empty() {
+                    push_line(&mut out, "workspace: 0 projects discovered");
+                } else {
+                    let outcome = truncate_by_count(plans.to_vec(), opts.limit);
+                    for (idx, plan) in outcome.kept.iter().enumerate() {
+                        if idx > 0 {
+                            out.push('\n');
+                        }
+                        push_line(&mut out, &format!("project: {}", rel_display(&plan.project_root, workspace_root)));
+                        let report = build_explain_report(plan, None);
+                        out.push_str(&render_explain_text(&report, &plan.settings.entries.source));
                     }
-                    push_line(&mut out, &format!("project: {}", rel_display(&plan.project_root, workspace_root)));
-                    let report = build_explain_report(plan, None);
-                    out.push_str(&render_explain_text(&report, &plan.settings.entries.source));
+                    render_text_truncation_hint(&mut out, &outcome, "projects", opts.quiet);
                 }
             }
-            for diag in visible_diags {
-                if opts.quiet && diag.level != DiagnosticLevel::Error {
-                    continue;
-                }
-                match &diag.file {
-                    Some(file) => {
-                        push_line(
-                            &mut out,
-                            &format!("{} {}: {}", diag.level, rel_display(file, workspace_root), diag.message),
-                        );
-                    }
-                    None => push_line(&mut out, &format!("{} {}", diag.level, diag.message)),
-                }
-            }
+            render_text_diagnostics(&mut out, workspace_root, &visible_diags, opts.quiet);
             out
         }
     }
@@ -747,6 +700,34 @@ fn append_toon_diagnostics(
         &diag_outcome,
         format!("pass --limit {}", diag_outcome.total_before),
     )
+}
+
+fn render_text_diagnostics(out: &mut String, base_dir: &Utf8Path, visible_diags: &[&Diagnostic], quiet: bool) {
+    for diag in visible_diags {
+        if quiet && diag.level != DiagnosticLevel::Error {
+            continue;
+        }
+        match &diag.file {
+            Some(file) => {
+                push_line(out, &format!("{} {}: {}", diag.level, rel_display(file, base_dir), diag.message));
+            }
+            None => push_line(out, &format!("{} {}", diag.level, diag.message)),
+        }
+    }
+}
+
+fn render_text_truncation_hint<T>(out: &mut String, outcome: &TruncationOutcome<T>, noun: &str, quiet: bool) {
+    if outcome.truncated() && !quiet {
+        push_line(
+            out,
+            &format!(
+                "help: showing {} of {} {noun}; pass --limit {}",
+                outcome.kept.len(),
+                outcome.total_before,
+                outcome.total_before
+            ),
+        );
+    }
 }
 
 fn push_line(out: &mut String, line: &str) {

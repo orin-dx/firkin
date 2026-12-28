@@ -364,7 +364,7 @@ fn runtime_errors_non_barrel_force_cycles_and_malformed_inputs_exit_1() {
 
     let (code, stdout, _) = run_exec(&["verify", "--cwd", root.as_str(), "--cycles", "error"]);
     assert_eq!(code, ExitCode::from(1));
-    assert!(stdout.contains("[error]"));
+    assert!(stdout.contains("error src/b.ts:"));
 
     let (code, _, _) = run_exec(&["generate", "--cwd", root.as_str(), "--cycles", "off"]);
     assert_eq!(code, ExitCode::SUCCESS);
@@ -535,7 +535,7 @@ fn workspace_explicit_root_defaults_verify_and_cycles_error() {
 
     let (code, stdout, _) = run_exec(&["verify", "--workspace", "--cycles", "error", "--cwd", ws_root.as_str()]);
     assert_eq!(code, ExitCode::from(1));
-    assert!(stdout.contains("[error]"));
+    assert!(stdout.contains("error packages/alpha/src/cycle.ts:"));
 }
 
 #[test]
@@ -912,7 +912,16 @@ fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard()
     let (ver_ws_code, ver_ws_out, _) = run_exec(&["verify", "--workspace", "--cwd", ws_root.as_str()]);
     assert_eq!(ver_ws_code, ExitCode::from(1));
     assert!(ver_ws_out.contains("ok packages/good/src/index.ts"), "stdout: {ver_ws_out}");
-    assert!(ver_ws_out.contains("packages/bad-cfg"), "stdout: {ver_ws_out}");
+    assert!(ver_ws_out.contains("error packages/bad-cfg:"), "stdout: {ver_ws_out}");
+
+    // `--workspace` + `--config` is rejected up front with exit 2 instead of being silently ignored.
+    let (bad_combo_code, _, bad_combo_err) =
+        run_exec(&["generate", "--workspace", "--config", "custom.toml", "--cwd", ws_root.as_str()]);
+    assert_eq!(bad_combo_code, ExitCode::from(2));
+    assert!(
+        bad_combo_err.contains("omit --config") && bad_combo_err.contains("--workspace"),
+        "stderr: {bad_combo_err}"
+    );
 
     // 3. Empty workspace prints counted summary instead of silent empty output.
     let (_empty_dir, empty_ws) = temp_root();

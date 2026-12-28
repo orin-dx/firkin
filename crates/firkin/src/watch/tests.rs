@@ -141,6 +141,7 @@ fn prune_recursive_dirs_removes_nested_paths_without_string_prefix_bugs() {
 fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
     let targets = WatchTargets {
         project_roots: vec![Utf8PathBuf::from("/proj")],
+        unplanned_roots: Vec::new(),
         territories: vec![Utf8PathBuf::from("/proj/src")],
         barrel_outputs: vec![Utf8PathBuf::from("/proj/src/index.ts")],
         config_files: Vec::new(),
@@ -385,27 +386,37 @@ fn watch_projects_isolates_broken_workspace_project_and_recreates_removed_barrel
     let stop_live = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop_live);
     let healthy_worker = healthy.clone();
-    let (tx, rx) = mpsc::channel::<usize>();
+    let broken_worker = broken.clone();
+    let (tx, rx) = mpsc::channel::<Vec<Utf8PathBuf>>();
     let handle = thread::spawn(move || {
         let live_session = Session::new();
         watch_projects(
             &live_session,
-            &[healthy_worker],
+            &[healthy_worker, broken_worker],
             None,
             None,
             &CliOverrides::default(),
             WatchOptions { debounce: Duration::from_millis(30), force: false },
             &stop_worker,
             |entries, _| {
-                tx.send(entries.len()).expect("send cycle");
+                tx.send(entries.iter().map(|e| e.file.clone()).collect()).expect("send cycle");
             },
         )
     });
 
-    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("initial cycle"), 1);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("initial cycle"), vec![healthy.join("src/index.ts")]);
     thread::sleep(Duration::from_millis(100));
+
+    // Fixing broken package's tsconfig.json recovers it while healthy project is also planned.
+    write_file(&broken.join("tsconfig.json"), "{}");
+    let recovered = rx.recv_timeout(Duration::from_secs(5)).expect("recovered broken package cycle");
+    assert!(recovered.contains(&broken.join("src/index.ts")), "expected broken barrel to recover: {recovered:?}");
+    assert!(broken.join("src/index.ts").is_file());
+
+    // Deleting a barrel triggers immediate recreation.
     fs::remove_file(healthy.join("src/index.ts")).unwrap();
-    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("removed barrel cycle"), 1);
+    let recreated = rx.recv_timeout(Duration::from_secs(5)).expect("removed barrel cycle");
+    assert!(recreated.contains(&healthy.join("src/index.ts")));
     assert!(healthy.join("src/index.ts").is_file());
 
     stop_live.store(true, Ordering::Relaxed);

@@ -252,6 +252,7 @@ fn execute_cycle(
 #[derive(Debug, Default)]
 struct WatchTargets {
     project_roots: Vec<Utf8PathBuf>,
+    unplanned_roots: Vec<Utf8PathBuf>,
     territories: Vec<Utf8PathBuf>,
     barrel_outputs: Vec<Utf8PathBuf>,
     config_files: Vec<Utf8PathBuf>,
@@ -267,13 +268,16 @@ impl WatchTargets {
     ) -> Self {
         let mut project_roots: Vec<Utf8PathBuf> =
             all_projects.iter().map(|root| canonicalize_or_normalize(root)).collect();
+        let mut planned_roots: FxHashSet<Utf8PathBuf> = FxHashSet::default();
         let mut territories = Vec::new();
         let mut barrel_outputs = Vec::new();
         let mut config_files = Vec::new();
         let mut tsconfig_files = Vec::new();
 
         for plan in plans {
-            project_roots.push(canonicalize_or_normalize(&plan.project_root));
+            let root = canonicalize_or_normalize(&plan.project_root);
+            planned_roots.insert(root.clone());
+            project_roots.push(root);
 
             if let Some(tsconfig_path) = &plan.settings.tsconfig_path {
                 tsconfig_files.push(canonicalize_or_normalize(tsconfig_path));
@@ -291,6 +295,9 @@ impl WatchTargets {
             }
         }
 
+        let mut unplanned_roots: Vec<Utf8PathBuf> =
+            project_roots.iter().filter(|root| !planned_roots.contains(*root)).cloned().collect();
+
         if let Some(cfg) = explicit_config {
             config_files.push(canonicalize_or_normalize(cfg));
         }
@@ -299,12 +306,13 @@ impl WatchTargets {
         }
 
         sort_dedup(&mut project_roots);
+        sort_dedup(&mut unplanned_roots);
         sort_dedup(&mut territories);
         sort_dedup(&mut barrel_outputs);
         sort_dedup(&mut config_files);
         sort_dedup(&mut tsconfig_files);
 
-        Self { project_roots, territories, barrel_outputs, config_files, tsconfig_files }
+        Self { project_roots, unplanned_roots, territories, barrel_outputs, config_files, tsconfig_files }
     }
 
     fn recursive_watch_dirs(&self) -> Vec<Utf8PathBuf> {
@@ -413,14 +421,23 @@ fn classify_event(event: &Event, targets: &WatchTargets) -> Option<EventImpact> 
             continue;
         }
 
-        // Handle config changes when every entry is currently skipped and territories is empty.
-        if targets.territories.is_empty()
-            && let Some(name) = path.file_name()
+        // Config changes in or above any watched project root (including projects whose initial
+        // plan failed or whose entries are all skipped) must always trigger a rebuild cycle.
+        if let Some(name) = path.file_name()
             && is_config_filename(name)
             && is_config_in_watched_scope(&path, &targets.project_roots)
         {
             relevant = true;
             if is_tsconfig_filename(name) {
+                tsconfig_changed = true;
+            }
+            continue;
+        }
+
+        // Source edits inside projects that failed to plan on the previous cycle trigger retries.
+        if !targets.unplanned_roots.is_empty() && is_relevant_change(&path, &targets.unplanned_roots, &[]) {
+            relevant = true;
+            if path.file_name().is_some_and(is_tsconfig_filename) {
                 tsconfig_changed = true;
             }
         }

@@ -364,7 +364,7 @@ fn verify_stale_formats_snapshot_and_differential_parity() {
     stale src/ui/index.ts
       + Tooltip
       - OldThing
-    [warn] /proj/src/ui/tooltip.ts: component imports its own barrel
+    warn src/ui/tooltip.ts: component imports its own barrel
     help: firkin generate to update
     "
     );

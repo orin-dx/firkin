@@ -379,8 +379,8 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
     assert!(stale_text.contains("stale src/index.ts"));
     assert!(stale_text.contains("  + Tooltip"));
     assert!(stale_text.contains("  - OldThing"));
-    assert!(stale_text.contains("[warn]"));
-    assert!(stale_text.contains("[error]"));
+    assert!(stale_text.contains("warn src/a.ts: warning detail"));
+    assert!(stale_text.contains("error src/b.ts: error detail"));
     assert!(!stale_text.contains("derived ext"));
     assert!(stale_text.contains("help: firkin generate to update"));
 
@@ -392,8 +392,8 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
         RenderOptions { format: RenderFormat::Text, verbose: true, quiet: true, limit: 50 },
     );
     assert!(stale_quiet.contains("stale src/index.ts"));
-    assert!(stale_quiet.contains("[error]"));
-    assert!(!stale_quiet.contains("[warn]"));
+    assert!(stale_quiet.contains("error src/b.ts: error detail"));
+    assert!(!stale_quiet.contains("warn src/a.ts"));
     assert!(!stale_quiet.contains("derived ext"));
     assert!(!stale_quiet.contains("help: firkin generate to update"));
 
@@ -651,6 +651,14 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
     );
     assert!(text.contains("project: /proj"));
     assert!(text.contains("error packages/broken: bad tsconfig"));
+
+    let truncated_ws_explain = render_explain_workspace(
+        &base,
+        &[plan.clone(), plan.clone()],
+        &[],
+        RenderOptions { format: RenderFormat::Text, verbose: false, quiet: false, limit: 1 },
+    );
+    assert!(truncated_ws_explain.contains("help: showing 1 of 2 projects; pass --limit 2"));
 
     let json = render_explain_workspace(
         &base,
