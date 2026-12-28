@@ -219,11 +219,8 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
     let line_count = toml.lines().count();
     write_line(stdout, &format!("wrote firkin.toml ({line_count} lines)"))?;
 
-    let should_generate = if interactive {
-        prompter.confirm("Generate barrels now?", true).map_err(|detail| FirkinError::PromptAborted { detail })?
-    } else {
-        false
-    };
+    let should_generate = interactive
+        && prompter.confirm("Generate barrels now?", true).map_err(|detail| FirkinError::PromptAborted { detail })?;
 
     if should_generate {
         generate_initial_barrels(cwd, &target_toml, ws_defaults_owned.as_ref(), stdout)?;
