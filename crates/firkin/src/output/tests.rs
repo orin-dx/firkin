@@ -622,3 +622,53 @@ fn render_explain_single_file_queries_cover_included_excluded_and_outside() {
     );
     assert!(outside_toon.contains("excludedBy: outside all entry territories"));
 }
+
+#[test]
+fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats() {
+    let base = Utf8PathBuf::from("/ws");
+    let gen_empty = render_generate(&base, &[], &[], &RunStats::default(), RenderOptions::default());
+    assert_eq!(gen_empty, "summary: 0 written, 0 unchanged, 0 files skipped\n");
+
+    let ver_empty = render_verify(&base, &[], &[], &RunStats::default(), RenderOptions::default());
+    assert_eq!(ver_empty, "summary: 0 barrels checked, 0 stale\n");
+
+    let empty_ws_explain = render_explain_workspace(&base, &[], &[], RenderOptions::default());
+    assert_eq!(empty_ws_explain, "workspace: 0 projects discovered\n");
+
+    let plan = sample_plan(Some(("tsconfig.json", &[])), true);
+    let err_diag = Diagnostic::new(
+        DiagnosticLevel::Error,
+        "workspace.project-error",
+        "bad tsconfig",
+        Some(base.join("packages/broken")),
+    );
+
+    let text = render_explain_workspace(
+        &base,
+        std::slice::from_ref(&plan),
+        std::slice::from_ref(&err_diag),
+        RenderOptions::default(),
+    );
+    assert!(text.contains("project: /proj"));
+    assert!(text.contains("error packages/broken: bad tsconfig"));
+
+    let json = render_explain_workspace(
+        &base,
+        std::slice::from_ref(&plan),
+        std::slice::from_ref(&err_diag),
+        RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() },
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["workspaceRoot"], "/ws");
+    assert_eq!(parsed["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(parsed["diagnostics"].as_array().unwrap().len(), 1);
+
+    let toon = render_explain_workspace(
+        &base,
+        &[plan],
+        &[err_diag],
+        RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
+    );
+    assert!(toon.contains("projects[1]{project,tsconfig,entries,matched,excluded}:"));
+    assert!(toon.contains("diagnostics[1]{level,code,file,message}:"));
+}

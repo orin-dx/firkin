@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind};
+use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind, RemoveKind};
 use tempfile::TempDir;
 
 use super::*;
@@ -154,6 +154,10 @@ fn classify_event_ignores_access_and_detects_tsconfig_and_rescan() {
     let barrel_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(std::path::PathBuf::from("/proj/src/index.ts"));
     assert_eq!(classify_event(&barrel_event, &targets), None);
+
+    let barrel_remove =
+        Event::new(EventKind::Remove(RemoveKind::File)).add_path(std::path::PathBuf::from("/proj/src/index.ts"));
+    assert_eq!(classify_event(&barrel_remove, &targets), Some(EventImpact { tsconfig_changed: false }));
 
     let ts_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(std::path::PathBuf::from("/proj/src/button.ts"));
@@ -343,4 +347,67 @@ fn watch_projects_reloads_workspace_root_defaults_on_edit() {
     stop.store(true, Ordering::Relaxed);
     let result = handle.join().expect("watch thread join");
     assert!(result.is_ok(), "watch_projects returned error: {result:?}");
+}
+
+#[test]
+fn watch_projects_isolates_broken_workspace_project_and_recreates_removed_barrel() {
+    let (_dir, root) = tempdir_utf8();
+    let healthy = root.join("packages/healthy");
+    let broken = root.join("packages/broken");
+    write_file(&healthy.join("tsconfig.json"), "{}");
+    write_file(&healthy.join("src/ok.ts"), "export const OkVal = 1;\n");
+    write_file(&broken.join("tsconfig.json"), "{ invalid json");
+    write_file(&broken.join("src/bad.ts"), "export const BadVal = 1;\n");
+
+    let stop = Arc::new(AtomicBool::new(true));
+    let session = Session::new();
+    let mut captured_entries = Vec::new();
+    let mut captured_diags = Vec::new();
+    watch_projects(
+        &session,
+        &[healthy.clone(), broken.clone()],
+        None,
+        None,
+        &CliOverrides::default(),
+        WatchOptions { debounce: Duration::from_millis(10), force: false },
+        &stop,
+        |entries, diags| {
+            captured_entries.extend(entries.iter().map(|e| e.file.clone()));
+            captured_diags.extend(diags.iter().cloned());
+        },
+    )
+    .unwrap();
+    assert_eq!(captured_entries, vec![healthy.join("src/index.ts")]);
+    assert!(healthy.join("src/index.ts").is_file());
+    assert!(captured_diags.iter().any(|d| d.level == DiagnosticLevel::Error && d.code == "workspace.project-error"));
+
+    // Deleting a barrel during live watch triggers regeneration.
+    let stop_live = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop_live);
+    let healthy_worker = healthy.clone();
+    let (tx, rx) = mpsc::channel::<usize>();
+    let handle = thread::spawn(move || {
+        let live_session = Session::new();
+        watch_projects(
+            &live_session,
+            &[healthy_worker],
+            None,
+            None,
+            &CliOverrides::default(),
+            WatchOptions { debounce: Duration::from_millis(30), force: false },
+            &stop_worker,
+            |entries, _| {
+                tx.send(entries.len()).expect("send cycle");
+            },
+        )
+    });
+
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("initial cycle"), 1);
+    thread::sleep(Duration::from_millis(100));
+    fs::remove_file(healthy.join("src/index.ts")).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("removed barrel cycle"), 1);
+    assert!(healthy.join("src/index.ts").is_file());
+
+    stop_live.store(true, Ordering::Relaxed);
+    handle.join().expect("join watch").unwrap();
 }

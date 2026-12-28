@@ -324,6 +324,38 @@ impl Session {
         Ok(plans)
     }
 
+    /// Plans multiple workspace projects in parallel, isolating per-project failures as error
+    /// diagnostics so one broken package does not block the rest of the workspace.
+    pub fn plan_workspace_isolated(
+        &self,
+        projects: &[Utf8PathBuf],
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        cli: &CliOverrides,
+    ) -> Result<(Vec<ProjectPlan>, Vec<Diagnostic>)> {
+        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> =
+            projects.par_iter().map(|root| (root, self.plan_project(root, workspace_defaults, None, cli))).collect();
+
+        let mut plans = Vec::with_capacity(results.len());
+        let mut diagnostics = Vec::new();
+        for (root, res) in results {
+            match res {
+                Ok(plan) => plans.push(plan),
+                Err(err) => {
+                    diagnostics.push(Diagnostic::new(
+                        DiagnosticLevel::Error,
+                        "workspace.project-error",
+                        err.to_string(),
+                        Some(root.clone()),
+                    ));
+                }
+            }
+        }
+        plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        check_output_collisions(&plans)?;
+        Diagnostic::sort_deterministic(&mut diagnostics);
+        Ok((plans, diagnostics))
+    }
+
     /// Applies a [`ProjectPlan`] to disk using atomic write-on-change and the non-barrel overwrite guard.
     pub fn generate_project(&self, plan: &ProjectPlan, force: bool) -> Result<Vec<EntryGenerateResult>> {
         let mut out = Vec::with_capacity(plan.entries.len());

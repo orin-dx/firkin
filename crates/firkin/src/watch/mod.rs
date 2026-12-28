@@ -131,7 +131,7 @@ where
     F: FnMut(&[EntryGenerateResult], &[Diagnostic]),
 {
     let initial = execute_cycle(session, projects, workspace_root, explicit_config, cli, opts.force)?;
-    let mut targets = WatchTargets::from_plans(&initial.plans, explicit_config, workspace_root);
+    let mut targets = WatchTargets::from_plans(&initial.plans, projects, explicit_config, workspace_root);
 
     let fallback_path = projects.first().map_or_else(|| Utf8Path::new("."), Utf8PathBuf::as_path);
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
@@ -178,7 +178,7 @@ where
 
             match execute_cycle(session, projects, workspace_root, explicit_config, cli, opts.force) {
                 Ok(cycle) => {
-                    targets = WatchTargets::from_plans(&cycle.plans, explicit_config, workspace_root);
+                    targets = WatchTargets::from_plans(&cycle.plans, projects, explicit_config, workspace_root);
                     let delta_ops = watch_state.plan_additions(&targets);
                     if !delta_ops.is_empty()
                         && let Err(err) = watcher.update_paths(delta_ops)
@@ -219,17 +219,30 @@ fn execute_cycle(
     let loaded_ws_defaults = workspace_root.map(load_workspace_defaults).transpose()?.flatten();
     let workspace_defaults = loaded_ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
 
-    let plans = match projects {
-        [] => Vec::new(),
-        [single] => vec![session.plan_project(single, workspace_defaults, explicit_config, cli)?],
-        many => session.plan_workspace(many, workspace_defaults, cli)?,
+    let (plans, mut diagnostics) = match projects {
+        [] => (Vec::new(), Vec::new()),
+        [single] => (vec![session.plan_project(single, workspace_defaults, explicit_config, cli)?], Vec::new()),
+        many => session.plan_workspace_isolated(many, workspace_defaults, cli)?,
     };
 
+    let multi_project = projects.len() > 1;
     let mut results = Vec::new();
-    let mut diagnostics = Vec::new();
     for plan in &plans {
-        results.extend(session.generate_project(plan, force)?);
-        diagnostics.extend(plan.diagnostics.iter().cloned());
+        match session.generate_project(plan, force) {
+            Ok(generated) => {
+                results.extend(generated);
+                diagnostics.extend(plan.diagnostics.iter().cloned());
+            }
+            Err(err) if multi_project => {
+                diagnostics.push(Diagnostic::new(
+                    DiagnosticLevel::Error,
+                    "workspace.project-error",
+                    err.to_string(),
+                    Some(plan.project_root.clone()),
+                ));
+            }
+            Err(err) => return Err(err),
+        }
     }
     Diagnostic::sort_deterministic(&mut diagnostics);
 
@@ -248,10 +261,12 @@ struct WatchTargets {
 impl WatchTargets {
     fn from_plans(
         plans: &[ProjectPlan],
+        all_projects: &[Utf8PathBuf],
         explicit_config: Option<&Utf8Path>,
         workspace_root: Option<&Utf8Path>,
     ) -> Self {
-        let mut project_roots = Vec::new();
+        let mut project_roots: Vec<Utf8PathBuf> =
+            all_projects.iter().map(|root| canonicalize_or_normalize(root)).collect();
         let mut territories = Vec::new();
         let mut barrel_outputs = Vec::new();
         let mut config_files = Vec::new();
@@ -353,10 +368,11 @@ struct EventImpact {
 }
 
 fn classify_event(event: &Event, targets: &WatchTargets) -> Option<EventImpact> {
-    match event.kind {
+    let is_remove = match event.kind {
         EventKind::Access(_) => return None,
-        EventKind::Any | EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) | EventKind::Other => {}
-    }
+        EventKind::Remove(_) => true,
+        EventKind::Any | EventKind::Create(_) | EventKind::Modify(_) | EventKind::Other => false,
+    };
 
     if event.need_rescan() {
         return Some(EventImpact { tsconfig_changed: true });
@@ -370,6 +386,13 @@ fn classify_event(event: &Event, targets: &WatchTargets) -> Option<EventImpact> 
             continue;
         };
         let path = normalize_event_path(utf8_path);
+
+        // Atomic writes rename over a barrel and never emit Remove, so letting barrel removals
+        // through recreates deleted barrels without self-triggering watch loops.
+        if is_remove && targets.barrel_outputs.contains(&path) {
+            relevant = true;
+            continue;
+        }
 
         if targets.tsconfig_files.contains(&path) {
             relevant = true;

@@ -175,6 +175,14 @@ struct WireExplainReport {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct WireExplainWorkspaceReport {
+    workspace_root: String,
+    projects: Vec<WireExplainReport>,
+    diagnostics: Vec<WireDiagnostic>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct WireExplainEntry {
     name: String,
     output: String,
@@ -317,31 +325,35 @@ fn render_generate_text(
 ) -> String {
     let mut out = String::new();
     if !opts.quiet {
-        let outcome = truncate_by_count(entries.to_vec(), opts.limit);
-        for entry in &outcome.kept {
-            let verb = if entry.changed { "wrote" } else { "unchanged" };
-            push_line(
-                &mut out,
-                &format!("{verb} {} ({} exports)", rel_display(&entry.file, base_dir), entry.export_count),
-            );
-        }
-        if outcome.truncated() {
-            push_line(
-                &mut out,
-                &format!(
-                    "help: showing {} of {} barrels; pass --limit {}",
-                    outcome.kept.len(),
-                    outcome.total_before,
-                    outcome.total_before
-                ),
-            );
-        }
-        let total_skipped: usize = skipped_files.values().sum();
-        if total_skipped > 0 {
-            push_line(
-                &mut out,
-                &format!("summary: {written} written, {unchanged} unchanged, {total_skipped} files skipped"),
-            );
+        if entries.is_empty() {
+            push_line(&mut out, "summary: 0 written, 0 unchanged, 0 files skipped");
+        } else {
+            let outcome = truncate_by_count(entries.to_vec(), opts.limit);
+            for entry in &outcome.kept {
+                let verb = if entry.changed { "wrote" } else { "unchanged" };
+                push_line(
+                    &mut out,
+                    &format!("{verb} {} ({} exports)", rel_display(&entry.file, base_dir), entry.export_count),
+                );
+            }
+            if outcome.truncated() {
+                push_line(
+                    &mut out,
+                    &format!(
+                        "help: showing {} of {} barrels; pass --limit {}",
+                        outcome.kept.len(),
+                        outcome.total_before,
+                        outcome.total_before
+                    ),
+                );
+            }
+            let total_skipped: usize = skipped_files.values().sum();
+            if total_skipped > 0 {
+                push_line(
+                    &mut out,
+                    &format!("summary: {written} written, {unchanged} unchanged, {total_skipped} files skipped"),
+                );
+            }
         }
     }
     for diag in visible_diags {
@@ -455,6 +467,9 @@ pub fn render_verify(
         }
         RenderFormat::Text => {
             let mut out = String::new();
+            if entries.is_empty() && !opts.quiet {
+                push_line(&mut out, "summary: 0 barrels checked, 0 stale");
+            }
             let mut displayed: Vec<&EntryVerifyResult> =
                 entries.iter().filter(|entry| !entry.in_sync || !opts.quiet).collect();
             if displayed.len() > opts.limit {
@@ -506,6 +521,141 @@ pub fn render_verify(
 
 /// Renders an `explain` report for a project and optional specific file query.
 pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: RenderOptions) -> String {
+    let report = build_explain_report(plan, query_path);
+
+    match opts.format {
+        RenderFormat::Json => serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned()),
+        RenderFormat::Toon => {
+            let rows = report
+                .settings
+                .iter()
+                .map(|s| {
+                    vec![
+                        ToonValue::from(s.setting.as_str()),
+                        ToonValue::from(s.value.as_str()),
+                        ToonValue::from(s.source.as_str()),
+                    ]
+                })
+                .collect();
+            let mut resp = AgentResponse::new("explain").section(Section::toon(
+                "settings",
+                vec!["setting".to_owned(), "value".to_owned(), "source".to_owned()],
+                rows,
+            ));
+            if let Some(fq) = &report.file_query {
+                let mut kv = vec![
+                    KvItem::new("path", KvValue::Text(fq.path.clone())),
+                    KvItem::new("included", KvValue::Bool(fq.included)),
+                ];
+                if let Some(entry) = &fq.entry {
+                    kv.push(KvItem::new("entry", KvValue::Text(entry.clone())));
+                }
+                if let Some(reason) = &fq.excluded_by {
+                    kv.push(KvItem::new("excludedBy", KvValue::Text(reason.clone())));
+                }
+                resp = resp.section(Section::kv("file", kv));
+            }
+            resp.render(MichiFormat::Text)
+        }
+        RenderFormat::Text => render_explain_text(&report, &plan.settings.entries.source),
+    }
+}
+
+/// Renders an `explain` report across every discovered project in a workspace.
+pub fn render_explain_workspace(
+    workspace_root: &Utf8Path,
+    plans: &[ProjectPlan],
+    diagnostics: &[Diagnostic],
+    opts: RenderOptions,
+) -> String {
+    let mut all_diags = diagnostics.to_vec();
+    Diagnostic::sort_deterministic(&mut all_diags);
+    let visible_diags = filter_diagnostics(&all_diags, opts.verbose);
+
+    match opts.format {
+        RenderFormat::Json => {
+            let report = WireExplainWorkspaceReport {
+                workspace_root: workspace_root.to_string(),
+                projects: plans.iter().map(|plan| build_explain_report(plan, None)).collect(),
+                diagnostics: visible_diags.into_iter().map(|d| WireDiagnostic::from_core(d, workspace_root)).collect(),
+            };
+            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned())
+        }
+        RenderFormat::Toon => {
+            let outcome = truncate_by_count(plans.to_vec(), opts.limit);
+            let rows = outcome
+                .kept
+                .iter()
+                .map(|plan| {
+                    let report = build_explain_report(plan, None);
+                    let excluded: usize = report.excluded_files.values().sum();
+                    vec![
+                        ToonValue::from(rel_display(&plan.project_root, workspace_root)),
+                        ToonValue::from(report.tsconfig.as_deref().unwrap_or("none")),
+                        ToonValue::Int(i64::try_from(report.entries.len()).unwrap_or(i64::MAX)),
+                        ToonValue::Int(i64::try_from(report.matched_files).unwrap_or(i64::MAX)),
+                        ToonValue::Int(i64::try_from(excluded).unwrap_or(i64::MAX)),
+                    ]
+                })
+                .collect();
+            let mut resp = AgentResponse::new("explain").truncated_section(
+                Section::toon(
+                    "projects",
+                    vec![
+                        "project".to_owned(),
+                        "tsconfig".to_owned(),
+                        "entries".to_owned(),
+                        "matched".to_owned(),
+                        "excluded".to_owned(),
+                    ],
+                    rows,
+                ),
+                &outcome,
+                format!("pass --limit {}", outcome.total_before),
+            );
+            if !visible_diags.is_empty() {
+                resp = append_toon_diagnostics(resp, workspace_root, visible_diags, opts.limit);
+            }
+            if all_diags.iter().any(|d| d.level == DiagnosticLevel::Error) {
+                resp = resp.as_error();
+            }
+            resp.render(MichiFormat::Text)
+        }
+        RenderFormat::Text => {
+            let mut out = String::new();
+            if plans.is_empty() && !opts.quiet {
+                push_line(&mut out, "workspace: 0 projects discovered");
+            }
+            for (idx, plan) in plans.iter().enumerate() {
+                if !opts.quiet {
+                    if idx > 0 {
+                        out.push('\n');
+                    }
+                    push_line(&mut out, &format!("project: {}", rel_display(&plan.project_root, workspace_root)));
+                    let report = build_explain_report(plan, None);
+                    out.push_str(&render_explain_text(&report, &plan.settings.entries.source));
+                }
+            }
+            for diag in visible_diags {
+                if opts.quiet && diag.level != DiagnosticLevel::Error {
+                    continue;
+                }
+                match &diag.file {
+                    Some(file) => {
+                        push_line(
+                            &mut out,
+                            &format!("{} {}: {}", diag.level, rel_display(file, workspace_root), diag.message),
+                        );
+                    }
+                    None => push_line(&mut out, &format!("{} {}", diag.level, diag.message)),
+                }
+            }
+            out
+        }
+    }
+}
+
+fn build_explain_report(plan: &ProjectPlan, query_path: Option<&Utf8Path>) -> WireExplainReport {
     let base = &plan.project_root;
     let settings_list = vec![
         WireExplainSetting {
@@ -546,7 +696,7 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
 
     let file_query = query_path.map(|q| explain_single_file(plan, q));
 
-    let report = WireExplainReport {
+    WireExplainReport {
         project_root: plan.project_root.to_string(),
         tsconfig: plan.settings.tsconfig_path.as_deref().map(|p| rel_display(p, base)),
         tsconfig_extends: plan.settings.tsconfig_extends.iter().map(|p| rel_display(p, base)).collect(),
@@ -566,43 +716,6 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
         matched_files,
         excluded_files: excluded_map,
         file_query,
-    };
-
-    match opts.format {
-        RenderFormat::Json => serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned()),
-        RenderFormat::Toon => {
-            let rows = report
-                .settings
-                .iter()
-                .map(|s| {
-                    vec![
-                        ToonValue::from(s.setting.as_str()),
-                        ToonValue::from(s.value.as_str()),
-                        ToonValue::from(s.source.as_str()),
-                    ]
-                })
-                .collect();
-            let mut resp = AgentResponse::new("explain").section(Section::toon(
-                "settings",
-                vec!["setting".to_owned(), "value".to_owned(), "source".to_owned()],
-                rows,
-            ));
-            if let Some(fq) = &report.file_query {
-                let mut kv = vec![
-                    KvItem::new("path", KvValue::Text(fq.path.clone())),
-                    KvItem::new("included", KvValue::Bool(fq.included)),
-                ];
-                if let Some(entry) = &fq.entry {
-                    kv.push(KvItem::new("entry", KvValue::Text(entry.clone())));
-                }
-                if let Some(reason) = &fq.excluded_by {
-                    kv.push(KvItem::new("excludedBy", KvValue::Text(reason.clone())));
-                }
-                resp = resp.section(Section::kv("file", kv));
-            }
-            resp.render(MichiFormat::Text)
-        }
-        RenderFormat::Text => render_explain_text(&report, &plan.settings.entries.source),
     }
 }
 

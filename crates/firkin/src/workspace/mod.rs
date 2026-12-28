@@ -124,7 +124,16 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
             continue;
         }
 
-        let project_toml = load_firkin_toml(&firkin_toml_path)?;
+        let project_toml = match load_firkin_toml(&firkin_toml_path) {
+            Ok(cfg) => cfg,
+            Err(err) if is_root && !has_src => return Err(err),
+            Err(_err) => {
+                // Keep broken member projects in the discovered list so workspace planning reports
+                // their config error as an isolated per-project diagnostic instead of aborting siblings.
+                projects.push(dir);
+                continue;
+            }
+        };
         if let Some(cfg) = &project_toml {
             if cfg.enabled == Some(false) {
                 skipped_disabled += 1;

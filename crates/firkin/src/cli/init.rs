@@ -53,6 +53,7 @@ impl InitPrompter for DialoguerPrompter {
 pub(super) fn run_init<W1: std::io::Write, W2: std::io::Write>(
     cwd: &Utf8Path,
     yes: bool,
+    force: bool,
     stdout: &mut W1,
     stderr: &mut W2,
 ) -> Result<ExitCode> {
@@ -62,15 +63,33 @@ pub(super) fn run_init<W1: std::io::Write, W2: std::io::Write>(
         return Ok(ExitCode::from(2));
     }
     let mut prompter = DialoguerPrompter;
-    run_init_with_prompter(cwd, interactive, &mut prompter, stdout)
+    run_init_with_prompter(cwd, interactive, force, &mut prompter, stdout, stderr)
 }
 
-pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
+pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: std::io::Write>(
     cwd: &Utf8Path,
     interactive: bool,
+    force: bool,
     prompter: &mut P,
-    stdout: &mut W,
+    stdout: &mut W1,
+    stderr: &mut W2,
 ) -> Result<ExitCode> {
+    let target_toml = cwd.join("firkin.toml");
+    if target_toml.exists() && !force {
+        if interactive {
+            let overwrite = prompter
+                .confirm("firkin.toml already exists. Overwrite?", false)
+                .map_err(|detail| FirkinError::InvalidConfig { path: target_toml.clone(), detail })?;
+            if !overwrite {
+                write_line(stdout, "kept existing firkin.toml")?;
+                return Ok(ExitCode::SUCCESS);
+            }
+        } else {
+            write_line(stderr, "error: firkin.toml already exists; pass --force to overwrite")?;
+            return Ok(ExitCode::from(1));
+        }
+    }
+
     let tsconfigs = find_candidate_tsconfigs(cwd);
     let default_tsconfig = tsconfigs
         .iter()
@@ -191,7 +210,6 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W: std::io::Write>(
         &directory_module_entries,
     );
 
-    let target_toml = cwd.join("firkin.toml");
     atomic_write(&target_toml, toml.as_bytes())?;
     let line_count = toml.lines().count();
     write_line(stdout, &format!("wrote firkin.toml ({line_count} lines)"))?;

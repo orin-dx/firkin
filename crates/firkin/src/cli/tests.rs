@@ -62,8 +62,10 @@ fn interactive_init_flow_prompts_writes_config_and_generates_barrels() {
         confirm_val: true,
     };
     let mut out = Vec::new();
-    let code = run_init_with_prompter(&root, true, &mut prompter, &mut out).unwrap();
+    let mut err = Vec::new();
+    let code = run_init_with_prompter(&root, true, false, &mut prompter, &mut out, &mut err).unwrap();
     assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(String::from_utf8(err).unwrap(), "");
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("wrote firkin.toml"));
     assert!(text.contains("wrote src/index.ts"));
@@ -75,6 +77,19 @@ fn interactive_init_flow_prompts_writes_config_and_generates_barrels() {
     assert!(toml_text.contains("cycles = \"error\""));
     assert!(toml_text.contains("skip = [\"server\"]"));
     assert!(toml_text.contains("depth = \"directory-modules\""));
+
+    // Running interactive init again when firkin.toml already exists asks before overwriting; declining keeps it.
+    let mut decline_prompter = MockPrompter {
+        selects: std::collections::VecDeque::new(),
+        multi_selects: std::collections::VecDeque::new(),
+        confirm_val: false,
+    };
+    let mut out2 = Vec::new();
+    let mut err2 = Vec::new();
+    let code2 = run_init_with_prompter(&root, true, false, &mut decline_prompter, &mut out2, &mut err2).unwrap();
+    assert_eq!(code2, ExitCode::SUCCESS);
+    assert!(String::from_utf8(out2).unwrap().contains("kept existing firkin.toml"));
+    assert_eq!(std::fs::read_to_string(root.join("firkin.toml")).unwrap(), toml_text);
 }
 
 fn dummy_common(cwd: Utf8PathBuf) -> CommonArgs {

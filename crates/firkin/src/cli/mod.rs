@@ -11,9 +11,12 @@ use clap::{Args, Parser, Subcommand};
 use crate::config::{CliOverrides, json_schema_string, load_workspace_defaults};
 use crate::error::FirkinError;
 use crate::file_io::resolve_path;
-use crate::output::{DEFAULT_ROW_CAP, RenderFormat, RenderOptions, render_explain, render_generate, render_verify};
+use crate::output::{
+    DEFAULT_ROW_CAP, RenderFormat, RenderOptions, render_explain, render_explain_workspace, render_generate,
+    render_verify,
+};
 use crate::session::Session;
-use crate::types::{CyclePolicy, DiagnosticLevel, SpecifierExtension, TypeFormat};
+use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, SpecifierExtension, TypeFormat};
 use crate::watch::{WatchOptions, watch_projects};
 use crate::workspace::{discover_projects, find_workspace_root, should_auto_workspace};
 
@@ -275,7 +278,7 @@ fn execute_inner<W1: std::io::Write, W2: std::io::Write>(
         }
         Command::Init { yes } => {
             let cwd = resolve_cwd(&cli.common)?;
-            init::run_init(&cwd, yes, stdout, stderr)
+            init::run_init(&cwd, yes, cli.common.force, stdout, stderr)
         }
         Command::Watch { debounce_ms } => {
             let overrides = build_overrides(&cli.common)?;
@@ -295,20 +298,84 @@ fn execute_inner<W1: std::io::Write, W2: std::io::Write>(
         Command::Explain { path } => {
             let overrides = build_overrides(&cli.common)?;
             let cwd = resolve_cwd(&cli.common)?;
-            let session = Session::new();
-            let ws_root = resolve_workspace_root(&cwd, cli.common.root.as_deref())?;
-            let ws_defaults = ws_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
-            let plan = session.plan_project(
-                &cwd,
-                ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
-                cli.common.config.as_deref(),
-                &overrides,
-            )?;
-            let rendered = render_explain(&plan, path.as_deref(), render_opts);
-            write_block(stdout, &rendered)?;
-            Ok(ExitCode::SUCCESS)
+            run_explain(&cwd, &cli.common, &overrides, path.as_deref(), render_opts, stdout)
         }
     }
+}
+
+fn run_explain<W: std::io::Write>(
+    cwd: &Utf8Path,
+    common: &CommonArgs,
+    overrides: &CliOverrides,
+    query_path: Option<&Utf8Path>,
+    render_opts: RenderOptions,
+    stdout: &mut W,
+) -> crate::error::Result<ExitCode> {
+    let session = Session::new();
+    let auto_ws = if !common.workspace && overrides.entries.is_empty() && common.config.is_none() {
+        should_auto_workspace(cwd)
+    } else {
+        None
+    };
+
+    if common.workspace || auto_ws.is_some() {
+        let ws_root = match (&common.root, auto_ws) {
+            (Some(r), _) => resolve_path(r)?,
+            (None, Some(ws)) => ws.root,
+            (None, None) => find_workspace_root(cwd).map_or_else(|| cwd.to_path_buf(), |ws| ws.root),
+        };
+        let ws_root = crate::file_io::canonicalize_utf8(&ws_root).unwrap_or(ws_root);
+        let ws_defaults = load_workspace_defaults(&ws_root)?;
+        let discovered = discover_projects(&ws_root, ws_defaults.is_some())?;
+
+        if let Some(query) = query_path {
+            let query_abs = if query.is_absolute() { resolve_path(query)? } else { resolve_path(&cwd.join(query))? };
+            let owner = discovered
+                .projects
+                .iter()
+                .map(|p| crate::file_io::canonicalize_utf8(p).unwrap_or_else(|_| p.clone()))
+                .filter(|root| query_abs.starts_with(root))
+                .max_by_key(|root| root.components().count());
+
+            let Some(project_root) = owner else {
+                return Err(FirkinError::InvalidConfigValue {
+                    key: "explain".to_owned(),
+                    value: query.to_string(),
+                    expected: "a file inside a discovered workspace project, or omit the file path with --workspace",
+                });
+            };
+            let plan = session.plan_project(
+                &project_root,
+                ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+                common.config.as_deref(),
+                overrides,
+            )?;
+            let rendered = render_explain(&plan, Some(&query_abs), render_opts);
+            write_block(stdout, &rendered)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+
+        let (plans, plan_errors) = session.plan_workspace_isolated(
+            &discovered.projects,
+            ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+            overrides,
+        )?;
+        let rendered = render_explain_workspace(&ws_root, &plans, &plan_errors, render_opts);
+        write_block(stdout, &rendered)?;
+        return Ok(if has_error_diagnostic(&plan_errors) { ExitCode::from(1) } else { ExitCode::SUCCESS });
+    }
+
+    let ws_root = resolve_workspace_root(cwd, common.root.as_deref())?;
+    let ws_defaults = ws_root.as_deref().map(load_workspace_defaults).transpose()?.flatten();
+    let plan = session.plan_project(
+        cwd,
+        ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
+        common.config.as_deref(),
+        overrides,
+    )?;
+    let rendered = render_explain(&plan, query_path, render_opts);
+    write_block(stdout, &rendered)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_pipeline<W: std::io::Write>(
@@ -343,14 +410,13 @@ fn run_pipeline<W: std::io::Write>(
         let ws_root = crate::file_io::canonicalize_utf8(&ws_root).unwrap_or(ws_root);
         let ws_defaults = load_workspace_defaults(&ws_root)?;
         let discovered = discover_projects(&ws_root, ws_defaults.is_some())?;
-        let plans = session.plan_workspace(
+        let (plans, mut all_project_diags) = session.plan_workspace_isolated(
             &discovered.projects,
             ws_defaults.as_ref().map(|(p, d)| (p.as_path(), d)),
             overrides,
         )?;
         let stats = session.stats();
 
-        let mut all_project_diags = Vec::new();
         for plan in &plans {
             all_project_diags.extend(plan.diagnostics.iter().cloned());
         }
@@ -358,8 +424,17 @@ fn run_pipeline<W: std::io::Write>(
         if verify_only {
             let mut all_verify = Vec::new();
             for plan in &plans {
-                all_verify.extend(session.verify_project(plan)?);
+                match session.verify_project(plan) {
+                    Ok(entries) => all_verify.extend(entries),
+                    Err(err) => all_project_diags.push(Diagnostic::new(
+                        DiagnosticLevel::Error,
+                        "workspace.project-error",
+                        err.to_string(),
+                        Some(plan.project_root.clone()),
+                    )),
+                }
             }
+            Diagnostic::sort_deterministic(&mut all_project_diags);
             let stale = all_verify.iter().any(|r| !r.in_sync);
             let has_err = has_error_diagnostic(&all_project_diags)
                 || all_verify.iter().any(|r| has_error_diagnostic(&r.diagnostics));
@@ -370,8 +445,17 @@ fn run_pipeline<W: std::io::Write>(
 
         let mut all_gen = Vec::new();
         for plan in &plans {
-            all_gen.extend(session.generate_project(plan, common.force)?);
+            match session.generate_project(plan, common.force) {
+                Ok(entries) => all_gen.extend(entries),
+                Err(err) => all_project_diags.push(Diagnostic::new(
+                    DiagnosticLevel::Error,
+                    "workspace.project-error",
+                    err.to_string(),
+                    Some(plan.project_root.clone()),
+                )),
+            }
         }
+        Diagnostic::sort_deterministic(&mut all_project_diags);
         let has_err =
             has_error_diagnostic(&all_project_diags) || all_gen.iter().any(|r| has_error_diagnostic(&r.diagnostics));
         let rendered = render_generate(&ws_root, &all_gen, &all_project_diags, &stats, render_opts);

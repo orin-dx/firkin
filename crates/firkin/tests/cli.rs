@@ -850,3 +850,94 @@ fn fallback_entries_yield_to_firkin_toml_and_package_json() {
     assert_eq!(plan3.entries.len(), 1);
     assert_eq!(plan3.entries[0].name, "pkg");
 }
+
+#[test]
+fn bin_blackbox_workspace_fault_isolation_explain_empty_summary_and_init_guard() {
+    // 1. Workspace fault isolation: one broken package (non-barrel + invalid tsconfig) does not stop healthy siblings.
+    let (_dir, ws_root) = temp_root();
+    write(&ws_root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+
+    write(&ws_root, "packages/good/package.json", r#"{ "name": "@acme/good", "main": "dist/index.js" }"#);
+    write(&ws_root, "packages/good/tsconfig.json", "{}\n");
+    write(&ws_root, "packages/good/src/ok.ts", "export const Good = 1;\n");
+
+    write(&ws_root, "packages/bad-cfg/package.json", r#"{ "name": "@acme/bad-cfg", "main": "dist/index.js" }"#);
+    write(&ws_root, "packages/bad-cfg/tsconfig.json", "{ broken json");
+    write(&ws_root, "packages/bad-cfg/src/x.ts", "export const X = 1;\n");
+
+    write(&ws_root, "packages/bad-toml/package.json", r#"{ "name": "@acme/bad-toml", "main": "dist/index.js" }"#);
+    write(&ws_root, "packages/bad-toml/tsconfig.json", "{}\n");
+    write(&ws_root, "packages/bad-toml/firkin.toml", "[broken toml\n");
+    write(&ws_root, "packages/bad-toml/src/t.ts", "export const T = 1;\n");
+
+    write(&ws_root, "packages/non-barrel/package.json", r#"{ "name": "@acme/non-barrel", "main": "dist/index.js" }"#);
+    write(&ws_root, "packages/non-barrel/tsconfig.json", "{}\n");
+    write(&ws_root, "packages/non-barrel/src/a.ts", "export const A = 1;\n");
+    write(&ws_root, "packages/non-barrel/src/index.ts", "export function custom() { return 1; }\n");
+
+    let (code, stdout, _stderr) = run_bin(&["--workspace", "--cwd", ws_root.as_str()], None);
+    assert_eq!(code, 1, "broken packages must cause exit 1, stdout={stdout}");
+    assert!(
+        stdout.contains("wrote packages/good/src/index.ts (1 exports)"),
+        "healthy sibling must still run: {stdout}"
+    );
+    assert!(stdout.contains("error packages/bad-cfg:"), "tsconfig error diagnostic expected: {stdout}");
+    assert!(stdout.contains("error packages/bad-toml:"), "firkin.toml error diagnostic expected: {stdout}");
+    assert!(stdout.contains("error packages/non-barrel:"), "non-barrel error diagnostic expected: {stdout}");
+    assert!(ws_root.join("packages/good/src/index.ts").is_file());
+
+    // 2. Workspace explain (auto-workspace at root, --root, json format, and file query inside/outside).
+    let (exp_code, exp_out, _exp_err) = run_exec(&["explain", "--cwd", ws_root.as_str()]);
+    assert_eq!(exp_code, ExitCode::from(1), "bad-cfg error should exit 1: {exp_out}");
+    assert!(exp_out.contains("project: packages/good"), "stdout: {exp_out}");
+    assert!(exp_out.contains("error packages/bad-cfg:"), "stdout: {exp_out}");
+
+    let (exp_json_code, exp_json_out, _) =
+        run_exec(&["explain", "--workspace", "--root", ws_root.as_str(), "--format", "json"]);
+    assert_eq!(exp_json_code, ExitCode::from(1));
+    let parsed_exp: serde_json::Value = serde_json::from_str(&exp_json_out).unwrap();
+    assert!(parsed_exp["projects"].as_array().unwrap().len() >= 2);
+    assert!(parsed_exp["diagnostics"].as_array().unwrap().len() >= 2);
+
+    let (exp_file_code, exp_file_out, exp_file_err) =
+        run_exec(&["explain", "--workspace", "packages/good/src/ok.ts", "--cwd", ws_root.as_str()]);
+    assert_eq!(exp_file_code, ExitCode::SUCCESS, "stderr: {exp_file_err}");
+    assert!(exp_file_out.contains("status: included in entry `index`"), "stdout: {exp_file_out}");
+
+    let (exp_outside_code, _, exp_outside_err) =
+        run_exec(&["explain", "--workspace", "README.md", "--cwd", ws_root.as_str()]);
+    assert_eq!(exp_outside_code, ExitCode::from(2));
+    assert!(exp_outside_err.contains("README.md"), "stderr: {exp_outside_err}");
+
+    let (ver_ws_code, ver_ws_out, _) = run_exec(&["verify", "--workspace", "--cwd", ws_root.as_str()]);
+    assert_eq!(ver_ws_code, ExitCode::from(1));
+    assert!(ver_ws_out.contains("ok packages/good/src/index.ts"), "stdout: {ver_ws_out}");
+    assert!(ver_ws_out.contains("packages/bad-cfg"), "stdout: {ver_ws_out}");
+
+    // 3. Empty workspace prints counted summary instead of silent empty output.
+    let (_empty_dir, empty_ws) = temp_root();
+    write(&empty_ws, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    let (ver_code, ver_out, _) = run_exec(&["verify", "--workspace", "--cwd", empty_ws.as_str()]);
+    assert_eq!(ver_code, ExitCode::SUCCESS);
+    assert_eq!(ver_out, "summary: 0 barrels checked, 0 stale\n");
+    let (gen_code, gen_out, _) = run_exec(&["generate", "--workspace", "--cwd", empty_ws.as_str()]);
+    assert_eq!(gen_code, ExitCode::SUCCESS);
+    assert_eq!(gen_out, "summary: 0 written, 0 unchanged, 0 files skipped\n");
+
+    // 4. `firkin init --yes` refuses to overwrite existing `firkin.toml` until `--force` is passed.
+    let (_init_dir, init_root) = temp_root();
+    write(&init_root, "tsconfig.json", "{}\n");
+    write(&init_root, "src/a.ts", "export const A = 1;\n");
+    let custom_toml = "header = false\n# tuned manually\n";
+    write(&init_root, "firkin.toml", custom_toml);
+
+    let (refused_code, _, refused_err) = run_exec(&["init", "--yes", "--cwd", init_root.as_str()]);
+    assert_eq!(refused_code, ExitCode::from(1));
+    assert!(refused_err.contains("--force"), "stderr: {refused_err}");
+    assert_eq!(std::fs::read_to_string(init_root.join("firkin.toml")).unwrap(), custom_toml);
+
+    let (forced_code, forced_out, forced_err) = run_exec(&["init", "--yes", "--force", "--cwd", init_root.as_str()]);
+    assert_eq!(forced_code, ExitCode::SUCCESS, "stderr: {forced_err}");
+    assert!(forced_out.contains("wrote firkin.toml"));
+    assert_ne!(std::fs::read_to_string(init_root.join("firkin.toml")).unwrap(), custom_toml);
+}
