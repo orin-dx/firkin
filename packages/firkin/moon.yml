@@ -1,4 +1,4 @@
-$schema: "https://moonrepo.dev/schemas/project.json"
+$schema: "https://titon.dev/schemas/v2/project.json"
 
 # Pin the id: the directory name would collide with the `firkin` crate.
 id: "firkin-npm"
