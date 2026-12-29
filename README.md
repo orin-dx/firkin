@@ -21,7 +21,7 @@ npm install -D @orin-dx/firkin
 pnpm add -D @orin-dx/firkin
 ```
 
-**Standalone native binary** (no Node required) via [proto](https://moonrepo.dev/proto) — add to `.prototools` and run `proto install firkin`:
+**Standalone native binary** (no Node required) via [proto](https://titon.dev/proto) — add to `.prototools` and run `proto install firkin`:
 
 ```toml
 [plugins.tools]

@@ -329,21 +329,6 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
         evaluate_file(&eval_ctx, boundary_file, &mut result);
     }
 
-    if req.tsconfig_filter.is_some()
-        && result.files.is_empty()
-        && result.excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) > 0
-    {
-        result.diagnostics.push(Diagnostic::new(
-            DiagnosticLevel::Info,
-            "scan.empty-tsconfig-match",
-            format!(
-                "tsconfig.json excluded all candidate files in `{}`; check `include`/`exclude` patterns",
-                req.entry.source_dir
-            ),
-            Some(req.entry.source_dir.clone()),
-        ));
-    }
-
     result.files.sort_by(|a, b| a.0.cmp(&b.0));
     result.file_decisions.sort_by(|a, b| {
         a.path.cmp(&b.path).then_with(|| a.entry.cmp(&b.entry)).then_with(|| a.excluded_by.cmp(&b.excluded_by))

@@ -1,7 +1,13 @@
-# https://moonrepo.dev/docs/config/toolchain
-$schema: "https://moonrepo.dev/schemas/toolchains.json"
+# https://titon.dev/moon/docs/toolchain
+$schema: "https://titon.dev/schemas/v2/toolchains.json"
 
 rust:
   versionFromPrototools: true
   # proto is the single source of truth for the toolchain; moon must not write a competing rust-toolchain.toml.
   syncToolchainConfig: false
+
+# Versions come from .prototools. moon installs workspace dependencies with pnpm before running a JS task.
+javascript:
+  packageManager: "pnpm"
+node: {}
+pnpm: {}

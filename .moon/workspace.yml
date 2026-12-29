@@ -1,8 +1,9 @@
-# https://moonrepo.dev/docs/config/workspace
-$schema: "https://moonrepo.dev/schemas/workspace.json"
+# https://titon.dev/moon/docs/workspace
+$schema: "https://titon.dev/schemas/v2/workspace.json"
 
 projects:
   - "crates/*"
+  - "packages/firkin"
 
 vcs:
   client: git

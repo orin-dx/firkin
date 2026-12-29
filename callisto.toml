@@ -22,23 +22,5 @@ tag-template = "firkin@{version}"
 [release]
 product-package = "cargo/firkin"
 forge-repository = "orin-dx/firkin"
-
-[[release.artifact]]
-package = "cargo/firkin"
-target = "aarch64-apple-darwin"
-asset-name = "firkin-aarch64-apple-darwin.tar.gz"
-
-[[release.artifact]]
-package = "cargo/firkin"
-target = "x86_64-apple-darwin"
-asset-name = "firkin-x86_64-apple-darwin.tar.gz"
-
-[[release.artifact]]
-package = "cargo/firkin"
-target = "aarch64-unknown-linux-gnu"
-asset-name = "firkin-aarch64-unknown-linux-gnu.tar.gz"
-
-[[release.artifact]]
-package = "cargo/firkin"
-target = "x86_64-unknown-linux-gnu"
-asset-name = "firkin-x86_64-unknown-linux-gnu.tar.gz"
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+asset-name = "firkin-{target}.tar.gz"

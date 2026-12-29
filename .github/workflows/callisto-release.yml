@@ -6,6 +6,9 @@ on:
 
 permissions: {}
 
+# `release pending` finds unfinished releases, so runs must not overlap.
+concurrency: {group: callisto-release, cancel-in-progress: false}
+
 defaults:
   run:
     shell: bash
@@ -22,8 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: {version: "11.9.0"}
+      - uses: orin-dx/actions/setup-proto-node-pnpm@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+        with: {cache: "false"}
       - uses: orin-dx/callisto/.github/actions/callisto-action@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
         with: {mode: version-pr, branch: main}
         env:
@@ -34,32 +37,36 @@ jobs:
     permissions: {contents: read}
     outputs:
       release: ${{ steps.decision.outputs.release }}
+      source: ${{ steps.decision.outputs.source }}
       has_artifacts: ${{ steps.probes.outputs.has_artifacts }}
       has_npm: ${{ steps.probes.outputs.has_npm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
-      # Content precondition, not release detection: `release plan` requires this commit to write its decision.
-      - name: Check for a release decision
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+        with: {version: callisto@0.23.0}
+      # The oldest merged release that did not finish, wherever it sits in the push; the next push finds the next one.
+      - name: Find the release to publish
         id: decision
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          release=false
-          if git rev-parse --verify --quiet HEAD^ > /dev/null &&
-            git diff-tree --no-commit-id --name-only --diff-filter=AM -r HEAD^ HEAD | grep -qxF .callisto/release-decision.json; then
-            release=true
-          fi
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-      - if: steps.decision.outputs.release == 'true'
-        uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
-        with: {version: callisto@0.23.0}
+          source=$(callisto --format json release pending | jq -r '.pending[0].source // empty')
+          if [[ -n "$source" ]]; then git checkout --quiet --detach "$source"; fi
+          {
+            echo "release=$([[ -n "$source" ]] && echo true || echo false)"
+            echo "source=$source"
+          } >> "$GITHUB_OUTPUT"
       - name: Plan the release
         if: steps.decision.outputs.release == 'true'
+        env:
+          RELEASE_SOURCE: ${{ steps.decision.outputs.source }}
         run: |
           set -euo pipefail
           handoff_dir="$RUNNER_TEMP/release-intent"
           mkdir -p "$handoff_dir"
-          callisto release plan --from-release-commit "$GITHUB_SHA" --decision .callisto/release-decision.json \
+          callisto release plan --from-release-commit "$RELEASE_SOURCE" --decision .callisto/release-decision.json \
             --orchestration-revision "$GITHUB_SHA" --artifact-repository "$GITHUB_REPOSITORY" \
             --out "$handoff_dir/release-intent.json"
           (cd "$handoff_dir" && shasum -a 256 release-intent.json > release-intent.json.sha256)
@@ -93,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Targets match [[release.artifact]] in callisto.toml and packages/firkin/npm/*.
+        # Targets match `[release] targets` in callisto.toml and packages/firkin/npm/*.
         # macos-15-intel builds both Apple targets to avoid macOS arm runner capacity issues.
         include:
           - id: macos
@@ -117,7 +124,7 @@ jobs:
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: {ref: "${{ needs.plan.outputs.source }}", persist-credentials: false}
       - id: rust
         run: |
           version=$(sed -n 's/^rust = "\(.*\)"/\1/p' .prototools)
@@ -274,13 +281,10 @@ jobs:
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
+        with: {ref: "${{ needs.plan.outputs.source }}", fetch-depth: 0, persist-credentials: false}
       - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
         with: {version: callisto@0.23.0}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: {node-version: "24"}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: {version: "11.9.0"}
+      - uses: orin-dx/actions/setup-proto-node-pnpm@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-intent
@@ -299,7 +303,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd "$RUNNER_TEMP/release-intent" && shasum -a 256 -c release-intent.json.sha256)
-          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm install --frozen-lockfile
           for plat in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu; do
             pkg_dir="packages/firkin/npm/$plat"
             node_file="$RUNNER_TEMP/napi-artifacts/firkin_napi.$plat.node"
@@ -343,14 +347,13 @@ jobs:
       (needs.pack-npm.result == 'success' || (needs.pack-npm.result == 'skipped' && needs.plan.outputs.has_npm != 'true'))
     timeout-minutes: 45
     runs-on: ubuntu-latest
-    concurrency: {group: callisto-release-execute, cancel-in-progress: false}
     permissions: {contents: write, id-token: write, attestations: read}
     env:
       NPM_CONFIG_PROVENANCE: "true"
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {ref: "${{ github.sha }}", fetch-depth: 0} # zizmor: ignore[artipacked] tag push needs persisted credentials
+        with: {ref: "${{ needs.plan.outputs.source }}", fetch-depth: 0} # zizmor: ignore[artipacked] tag push needs persisted credentials
       - uses: orin-dx/callisto/.github/actions/setup-callisto@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
         with: {version: callisto@0.23.0}
       # Downloads land under $RUNNER_TEMP: `release execute` requires a clean worktree.

@@ -651,7 +651,7 @@ fn user_exclude_globs_with_slash_match_project_rel_only_not_source_rel() {
 }
 
 #[test]
-fn empty_tsconfig_match_emits_info_diagnostic() {
+fn tsconfig_filter_rejecting_every_file_counts_each_exclusion() {
     let (_dir, root) = tempdir_utf8();
     let src = root.join("src");
     touch(&src.join("a.ts"));
@@ -670,9 +670,7 @@ fn empty_tsconfig_match_emits_info_diagnostic() {
 
     assert_eq!(rel_paths(&result), Vec::<&str>::new());
     assert_eq!(result.excluded_counts.get(&ExcludeReason::Tsconfig), Some(&2));
-    assert_eq!(result.diagnostics.len(), 1);
-    assert_eq!(result.diagnostics[0].level, DiagnosticLevel::Info);
-    assert_eq!(result.diagnostics[0].code, "scan.empty-tsconfig-match");
+    assert_eq!(result.diagnostics, Vec::new());
 }
 
 #[cfg(unix)]

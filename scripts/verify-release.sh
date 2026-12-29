@@ -9,7 +9,7 @@ config="$root/callisto.toml"
 
 repo="$(sed -n 's/^forge-repository = "\(.*\)"/\1/p' "$config")"
 template="$(sed -n 's/^tag-template = "\(.*\)"/\1/p' "$config")"
-expected_assets="$(grep -c '^\[\[release.artifact\]\]' "$config")"
+expected_assets="$(sed -n 's/^targets = \[\(.*\)\]/\1/p' "$config" | tr ',' '\n' | grep -c .)"
 for value in "$repo" "$template"; do
   [[ -n "$value" ]] || { echo "FAIL: could not read forge-repository or tag-template from callisto.toml"; exit 2; }
 done

@@ -8,6 +8,7 @@ target/
 # Moon
 .moon/cache/
 .moon/docker/
+.moon/hooks/
 
 # Proto
 .proto/
@@ -17,6 +18,7 @@ lcov.info
 
 # Node / npm package artifacts
 node_modules/
+.pnpm-store/
 packages/firkin/dist/
 packages/firkin/npm/*/bin/
 *.node

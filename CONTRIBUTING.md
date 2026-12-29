@@ -4,10 +4,10 @@ By participating in this project, you agree to abide by the [Code of Conduct](./
 
 ## Setup
 
-[proto](https://moonrepo.dev/proto) pins the toolchain in `.prototools`; [just](https://just.systems) runs every task.
+[proto](https://titon.dev/proto) pins the toolchain in `.prototools`; [just](https://just.systems) runs every task.
 
 ```bash
-just setup          # install the pinned Rust and moon, install git hooks
+just setup          # install the .prototools toolchain (Rust, Node, pnpm, moon), JS deps and git hooks
 just install-tools  # nextest, llvm-cov, machete, mutants, deny, typos, zizmor
 ```
 
@@ -16,7 +16,10 @@ just install-tools  # nextest, llvm-cov, machete, mutants, deny, typos, zizmor
 | Recipe | What it does |
 | --- | --- |
 | `just ci` | Everything CI runs |
-| `just test` | nextest plus doctests |
+| `just test` | nextest plus doctests, with the lockfile-pinned `tsc` as the oracle |
+| `just test-ts` | npm package packaging checks, then typecheck, build and plugin tests through moon |
+| `just test-napi` | Native addon NAPI and bundler E2E, then a clean tarball install |
+| `just msrv` | `cargo check` on the `rust-version` in `Cargo.toml` |
 | `just lint` | `cargo fmt --check` and clippy with `-D warnings`, all features and no default features |
 | `just doc-check` | `cargo doc` with warnings as errors |
 | `just coverage` | Line coverage, failing below the justfile's threshold |
