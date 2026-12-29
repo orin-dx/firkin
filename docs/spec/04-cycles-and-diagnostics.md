@@ -47,7 +47,9 @@ The predecessor lost information in places the source spec shows. Each is surfac
 | `export * from "pkg"` (bare specifier) | Names omitted; no diagnostic | warn `star.unresolved`: names from `pkg` cannot be listed. Lists the specifier |
 | `export * from "./missing"` | Empty list | warn `star.missing-target` with the specifier and the resolved path tried |
 | Star re-export cycle | Empty list | `cycle.export-star` (above) |
-| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields |
+| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields, unless both resolve to the same binding |
+| `export default` in a member file | Lifted as `export { default }` | Left out of the barrel and counted under `export default` |
+| `@internal` and `omit` exports | Not counted | Counted per reason on the entry, in the generate summary and in `explain` |
 | Skipped files (defaults, patterns, tsconfig) | Not counted | `explain` reports counts per reason; `generate` prints the total skipped count |
 | Invalid exclude pattern | Warn | warn `scan.invalid-pattern` |
 
@@ -77,8 +79,10 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `cycle.peer-barrel-import` | `warn` / `error` / `info` | File imports a peer entry's barrel (`info` for erased `import type`) |
 | `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
 | `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
-| `entries.unmapped` | `warn` | A `package.json` `exports` key could not be mapped unambiguously to a source file under `entries = "package-json"` |
-| `export.duplicate` | `warn` | Two scanned files export the same symbol name outside a re-export chain |
+| `config.unmatched-omit` | `warn` | A name in `omit` matches no export in any of the project's entries |
+| `entries.module-target` | `info` | A `package.json` subpath maps to a file that declares its own exports; it is published as written and is not an entry |
+| `entries.unmapped` | `warn` / `info` | A `package.json` `exports` key could not be mapped unambiguously to a source file when entries come from `package.json` (`info` for wildcard subpaths, which expose files directly) |
+| `export.duplicate` | `warn` | Two scanned files export the same symbol name from different bindings outside a re-export chain |
 | `export.specifier-collision` | `warn` | Two source files resolve to the same generated module specifier |
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |

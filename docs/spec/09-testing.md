@@ -25,7 +25,8 @@ Implemented in Rust integration tests and fixtures. Each has a tsconfig that mak
 | `tsconfig-extends-replaces-lists` | An extending config's `include` replaces the base's |
 | `tsconfig-configdir` | `${configDir}` resolves to the extending config's directory |
 | `tsconfig-outdir-excluded` | `outDir` contents are never scanned |
-| `strip-internal-from-tsconfig` | `stripInternal: true` strips `@internal` with no firkin setting; the explicit setting overrides |
+| `strip-internal-default` | `@internal` is stripped with no firkin setting whatever tsconfig `stripInternal` says; `strip_internal = false` keeps it |
+| `export-intent` | `package.json` `exports` entries by default, an implementation-module subpath left alone, `internal/` and `_` files left out, no lifted `export default`, one binding re-exported is not a duplicate, `omit` and its unmatched-name warning; `tsc --noEmit` passes |
 | `nodenext-esm` | `moduleResolution: nodenext`, `type: module`: barrel writes `./button.js`, and `tsc --noEmit` passes |
 | `nodenext-cjs` | Same config under `type: commonjs`: extensionless |
 | `bundler-resolution` | Extensionless under `bundler` |

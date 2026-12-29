@@ -156,6 +156,7 @@ struct WireGenerateReport {
     written: usize,
     unchanged: usize,
     skipped_files: BTreeMap<String, usize>,
+    omitted_exports: BTreeMap<String, usize>,
     diagnostics: Vec<WireDiagnostic>,
     stats: WireStats,
 }
@@ -167,6 +168,7 @@ impl From<&GenerateReport> for WireGenerateReport {
             written: r.written,
             unchanged: r.unchanged,
             skipped_files: r.skipped_files.clone(),
+            omitted_exports: r.omitted_exports.clone(),
             diagnostics: r.diagnostics.iter().map(WireDiagnostic::from).collect(),
             stats: WireStats::from(&r.stats),
         }
@@ -311,6 +313,7 @@ struct WireExplainReport {
     entries: Vec<WireExplainEntry>,
     matched_files: usize,
     excluded_files: BTreeMap<String, usize>,
+    omitted_exports: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_query: Option<WireFileExplain>,
 }
@@ -325,6 +328,7 @@ impl From<&ExplainReport> for WireExplainReport {
             entries: r.entries.iter().map(WireExplainEntry::from).collect(),
             matched_files: r.matched_files,
             excluded_files: r.excluded_files.clone(),
+            omitted_exports: r.omitted_exports.clone(),
             file_query: r.file_query.as_ref().map(WireFileExplain::from),
         }
     }
@@ -419,6 +423,12 @@ pub fn render_generate(
                         KvItem::new("written", KvValue::Int(i64::try_from(report.written).unwrap_or(i64::MAX))),
                         KvItem::new("unchanged", KvValue::Int(i64::try_from(report.unchanged).unwrap_or(i64::MAX))),
                         KvItem::new("skipped", KvValue::Int(i64::try_from(total_skipped).unwrap_or(i64::MAX))),
+                        KvItem::new(
+                            "omittedExports",
+                            KvValue::Int(
+                                i64::try_from(report.omitted_exports.values().sum::<usize>()).unwrap_or(i64::MAX),
+                            ),
+                        ),
                     ],
                 ));
 
@@ -448,24 +458,21 @@ fn render_generate_text(report: &GenerateReport, opts: RenderOptions) -> String 
             render_text_truncation_hint(&mut out, &window, "barrels", opts.quiet);
 
             let total_skipped: usize = report.skipped_files.values().sum();
-            if total_skipped > 0 {
-                let breakdown: Vec<String> =
-                    report.skipped_files.iter().map(|(reason, count)| format!("{reason} {count}")).collect();
-                push_line(
-                    &mut out,
-                    &format!(
-                        "summary: {} written, {} unchanged, {total_skipped} files skipped ({})",
-                        report.written,
-                        report.unchanged,
-                        breakdown.join(", ")
-                    ),
-                );
+            let skipped = if total_skipped > 0 {
+                format!("{total_skipped} files skipped ({})", count_breakdown(&report.skipped_files))
             } else {
-                push_line(
-                    &mut out,
-                    &format!("summary: {} written, {} unchanged, 0 files skipped", report.written, report.unchanged),
-                );
-            }
+                "0 files skipped".to_owned()
+            };
+            let total_omitted: usize = report.omitted_exports.values().sum();
+            let omitted = if total_omitted > 0 {
+                format!(", {total_omitted} exports left out ({})", count_breakdown(&report.omitted_exports))
+            } else {
+                String::new()
+            };
+            push_line(
+                &mut out,
+                &format!("summary: {} written, {} unchanged, {skipped}{omitted}", report.written, report.unchanged),
+            );
         }
     }
     render_text_diagnostics(&mut out, &report.diagnostics, opts.limit, opts.quiet);
@@ -649,6 +656,16 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
                     &entry_window.outcome,
                     entry_window.limit_guidance(),
                 );
+            }
+            if !report.omitted_exports.is_empty() {
+                let omitted_kv: Vec<KvItem> = report
+                    .omitted_exports
+                    .iter()
+                    .map(|(reason, count)| {
+                        KvItem::new(reason.clone(), KvValue::Int(i64::try_from(*count).unwrap_or(i64::MAX)))
+                    })
+                    .collect();
+                resp = resp.section(Section::kv("omittedExports", omitted_kv));
             }
             if !report.excluded_files.is_empty() {
                 let excluded_kv: Vec<KvItem> = report
@@ -897,16 +914,31 @@ fn render_explain_text(report: &ExplainReport, limit: usize) -> String {
         .collect();
     push_line(&mut out, &format!("entries: {} ({})", entry_desc.join(", "), report.entries_source));
     let total_excluded: usize = report.excluded_files.values().sum();
-    let reasons: Vec<String> = report.excluded_files.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    if reasons.is_empty() {
+    if total_excluded == 0 {
         push_line(&mut out, &format!("files: {} matched, 0 excluded", report.matched_files));
     } else {
         push_line(
             &mut out,
-            &format!("files: {} matched, {} excluded ({})", report.matched_files, total_excluded, reasons.join(", ")),
+            &format!(
+                "files: {} matched, {} excluded ({})",
+                report.matched_files,
+                total_excluded,
+                count_breakdown(&report.excluded_files)
+            ),
+        );
+    }
+    let total_omitted: usize = report.omitted_exports.values().sum();
+    if total_omitted > 0 {
+        push_line(
+            &mut out,
+            &format!("exports: {total_omitted} left out ({})", count_breakdown(&report.omitted_exports)),
         );
     }
     out
+}
+
+fn count_breakdown(counts: &BTreeMap<String, usize>) -> String {
+    counts.iter().map(|(reason, count)| format!("{reason} {count}")).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]

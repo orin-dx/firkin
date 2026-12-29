@@ -18,6 +18,7 @@ use crate::file_io::{canonicalize_best_effort, is_ts_project_dir, is_ts_source_f
 use crate::tsconfig::load_tsconfig;
 use crate::types::{
     DepthMode, Diagnostic, DiagnosticLevel, ExcludeReason, FileDecision, ProjectPlan, RelativePath, ResolvedEntry,
+    ValueSource,
 };
 
 /// Directory names always skipped during scanning unless targeted as the scan root itself.
@@ -48,6 +49,8 @@ pub struct ScanRequest<'a> {
     /// User-configured exclude glob patterns matched against project-relative paths
     /// (patterns without `/` match file basenames at any depth).
     pub user_exclude_globs: &'a [String],
+    /// Reason recorded for files matched by `user_exclude_globs`; see [`exclude_reason`].
+    pub exclude_reason: ExcludeReason,
     /// Optional predicate returning `true` when an absolute file path is included by `tsconfig.json`.
     pub tsconfig_filter: Option<&'a (dyn Fn(&Utf8Path) -> bool + Sync)>,
 }
@@ -58,6 +61,7 @@ impl fmt::Debug for ScanRequest<'_> {
             .field("project_root", &self.project_root)
             .field("entry", &self.entry)
             .field("user_exclude_globs", &self.user_exclude_globs)
+            .field("exclude_reason", &self.exclude_reason)
             .field("tsconfig_filter", &self.tsconfig_filter.is_some().then_some("<fn>"))
             .finish()
     }
@@ -139,6 +143,31 @@ pub fn compute_peer_boundaries(entries: &mut [ResolvedEntry]) {
     }
 }
 
+/// Returns the reason recorded for files an `exclude` list matches: the built-in default list leaves out
+/// convention-internal paths, and any configured list is the user's own exclusion.
+///
+/// # Examples
+///
+/// ```
+/// use firkin::scanner::exclude_reason;
+/// use firkin::types::{ExcludeReason, ValueSource};
+///
+/// assert_eq!(exclude_reason(&ValueSource::Default), ExcludeReason::ConventionInternal);
+/// assert_eq!(exclude_reason(&ValueSource::CliFlag), ExcludeReason::UserExclude);
+/// ```
+#[must_use]
+pub const fn exclude_reason(source: &ValueSource) -> ExcludeReason {
+    match source {
+        ValueSource::Default => ExcludeReason::ConventionInternal,
+        ValueSource::CliFlag
+        | ValueSource::ProgrammaticOverride
+        | ValueSource::ProjectConfig(_)
+        | ValueSource::WorkspaceDefaults(_)
+        | ValueSource::Tsconfig(_)
+        | ValueSource::PackageJson(_) => ExcludeReason::UserExclude,
+    }
+}
+
 /// Returns `true` when `file_name` matches the built-in default exclusion floor.
 ///
 /// Matches `.test.`, `.stories.`, or `.spec.` anywhere in `file_name`, or a `.d.ts`, `.d.mts`,
@@ -194,6 +223,7 @@ pub fn is_default_floor_excluded(file_name: &str) -> bool {
 ///     project_root: &root,
 ///     entry: &entry,
 ///     user_exclude_globs: &[],
+///     exclude_reason: firkin::types::ExcludeReason::UserExclude,
 ///     tsconfig_filter: None,
 /// })?;
 /// assert_eq!(result.files.len(), 1);
@@ -475,7 +505,7 @@ fn explain_file_level_exclusion(plan: &ProjectPlan, rel: Utf8PathBuf, abs: &Utf8
         return FileDecision {
             path: rel,
             entry: None,
-            excluded_by: Some(ExcludeReason::UserExclude),
+            excluded_by: Some(exclude_reason(&plan.settings.exclude.source)),
             detail: Some(pattern.to_owned()),
         };
     }
@@ -688,7 +718,7 @@ fn evaluate_file(ctx: &EvalContext<'_>, abs_path: &Utf8Path, result: &mut ScanRe
     }
 
     if let Some(pattern) = match_user_exclude(ctx.user_matchers, &project_rel) {
-        record_file_exclusion(result, project_rel, ExcludeReason::UserExclude, Some(pattern.to_owned()));
+        record_file_exclusion(result, project_rel, ctx.req.exclude_reason.clone(), Some(pattern.to_owned()));
         return;
     }
 

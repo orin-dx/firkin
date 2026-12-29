@@ -47,6 +47,7 @@ fn try_from_maps_every_option_field_faithfully() {
         enabled: Some(false),
         verbose: Some(true),
         exclude: Some(vec!["**/*.stories.ts".to_owned()]),
+        omit: Some(vec!["legacy".to_owned()]),
         skip: Some(vec!["icons".to_owned()]),
         entries: Some(HashMap::from([("index".to_owned(), "src/index.ts".to_owned())])),
         default_entries: Some(HashMap::from([("fallback".to_owned(), "src/fallback.ts".to_owned())])),
@@ -77,6 +78,7 @@ fn try_from_maps_every_option_field_faithfully() {
     assert!(parsed.verbose);
     assert_eq!(parsed.overrides.enabled, Some(false));
     assert_eq!(parsed.overrides.exclude, Some(vec!["**/*.stories.ts".to_owned()]));
+    assert_eq!(parsed.overrides.omit, Some(vec!["legacy".to_owned()]));
     assert_eq!(parsed.overrides.skip, vec!["icons".to_owned()]);
     assert_eq!(parsed.overrides.entries.get("index").map(String::as_str), Some("src/index.ts"));
     assert_eq!(parsed.overrides.fallback_entries.get("fallback").map(String::as_str), Some("src/fallback.ts"));
@@ -236,7 +238,8 @@ fn generate_verify_explain_per_run_stats_and_clear_cache_end_to_end() {
     let explained = explain_with_session(&session, Some(&opts), Some("src/alpha.ts")).unwrap();
     assert_eq!(explained.tsconfig.as_deref(), Some("tsconfig.json"));
     assert_eq!(explained.matched_files, 1);
-    assert_eq!(explained.settings.len(), 6);
+    assert_eq!(explained.settings.len(), 7);
+    assert_eq!(explained.settings[6].setting, "omit");
     assert_eq!(explained.settings[5].setting, "exclude");
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].name, "index");

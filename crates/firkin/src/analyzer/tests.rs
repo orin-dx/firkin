@@ -27,7 +27,12 @@ impl FixtureDir {
 }
 
 fn export(name: &str, kind: ExportKind) -> ExportItem {
-    ExportItem { name: name.to_owned(), kind }
+    ExportItem { name: name.to_owned(), kind, origin: None }
+}
+
+/// Names and kinds only, for tests about classification rather than binding origins.
+fn kinds(items: &[ExportItem]) -> Vec<ExportItem> {
+    items.iter().map(|item| export(&item.name, item.kind)).collect()
 }
 
 fn default_ctx<'a>(cache: &'a ParseCache, project_root: &'a Utf8Path) -> AnalyzeContext<'a> {
@@ -96,7 +101,7 @@ export default function main() {}
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(out.files.len(), 1);
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("AliasId", ExportKind::Type),
             export("Helpers", ExportKind::Value),
@@ -136,7 +141,7 @@ export namespace Direction { export const Default = Direction.Up; }
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("Box", ExportKind::Value),
             export("Direction", ExportKind::Value),
@@ -165,7 +170,7 @@ export function format(x: string | number | boolean): string {
     let out = analyze_files(&[entry], &ctx);
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
-    assert_eq!(out.files[0].exports, vec![export("format", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("format", ExportKind::Value)]);
 }
 
 #[test]
@@ -188,7 +193,7 @@ export const alpha = 1, beta = 2;
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("a", ExportKind::Value),
             export("alpha", ExportKind::Value),
@@ -228,7 +233,7 @@ export type * as baseTypeNs from "./base";
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("Alias", ExportKind::Value),
             export("AliasProps", ExportKind::Type),
@@ -272,7 +277,7 @@ export const ownVal = 0;
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("LeafType", ExportKind::Type),
             export("leafVal", ExportKind::Value),
@@ -296,7 +301,7 @@ fn star_diamond_dag_is_not_reported_as_cycle() {
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("Left", ExportKind::Value),
             export("Right", ExportKind::Value),
@@ -325,7 +330,7 @@ export default function ignored() {}
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![export("Config", ExportKind::Type), export("Service", ExportKind::Type), export("fnA", ExportKind::Type),]
     );
 }
@@ -370,7 +375,7 @@ fn strips_internal_exports_across_lf_crlf_indentation_and_ignores_distant_commen
 
     assert_eq!(stripped.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        stripped.files[0].exports,
+        kinds(&stripped.files[0].exports),
         vec![
             export("keptAfterStmt", ExportKind::Value),
             export("keptDistant", ExportKind::Value),
@@ -380,13 +385,15 @@ fn strips_internal_exports_across_lf_crlf_indentation_and_ignores_distant_commen
             export("keptWordBoundary", ExportKind::Value),
         ]
     );
+    // Five `@internal` names plus one `@internal` star statement are counted, never dropped silently.
+    assert_eq!(stripped.files[0].internal_omitted, 6);
 
     // When strip_internal is false, every export is preserved (and uses a distinct cache key).
     let keep_ctx = default_ctx(&cache, &dir.root);
     let kept = analyze_files(&[file], &keep_ctx);
     assert_eq!(kept.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        kept.files[0].exports,
+        kinds(&kept.files[0].exports),
         vec![
             export("HiddenOneBlankLine", ExportKind::Type),
             export("OtherA", ExportKind::Value),
@@ -402,6 +409,80 @@ fn strips_internal_exports_across_lf_crlf_indentation_and_ignores_distant_commen
             export("keptWordBoundary", ExportKind::Value),
         ]
     );
+    assert_eq!(kept.files[0].internal_omitted, 0);
+}
+
+#[test]
+fn records_the_original_binding_behind_named_star_and_imported_reexports() {
+    let dir = FixtureDir::new();
+    let base = dir.write("src/base.ts", "export const Base = 1;\nexport interface BaseProps { id: string }\n");
+    let named = dir.write(
+        "src/named.ts",
+        "export { Base as Alias, type BaseProps } from \"./base\";\nimport { Base as Imported } from \"./base\";\nexport { Imported };\n",
+    );
+    let star = dir.write("src/star.ts", "export * from \"./base\";\n");
+    let chained = dir.write("src/chained.ts", "export { Alias as Chained } from \"./named\";\nexport const Own = 2;\n");
+
+    let resolver = ts_resolver(None);
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(&[base.clone(), chained.clone(), named.clone(), star.clone()], &ctx);
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+
+    // Origins name the canonical module path, so a symlinked temp dir still compares equal across files.
+    let origin = |module: &(RelativePath, Utf8PathBuf), name: &str| {
+        let canonical = Utf8PathBuf::from_path_buf(std::fs::canonicalize(&module.1).unwrap()).unwrap();
+        Some(ExportOrigin { module: canonical, name: name.to_owned() })
+    };
+    let origins = |file: &FileExports| -> Vec<(String, Option<ExportOrigin>)> {
+        file.exports.iter().map(|item| (item.name.clone(), item.origin.clone())).collect()
+    };
+    assert_eq!(
+        origins(&out.files[0]),
+        vec![("Base".to_owned(), origin(&base, "Base")), ("BaseProps".to_owned(), origin(&base, "BaseProps")),]
+    );
+    // A re-export of a re-export resolves to the declaration two hops away.
+    assert_eq!(
+        origins(&out.files[1]),
+        vec![("Chained".to_owned(), origin(&base, "Base")), ("Own".to_owned(), origin(&chained, "Own")),]
+    );
+    assert_eq!(
+        origins(&out.files[2]),
+        vec![
+            ("Alias".to_owned(), origin(&base, "Base")),
+            ("BaseProps".to_owned(), origin(&base, "BaseProps")),
+            ("Imported".to_owned(), origin(&base, "Base")),
+        ]
+    );
+    assert_eq!(
+        origins(&out.files[3]),
+        vec![("Base".to_owned(), origin(&base, "Base")), ("BaseProps".to_owned(), origin(&base, "BaseProps")),]
+    );
+}
+
+#[test]
+fn declares_own_exports_separates_implementation_modules_from_barrels() {
+    let hint = Utf8Path::new("mod.ts");
+    for module in [
+        "export function run() {}\n",
+        "export const value = 1;\n",
+        "const local = 1;\nexport { local };\n",
+        "export default 1;\n",
+        "export type Id = string;\n",
+        "export { a } from \"./a\";\nexport const b = 2;\n",
+        "export const = ;\n",
+    ] {
+        assert!(declares_own_exports(module, hint), "module: {module}");
+    }
+    for barrel in [
+        "",
+        "// Generated by firkin. Do not edit.\n",
+        "export { a } from \"./a\";\n",
+        "export * from \"./b\";\nexport type { C } from \"./c\";\n",
+        "import { a } from \"./a\";\nexport { a };\n",
+    ] {
+        assert!(!declares_own_exports(barrel, hint), "barrel: {barrel}");
+    }
 }
 
 #[test]
@@ -555,7 +636,7 @@ fn warns_on_bare_specifier_and_node_modules_star_reexports() {
     };
     let out = analyze_files(&[file], &ctx);
 
-    assert_eq!(out.files[0].exports, vec![export("local", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("local", ExportKind::Value)]);
     assert_eq!(out.diagnostics.len(), 2);
     assert_eq!(out.diagnostics[0].level, DiagnosticLevel::Warn);
     assert_eq!(out.diagnostics[0].code, "star.unresolved");
@@ -575,7 +656,7 @@ fn warns_on_missing_relative_star_target() {
     let ctx = default_ctx(&cache, &dir.root);
     let out = analyze_files(&[file], &ctx);
 
-    assert_eq!(out.files[0].exports, vec![export("kept", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("kept", ExportKind::Value)]);
     assert_eq!(out.diagnostics.len(), 1);
     assert_eq!(out.diagnostics[0].level, DiagnosticLevel::Warn);
     assert_eq!(out.diagnostics[0].code, "star.missing-target");
@@ -597,9 +678,9 @@ fn degrades_gracefully_on_parse_errors_without_aborting_other_files() {
     // Output files are sorted deterministically by relative path.
     assert_eq!(out.files.len(), 2);
     assert_eq!(out.files[0].rel_path, RelativePath::new("src/broken.ts"));
-    assert_eq!(out.files[0].exports, Vec::<ExportItem>::new());
+    assert_eq!(kinds(&out.files[0].exports), Vec::<ExportItem>::new());
     assert_eq!(out.files[1].rel_path, RelativePath::new("src/valid.ts"));
-    assert_eq!(out.files[1].exports, vec![export("ok", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[1].exports), vec![export("ok", ExportKind::Value)]);
 
     assert_eq!(out.diagnostics.len(), 1);
     assert_eq!(out.diagnostics[0].level, DiagnosticLevel::Error);
@@ -617,25 +698,28 @@ fn cache_hits_on_unchanged_deps_and_invalidates_on_transitive_edit() {
     let ctx = default_ctx(&cache, &dir.root);
 
     let first = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(first.files[0].exports, vec![export("alpha", ExportKind::Value), export("root", ExportKind::Value)]);
+    assert_eq!(
+        kinds(&first.files[0].exports),
+        vec![export("alpha", ExportKind::Value), export("root", ExportKind::Value)]
+    );
     assert_eq!(cache.stats(), (2, 0));
 
     // Unchanged files hit the cache with zero additional parses.
     let second = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(second.files[0].exports, first.files[0].exports);
+    assert_eq!(kinds(&second.files[0].exports), kinds(&first.files[0].exports));
     assert_eq!(cache.stats(), (2, 1));
 
     // Rewriting identical content (same BLAKE3 hash) still validates as a cache hit.
     let _helpers_same = dir.write("src/helpers.ts", "export const alpha = 1;\n");
     let third = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(third.files[0].exports, first.files[0].exports);
+    assert_eq!(kinds(&third.files[0].exports), kinds(&first.files[0].exports));
     assert_eq!(cache.stats(), (2, 2));
 
     // Editing the transitive star dependency invalidates the cached facade entry.
     let _helpers_edited = dir.write("src/helpers.ts", "export const alpha = 1;\nexport const beta = 2;\n");
     let fourth = analyze_files(std::slice::from_ref(&facade), &ctx);
     assert_eq!(
-        fourth.files[0].exports,
+        kinds(&fourth.files[0].exports),
         vec![export("alpha", ExportKind::Value), export("beta", ExportKind::Value), export("root", ExportKind::Value),]
     );
     assert_eq!(cache.stats(), (4, 2));
@@ -643,7 +727,7 @@ fn cache_hits_on_unchanged_deps_and_invalidates_on_transitive_edit() {
     // Clearing the cache forces fresh parses on the next run.
     cache.clear();
     let fifth = analyze_files(&[facade], &ctx);
-    assert_eq!(fifth.files[0].exports, fourth.files[0].exports);
+    assert_eq!(kinds(&fifth.files[0].exports), kinds(&fourth.files[0].exports));
     assert_eq!(cache.stats(), (6, 2));
 }
 
@@ -740,7 +824,7 @@ fn resolves_tsconfig_path_aliases_for_star_reexports_and_barrel_self_imports() {
 
     let out = analyze_files(&[consumer], &ctx);
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![export("Consumer", ExportKind::Value), export("sharedUtil", ExportKind::Value),]
     );
     assert_eq!(out.diagnostics.len(), 1);
@@ -772,7 +856,7 @@ fn star_walk_refuses_to_read_generated_barrel_preventing_zombie_exports() {
     };
 
     let out = analyze_files(&[reexporter], &ctx);
-    assert_eq!(out.files[0].exports, vec![export("Live", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("Live", ExportKind::Value)]);
     assert!(out.diagnostics.iter().any(|d| d.code == "cycle.barrel-self-import"));
 }
 
@@ -822,7 +906,7 @@ export { secretLocal, publicLocal, type SecretLocalType };
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("nonJsdocBlock", ExportKind::Value),
             export("partialOverload", ExportKind::Value),
@@ -862,7 +946,7 @@ export const MergedNs = { a: 1 };
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("EmptyNs", ExportKind::Type),
             export("MergedNs", ExportKind::Value),
@@ -931,7 +1015,7 @@ fn diamond_star_memoization_parses_shared_leaf_once() {
     let cache = ParseCache::new();
     let ctx = default_ctx(&cache, &dir.root);
     let out = analyze_files(&[top], &ctx);
-    assert_eq!(out.files[0].exports, vec![export("Leaf", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("Leaf", ExportKind::Value)]);
     // 1 top + 16 layer files + 1 leaf = 18 files parsed once each (not 2^8).
     assert_eq!(cache.stats(), (18, 0));
 }
@@ -980,7 +1064,7 @@ fn cross_package_bare_star_reexport_outside_project_root_is_unresolved() {
     };
 
     let out = analyze_files(&[facade], &ctx);
-    assert_eq!(out.files[0].exports, vec![export("Local", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("Local", ExportKind::Value)]);
     assert_eq!(out.diagnostics.len(), 1);
     assert_eq!(out.diagnostics[0].level, DiagnosticLevel::Warn);
     assert_eq!(out.diagnostics[0].code, "star.unresolved");
@@ -1007,7 +1091,7 @@ fn parse_cache_invalidates_when_shadowing_star_file_is_created() {
     };
 
     let first = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(first.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+    assert_eq!(kinds(&first.files[0].exports), vec![export("FromDir", ExportKind::Value)]);
 
     // Creating `src/helpers.ts` shadows `src/helpers/index.ts`; parent dir stamp invalidates cache.
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1015,7 +1099,7 @@ fn parse_cache_invalidates_when_shadowing_star_file_is_created() {
     resolver.clear_cache();
 
     let second = analyze_files(&[facade], &ctx);
-    assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+    assert_eq!(kinds(&second.files[0].exports), vec![export("FromShadowFile", ExportKind::Value)]);
 }
 
 #[test]
@@ -1038,7 +1122,10 @@ fn star_export_into_peer_barrel_follows_peer_exports() {
     };
 
     let first = analyze_files(std::slice::from_ref(&ui), &ctx);
-    assert_eq!(first.files[0].exports, vec![export("Live", ExportKind::Value), export("Star", ExportKind::Value)]);
+    assert_eq!(
+        kinds(&first.files[0].exports),
+        vec![export("Live", ExportKind::Value), export("Star", ExportKind::Value)]
+    );
     let peer_diag = first.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
     assert_eq!(peer_diag.level, DiagnosticLevel::Warn);
 

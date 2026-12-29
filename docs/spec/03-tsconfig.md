@@ -1,6 +1,6 @@
 # 03. tsconfig
 
-This is the feature that makes firkin more than a rewrite. The goal: a project that already has a correct `tsconfig.json` needs no extra firkin configuration for what to include, how to write specifiers or what to strip.
+This is the feature that makes firkin more than a rewrite. The goal: a project that already has a correct `tsconfig.json` needs no extra firkin configuration for what to include or how to write specifiers.
 
 Architecture decision: Rust reads tsconfig, through `oxc_resolver`. See [ADR 0001](../adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md). The predecessor kept tsconfig reading in JavaScript, because a naive Rust walker once diverged from TypeScript on package-style `extends`. One walker must still be the rule. The walker moves to Rust, where the standalone CLI and the monorepo mode need it, and it is validated against `tsc` ([Oracles](#oracles)).
 
@@ -10,7 +10,6 @@ Architecture decision: Rust reads tsconfig, through `oxc_resolver`. See [ADR 000
 | --- | --- | --- |
 | Scan file set | `files`, `include`, `exclude` | [File set](#file-set) |
 | Output and root directories | `outDir`, `declarationDir`, `rootDir` | `outDir` and `declarationDir` are excluded by TypeScript's defaults; `rootDir` defaults to the tsconfig directory in TS 7.0/7.1 |
-| `strip_internal` default | `compilerOptions.stripInternal` | [stripInternal](#stripinternal) |
 | Specifier style | `moduleResolution`, `module`, `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`, nearest `package.json` `type` | [Specifier extensions](#specifier-extensions) |
 | Alias resolution for star re-exports | `paths`, `baseUrl` (TS 5.x/6.x; removed in TS 7.0) | Through `oxc_resolver` |
 | Workspace package graph | `references` | [05](05-monorepo.md) |
@@ -56,9 +55,9 @@ firkin applies TS 7.0/7.1 defaults when fields are unset while still accepting o
 
 ## stripInternal
 
-`compilerOptions.stripInternal` strips `@internal` JSDoc declarations from emitted `.d.ts` files. A barrel that exports an `@internal` symbol makes the built declaration file reference a name that no longer exists, so the barrel should follow the same flag.
+`compilerOptions.stripInternal` strips `@internal` JSDoc declarations from emitted `.d.ts` files. It does not set firkin's default.
 
-Rule: `strip_internal` defaults to the resolved `stripInternal`, with `firkin.toml` overriding. The detection rule itself is in [02](02-baseline-behavior.md#internal-stripping).
+Rule: `strip_internal` defaults to `true` whatever tsconfig says, and `firkin.toml` or a plugin option overrides it. The `@internal` tag is the author's statement that a symbol is not public API; a project that ships no `.d.ts` still means it, and a barrel that exports a tagged symbol breaks the declaration file of a project that does strip ([ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)). The loader still reads `stripInternal` and `tsc --showConfig` checks it, so `firkin explain` can be compared with the compiler. The detection rule itself is in [02](02-baseline-behavior.md#internal-stripping).
 
 ## Specifier extensions
 

@@ -1,6 +1,6 @@
 //! Unified execution session sharing the parse cache, tsconfig resolvers, and target resolution across projects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -19,11 +19,11 @@ use crate::file_io::{
     self, ContentHash, FileStamp, canonicalize_best_effort, canonicalize_utf8, read_snapshot, read_stamp, resolve_path,
 };
 use crate::generator::{GenerateOptions, generate_barrel};
-use crate::scanner::{ScanRequest, scan_entry};
+use crate::scanner::{ScanRequest, exclude_reason, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
 use crate::types::{
-    Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, ProjectPlan,
-    RunStats,
+    Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, OmitReason,
+    ProjectPlan, RunStats, ValueSource,
 };
 use crate::verify::verify_entry;
 use crate::workspace::{check_output_collisions, discover_projects, find_workspace_root, should_auto_workspace};
@@ -512,6 +512,7 @@ impl Session {
         let tsconfig_ref = loaded_tsconfig.as_ref().map(|t| &t.0);
 
         let mut entry_plans = Vec::new();
+        let mut matched_omit: BTreeSet<String> = BTreeSet::new();
         for entry in &settings.entries.value {
             if entry.skipped {
                 continue;
@@ -521,6 +522,7 @@ impl Session {
                 project_root: &project_root,
                 entry,
                 user_exclude_globs: &settings.exclude.value,
+                exclude_reason: exclude_reason(&settings.exclude.source),
                 tsconfig_filter: tsconfig_filter.as_ref().map(|f| f as &(dyn Fn(&Utf8Path) -> bool + Sync)),
             };
             let scan = scan_entry(&scan_req)?;
@@ -543,8 +545,10 @@ impl Session {
                 type_format: settings.type_format.value,
                 extension: settings.specifier_extension.value,
                 header: settings.header.value,
+                omit: &settings.omit.value,
             };
             let generated = generate_barrel(&analyzed.files, &gen_opts);
+            matched_omit.extend(generated.matched_omit);
 
             let mut diagnostics = scan.diagnostics;
             diagnostics.extend(analyzed.diagnostics);
@@ -570,6 +574,7 @@ impl Session {
                 output_path: entry.output_path.clone(),
                 content: generated.content,
                 export_count: generated.export_count,
+                omitted_exports: generated.omitted,
                 matched_files,
                 excluded_counts: scan.excluded_counts,
                 file_decisions: scan.file_decisions,
@@ -578,6 +583,13 @@ impl Session {
         }
 
         entry_plans.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let unmatched = unmatched_omit_diagnostics(&settings, &matched_omit);
+        if !unmatched.is_empty() {
+            project_diagnostics.extend(unmatched);
+            Diagnostic::sort_deterministic(&mut project_diagnostics);
+            project_diagnostics.dedup();
+        }
 
         Ok(ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics })
     }
@@ -684,6 +696,7 @@ impl Session {
                 content: entry.content.clone(),
                 changed: needs_write,
                 export_count: entry.export_count,
+                omitted_exports: entry.omitted_exports.clone(),
                 excluded_counts: entry.excluded_counts.clone(),
                 diagnostics: entry.diagnostics.clone(),
             });
@@ -742,6 +755,33 @@ impl Session {
     }
 }
 
+/// Warns once per `omit` name that no barrel entry of the project exports, so a misspelled name is never silent.
+fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched: &BTreeSet<String>) -> Vec<Diagnostic> {
+    let file = match &settings.omit.source {
+        ValueSource::ProjectConfig(path) | ValueSource::WorkspaceDefaults(path) => Some(path.clone()),
+        ValueSource::CliFlag
+        | ValueSource::ProgrammaticOverride
+        | ValueSource::Tsconfig(_)
+        | ValueSource::PackageJson(_)
+        | ValueSource::Default => None,
+    };
+    settings
+        .omit
+        .value
+        .iter()
+        .filter(|name| !matched.contains(*name))
+        .map(|name| {
+            Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "config.unmatched-omit",
+                format!("`omit` names `{name}`, which no barrel entry exports; remove it or fix the spelling"),
+                file.clone(),
+            )
+            .with_field("name", name.as_str())
+        })
+        .collect()
+}
+
 fn collect_project_diagnostics(
     loaded_tsconfig: Option<&LoadedTsconfig>,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
@@ -772,6 +812,7 @@ fn collect_project_diagnostics(
         project_toml.map(|(_, cfg)| cfg),
         workspace_defaults.map(|(_, d)| d),
         overrides.entries_mode,
+        pkg_json,
     ) && overrides.entries.is_empty();
 
     if let Some(pkg) = pkg_json {
@@ -786,6 +827,37 @@ fn collect_project_diagnostics(
                     )
                     .with_field("export", key.clone()),
                 );
+            }
+            for key in &pkg.wildcard_exports {
+                diagnostics.push(
+                    Diagnostic::new(
+                        DiagnosticLevel::Info,
+                        "entries.unmapped",
+                        format!("package.json export `{key}` is a wildcard subpath that exposes files directly; no barrel is generated for it"),
+                        Some(pkg.path.clone()),
+                    )
+                    .with_field("export", key.clone()),
+                );
+            }
+            if matches!(settings.entries.source, ValueSource::PackageJson(_)) {
+                for name in &pkg.module_entries {
+                    let Some(source) = pkg.exports_entries.get(name) else {
+                        continue;
+                    };
+                    let source = source.strip_prefix(&settings.project_root).unwrap_or(source);
+                    diagnostics.push(
+                        Diagnostic::new(
+                            DiagnosticLevel::Info,
+                            "entries.module-target",
+                            format!(
+                                "package.json export `{name}` maps to `{source}`, which declares its own exports; it is published as written, not generated as a barrel"
+                            ),
+                            Some(pkg.path.clone()),
+                        )
+                        .with_field("entry", name.clone())
+                        .with_field("source", source.as_str()),
+                    );
+                }
             }
         }
         if !pkg.side_effects_false {
@@ -818,6 +890,17 @@ pub fn aggregate_excluded_counts(plan: &ProjectPlan) -> BTreeMap<ExcludeReason, 
     for entry in &plan.entries {
         for (reason, count) in &entry.excluded_counts {
             *totals.entry(reason.clone()).or_insert(0) += *count;
+        }
+    }
+    totals
+}
+
+/// Aggregates counts of exports left out of barrels across all entries in a [`ProjectPlan`].
+pub fn aggregate_omitted_exports(plan: &ProjectPlan) -> BTreeMap<OmitReason, usize> {
+    let mut totals = BTreeMap::new();
+    for entry in &plan.entries {
+        for (reason, count) in &entry.omitted_exports {
+            *totals.entry(*reason).or_insert(0) += *count;
         }
     }
     totals

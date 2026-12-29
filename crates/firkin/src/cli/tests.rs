@@ -132,7 +132,7 @@ fn init_reads_workspace_defaults_during_detection() {
     std::fs::write(ws_root.join("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n").unwrap();
     std::fs::write(
         ws_root.join("firkin.toml"),
-        "[defaults]\nstrip_internal = true\nspecifier_extension = \"js\"\ncycles = \"error\"\n",
+        "[defaults]\nstrip_internal = false\nspecifier_extension = \"js\"\ncycles = \"error\"\n",
     )
     .unwrap();
     let pkg = ws_root.join("packages/ui");
@@ -147,7 +147,7 @@ fn init_reads_workspace_defaults_during_detection() {
     assert_eq!(code, ExitCode::SUCCESS);
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("specifiers     js (workspace defaults)"));
-    assert!(text.contains("stripInternal  true"));
+    assert!(text.contains("@internal      kept"));
     assert!(text.contains("inherits defaults from"));
 
     // Cycles matches workspace default (`error`) so init does not redundantly write `cycles = "error"`.
@@ -236,7 +236,7 @@ fn render_init_toml_emits_overrides_skips_and_properly_escaped_entries() {
         &cwd,
         Some(&cwd.join("tsconfig.build.json")),
         ResolvedExtension::Js,
-        true,
+        false,
         Some(CyclePolicy::Error),
         &["icons/brands".to_owned()],
         &entries,
@@ -283,4 +283,21 @@ fn render_init_toml_emits_overrides_skips_and_properly_escaped_entries() {
         &[],
     );
     assert!(explicit_warn.contains("cycles = \"warn\""));
+
+    // Entries firkin derives from package.json `exports` are not repeated as an `[entries]` table.
+    let derived = render_init_toml(
+        &cwd,
+        Some(&cwd.join("tsconfig.json")),
+        ResolvedExtension::None,
+        true,
+        None,
+        &[],
+        &entries,
+        DepthMode::Recursive,
+        &[],
+    );
+    assert_eq!(
+        derived,
+        "# Derived from tsconfig.json: specifier_extension=none\n# Run `firkin explain` to inspect all effective settings.\n\n"
+    );
 }

@@ -162,7 +162,7 @@ fn formats_json_and_toon_work_across_generate_verify_and_explain() {
 
     let (code, stdout, _) = run_exec(&["explain", "--format", "toon", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(stdout.contains("settings[6]{setting,value,source}:"));
+    assert!(stdout.contains("settings[7]{setting,value,source}:"));
 
     let (code, _, stderr) = run_bin(&["generate", "--format", "yaml", "--cwd", root.as_str()], None);
     assert_eq!(code, 2);
@@ -218,11 +218,7 @@ fn schema_command_emits_valid_json_schema() {
 fn init_yes_handles_single_tsconfig_and_missing_tsconfig() {
     let (_dir1, root1) = temp_root();
     write(&root1, "package.json", r#"{ "name": "esm-pkg", "type": "module" }"#);
-    write(
-        &root1,
-        "tsconfig.json",
-        r#"{ "compilerOptions": { "moduleResolution": "nodenext", "stripInternal": true } }"#,
-    );
+    write(&root1, "tsconfig.json", r#"{ "compilerOptions": { "moduleResolution": "nodenext" } }"#);
     write(&root1, "src/a.ts", "export const A = 1;\n");
 
     let (code, stdout, stderr) = run_bin(&["init", "--yes", "--cwd", root1.as_str()], None);
@@ -230,12 +226,12 @@ fn init_yes_handles_single_tsconfig_and_missing_tsconfig() {
     assert_eq!(stderr, "");
     assert!(stdout.contains("tsconfig       tsconfig.json"));
     assert!(stdout.contains("specifiers     js"));
-    assert!(stdout.contains("stripInternal  true"));
+    assert!(stdout.contains("@internal      left out"));
     assert!(stdout.contains("wrote firkin.toml"));
     assert!(stdout.contains("help: add `firkin verify` to CI"));
 
     let toml1 = std::fs::read_to_string(root1.join("firkin.toml")).unwrap();
-    assert!(toml1.contains("specifier_extension=js, strip_internal=true"));
+    assert!(toml1.starts_with("# Derived from tsconfig.json: specifier_extension=js\n"));
     assert!(!toml1.contains("tsconfig ="));
     assert!(!toml1.contains("[entries]"));
     assert!(!toml1.contains("directory-modules"));
@@ -267,9 +263,10 @@ fn init_yes_detects_build_tsconfig_nested_index_and_multiple_package_exports() {
             }
         }"#,
     );
-    write(&root, "src/index.ts", "export const Root = 1;\n");
+    write(&root, "src/index.ts", "");
     write(&root, "src/server.ts", "export const Server = 1;\n");
-    write(&root, "src/icons/brands/index.tsx", "export const BrandIcon = 1;\n");
+    write(&root, "src/icons/brands/index.tsx", "");
+    write(&root, "src/icons/brands/github.tsx", "export const GitHubIcon = 1;\n");
     write(&root, "src/components/button/index.tsx", "export const Button = 1;\n");
     write(&root, "src/node_modules/ignored/index.ts", "export const Ignored = 1;\n");
 
@@ -280,13 +277,21 @@ fn init_yes_detects_build_tsconfig_nested_index_and_multiple_package_exports() {
     // Peer entry `src/icons/brands/index.tsx` is excluded from `index`'s nested count; only `button/index.tsx` counts.
     assert!(stdout.contains("nested index   1 nested index.ts(x) files under entry dirs"));
 
+    // `./server` maps to a module with its own exports: shown, but published as written.
+    assert!(stdout.contains("  entry          server -> src/server.ts (module, published as written)\n"));
+
+    // Entries come from package.json `exports`, so init writes no `[entries]` table.
     let toml = std::fs::read_to_string(root.join("firkin.toml")).unwrap();
-    assert!(toml.contains("tsconfig = \"tsconfig.build.json\""));
-    assert!(toml.contains("[entries]"));
-    assert!(toml.contains("\"icons/brands\" = \"src/icons/brands/index.tsx\""));
-    assert!(toml.contains("index = \"src/index.ts\""));
-    assert!(toml.contains("server = \"src/server.ts\""));
-    assert!(toml.contains("[entry.index]\ndepth = \"directory-modules\""));
+    assert_eq!(
+        toml,
+        "# Derived from tsconfig.json: specifier_extension=none\n\
+         # Run `firkin explain` to inspect all effective settings.\n\
+         \n\
+         tsconfig = \"tsconfig.build.json\"\n\
+         \n\
+         [entry.index]\n\
+         depth = \"directory-modules\"\n"
+    );
     assert!(firkin::config::load_firkin_toml(&root.join("firkin.toml")).unwrap().is_some());
 }
 
@@ -954,7 +959,14 @@ fn bin_blackbox_init_workspace_root_peer_entries_explain_pruned_and_skipped_coun
     assert_eq!(init_code, ExitCode::SUCCESS, "stderr: {init_err}");
     assert!(init_out.contains("Detected workspace root"));
     let ws_toml = std::fs::read_to_string(ws_root.join("firkin.toml")).unwrap();
-    assert!(ws_toml.contains("[workspace]") && ws_toml.contains("[defaults]"), "toml: {ws_toml}");
+    assert_eq!(
+        ws_toml,
+        "# Workspace root configuration (detected pnpm-workspace.yaml).\n\
+         # Shared settings under [defaults] are inherited by every package in the workspace.\n\
+         \n\
+         [defaults]\n\
+         cycles = \"warn\"\n"
+    );
 
     // Running generate at workspace root reports the disabled skipped project and never scans `<ws_root>/src`.
     let (gen_code, gen_out, _) = run_exec(&["generate", "--cwd", ws_root.as_str()]);
@@ -1171,5 +1183,35 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
         "watch should exit 0 on SIGINT; stdout={}, stderr={}",
         String::from_utf8_lossy(&stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn explain_names_the_internal_convention_and_exclude_list_opts_back_in() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/public.ts", "export const Public = 1;\n");
+    write(&root, "src/internal/secret.ts", "export const Secret = 1;\n");
+    write(&root, "src/_util.ts", "export const util = 1;\n");
+
+    let (code, stdout, stderr) = run_exec(&["explain", "src/internal/secret.ts", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        stdout,
+        "file: src/internal/secret.ts\nstatus: excluded (internal/ or _-prefixed path)\ndetail: **/internal/**\n"
+    );
+
+    let (code, stdout, _) = run_exec(&["explain", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(stdout.contains("exclude: **/internal/**, **/_*, **/_*/** (default)\n"), "stdout: {stdout}");
+    assert!(stdout.contains("files: 1 matched, 2 excluded (internal/ or _-prefixed path 2)\n"), "stdout: {stdout}");
+
+    // `exclude = []` replaces the default, so both files join the barrel.
+    write(&root, "firkin.toml", "header = false\nexclude = []\n");
+    let (code, _, stderr) = run_exec(&["generate", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/index.ts")).unwrap(),
+        "export { util } from \"./_util\";\nexport { Secret } from \"./internal/secret\";\nexport { Public } from \"./public\";\n"
     );
 }

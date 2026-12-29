@@ -1,6 +1,6 @@
 //! Configuration loading, validation, schema generation, and precedence resolution.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
@@ -9,12 +9,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
+use crate::analyzer::declares_own_exports;
 use crate::error::{FirkinError, Result};
 use crate::file_io::{FileIoError, normalize_lexical};
 use crate::scanner::compute_peer_boundaries;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
-    CyclePolicy, DepthMode, EntriesMode, OverrideSource, ProjectSettings, Provenanced, ResolvedEntry,
+    CyclePolicy, DEFAULT_EXCLUDE, DepthMode, EntriesMode, OverrideSource, ProjectSettings, Provenanced, ResolvedEntry,
     ResolvedExtension, SpecifierExtension, TypeFormat, ValueSource,
 };
 
@@ -28,6 +29,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "cycles",
     "header",
     "exclude",
+    "omit",
     "skip",
     "enabled",
     "entries",
@@ -36,8 +38,17 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "defaults",
 ];
 
-const DEFAULTS_KEYS: &[&str] =
-    &["tsconfig", "type_format", "strip_internal", "specifier_extension", "cycles", "header", "exclude", "entries"];
+const DEFAULTS_KEYS: &[&str] = &[
+    "tsconfig",
+    "type_format",
+    "strip_internal",
+    "specifier_extension",
+    "cycles",
+    "header",
+    "exclude",
+    "omit",
+    "entries",
+];
 
 const WORKSPACE_KEYS: &[&str] = &["entries"];
 
@@ -52,7 +63,7 @@ pub struct CommonSettingsToml {
     /// Output syntax for type re-exports (`declaration` or `modifier`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_format: Option<TypeFormat>,
-    /// Whether `@internal` exports are stripped.
+    /// Whether `@internal` exports are left out of barrels (default `true`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_internal: Option<bool>,
     /// Specifier extension mode (`auto`, `none`, `js`, or `ts`).
@@ -64,9 +75,13 @@ pub struct CommonSettingsToml {
     /// Whether generated barrels include the leading header comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<bool>,
-    /// Project-relative glob patterns excluded from scanning.
+    /// Project-relative glob patterns excluded from scanning; replaces the default
+    /// `["**/internal/**", "**/_*", "**/_*/**"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Vec<String>>,
+    /// Export names left out of every barrel in the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Vec<String>>,
 }
 
 /// Entry configuration under `entries` in `firkin.toml`.
@@ -91,7 +106,7 @@ pub struct WorkspaceToml {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct FirkinToml {
     /// Shared project settings (`tsconfig`, `type_format`, `strip_internal`, `specifier_extension`,
-    /// `cycles`, `header`, and `exclude`).
+    /// `cycles`, `header`, `exclude`, and `omit`).
     #[serde(flatten)]
     pub common: CommonSettingsToml,
     /// Entry names owned by another tool and skipped during generation.
@@ -157,7 +172,7 @@ pub struct DefaultsToml {
 }
 
 /// Extracted metadata and reverse-mapped entry points from a `package.json` manifest.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackageJsonInfo {
     /// Path to the `package.json` file.
     pub path: Utf8PathBuf,
@@ -165,12 +180,18 @@ pub struct PackageJsonInfo {
     pub name: Option<String>,
     /// Package `type` field (`"module"` or `"commonjs"`), if present.
     pub module_type: Option<String>,
+    /// Whether the manifest declares a non-null `exports` field.
+    pub has_exports: bool,
     /// Whether the manifest declares a non-empty `workspaces` definition.
     pub has_workspaces: bool,
     /// Entry paths reverse-mapped back to source `.ts`/`.tsx` files.
     pub exports_entries: BTreeMap<String, Utf8PathBuf>,
+    /// Mapped entry names whose source file declares its own exports, so it is a module rather than a barrel.
+    pub module_entries: BTreeSet<String>,
     /// Export keys that could not be mapped unambiguously to a source file.
     pub unmapped_exports: Vec<String>,
+    /// Wildcard subpath export keys (`./utils/*`), which expose files directly and have no barrel.
+    pub wildcard_exports: Vec<String>,
     /// Whether `sideEffects` is explicitly set to `false`.
     pub side_effects_false: bool,
 }
@@ -193,7 +214,7 @@ pub struct ProjectOverrides {
     pub tsconfig: Option<String>,
     /// Output syntax for type re-exports.
     pub type_format: Option<TypeFormat>,
-    /// Whether `@internal` exports are stripped.
+    /// Whether `@internal` exports are left out of barrels.
     pub strip_internal: Option<bool>,
     /// Specifier extension mode.
     pub specifier_extension: Option<SpecifierExtension>,
@@ -203,6 +224,8 @@ pub struct ProjectOverrides {
     pub header: Option<bool>,
     /// Project-relative glob patterns overriding `exclude`.
     pub exclude: Option<Vec<String>>,
+    /// Export names overriding `omit`.
+    pub omit: Option<Vec<String>>,
     /// Entry discovery mode override (`config` or `package-json`).
     pub entries_mode: Option<EntriesMode>,
     /// Explicit project enable/disable override.
@@ -407,8 +430,9 @@ pub fn read_package_json(
 
     let mut exports_entries = BTreeMap::new();
     let mut unmapped_exports = Vec::new();
+    let exports = obj.get("exports").filter(|v| !v.is_null());
 
-    if let Some(exports) = obj.get("exports").filter(|v| !v.is_null()) {
+    if let Some(exports) = exports {
         collect_exports_entries(
             project_root,
             exports,
@@ -434,16 +458,37 @@ pub fn read_package_json(
         }
     }
 
+    // A wildcard subpath exposes files directly, so it is reported apart from targets that failed to map.
+    let (mut wildcard_exports, mut unmapped_exports): (Vec<String>, Vec<String>) =
+        unmapped_exports.into_iter().partition(|key| key.contains('*'));
     unmapped_exports.sort();
     unmapped_exports.dedup();
+    wildcard_exports.sort();
+    wildcard_exports.dedup();
+
+    let mut module_entries = BTreeSet::new();
+    for (name, source) in &exports_entries {
+        match fs::read_to_string(source) {
+            Ok(content) => {
+                if declares_own_exports(&content, source) {
+                    module_entries.insert(name.clone());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(FileIoError::read(source, err).into()),
+        }
+    }
 
     Ok(Some(PackageJsonInfo {
         path,
         name,
         module_type,
+        has_exports: exports.is_some(),
         has_workspaces,
         exports_entries,
+        module_entries,
         unmapped_exports,
+        wildcard_exports,
         side_effects_false,
     }))
 }
@@ -539,12 +584,13 @@ pub fn resolve_project_settings(
     overrides: &ProjectOverrides,
 ) -> Result<ProjectSettings> {
     let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
-    let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults, tsconfig);
+    let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults);
     let specifier_extension =
         resolve_specifier_extension(project_root, overrides, project_toml, workspace_defaults, tsconfig, pkg_json);
     let cycles = resolve_cycles(overrides, project_toml, workspace_defaults);
     let header = resolve_header(overrides, project_toml, workspace_defaults);
     let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
+    let omit = resolve_omit(overrides, project_toml, workspace_defaults);
     let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides)?;
 
     Ok(ProjectSettings {
@@ -557,6 +603,7 @@ pub fn resolve_project_settings(
         cycles,
         header,
         exclude,
+        omit,
         entries,
     })
 }
@@ -673,7 +720,6 @@ fn resolve_strip_internal(
     overrides: &ProjectOverrides,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-    tsconfig: Option<&LoadedTsconfig>,
 ) -> Provenanced<bool> {
     if let Some(value) = overrides.strip_internal {
         return Provenanced::new(value, overrides.source.value_source());
@@ -688,12 +734,8 @@ fn resolve_strip_internal(
     {
         return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
     }
-    if let Some(ts) = tsconfig
-        && let Some(value) = ts.strip_internal
-    {
-        return Provenanced::new(value, ValueSource::Tsconfig("compilerOptions.stripInternal".to_owned()));
-    }
-    Provenanced::new(false, ValueSource::Default)
+    // tsconfig `stripInternal` only controls `.d.ts` emit; the `@internal` tag itself states the export is not public.
+    Provenanced::new(true, ValueSource::Default)
 }
 
 fn resolve_specifier_extension(
@@ -796,10 +838,32 @@ fn resolve_exclude(
     {
         return Provenanced::new(list.clone(), ValueSource::WorkspaceDefaults(path.to_owned()));
     }
+    Provenanced::new(DEFAULT_EXCLUDE.iter().map(|pattern| (*pattern).to_owned()).collect(), ValueSource::Default)
+}
+
+fn resolve_omit(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<Vec<String>> {
+    if let Some(list) = &overrides.omit {
+        return Provenanced::new(list.clone(), overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(list) = &cfg.common.omit
+    {
+        return Provenanced::new(list.clone(), ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(list) = &defaults.common.omit
+    {
+        return Provenanced::new(list.clone(), ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
     Provenanced::new(Vec::new(), ValueSource::Default)
 }
 
-/// Returns `true` when effective configuration precedence opts into `package.json` entry derivation.
+/// Returns `true` when entries are derived from `package.json`: an explicit `package-json` mode, or no mode at all
+/// for a manifest with an `exports` field.
 ///
 /// Explicit `[entries]` maps in `firkin.toml` always take precedence over `entries_mode` so setting
 /// `workspace.entries = "package-json"` never overwrites an explicit `[entries]` table.
@@ -808,6 +872,7 @@ pub fn uses_package_json_entries(
     project_toml: Option<&FirkinToml>,
     workspace_defaults: Option<&DefaultsToml>,
     override_entries_mode: Option<EntriesMode>,
+    pkg_json: Option<&PackageJsonInfo>,
 ) -> bool {
     if let Some(EntriesToml::Map(entries)) = project_toml.and_then(|cfg| cfg.entries.as_ref())
         && !entries.is_empty()
@@ -823,7 +888,10 @@ pub fn uses_package_json_entries(
     if let Some(mode) = project_toml.and_then(|cfg| cfg.workspace.as_ref()).and_then(|ws| ws.entries) {
         return mode == EntriesMode::PackageJson;
     }
-    workspace_defaults.and_then(|defaults| defaults.entries) == Some(EntriesMode::PackageJson)
+    if let Some(mode) = workspace_defaults.and_then(|defaults| defaults.entries) {
+        return mode == EntriesMode::PackageJson;
+    }
+    pkg_json.is_some_and(|pkg| pkg.has_exports)
 }
 
 fn resolve_entries(
@@ -837,15 +905,25 @@ fn resolve_entries(
         project_toml.map(|(_, cfg)| cfg),
         workspace_defaults.map(|(_, d)| d),
         overrides.entries_mode,
+        pkg_json,
     );
 
+    let mut only_modules = false;
     let (mut raw_entries, mut source): (BTreeMap<String, String>, ValueSource) = if let Some((path, cfg)) = project_toml
         && let Some(EntriesToml::Map(entries)) = cfg.entries.as_ref()
         && !entries.is_empty()
     {
         (entries.clone(), ValueSource::ProjectConfig(path.to_owned()))
     } else if use_package_json && let Some(pkg) = pkg_json.filter(|p| !p.exports_entries.is_empty()) {
-        let map = pkg.exports_entries.iter().map(|(k, v)| (k.clone(), v.as_str().to_owned())).collect();
+        // A subpath that maps to an implementation module is published as written: it is not a barrel and has no
+        // territory, so it stays an ordinary member file of whichever barrel contains it.
+        let map: BTreeMap<String, String> = pkg
+            .exports_entries
+            .iter()
+            .filter(|(name, _)| !pkg.module_entries.contains(*name))
+            .map(|(k, v)| (k.clone(), v.as_str().to_owned()))
+            .collect();
+        only_modules = map.is_empty();
         (map, ValueSource::PackageJson(pkg.path.clone()))
     } else {
         (BTreeMap::new(), ValueSource::Default)
@@ -858,12 +936,12 @@ fn resolve_entries(
         source = overrides.source.value_source();
     }
 
-    if raw_entries.is_empty() && !overrides.fallback_entries.is_empty() {
+    if raw_entries.is_empty() && !overrides.fallback_entries.is_empty() && !only_modules {
         raw_entries = overrides.fallback_entries.clone();
         source = ValueSource::Default;
     }
 
-    if raw_entries.is_empty() {
+    if raw_entries.is_empty() && !only_modules {
         raw_entries.insert("index".to_owned(), "src/index.ts".to_owned());
         source = ValueSource::Default;
     }

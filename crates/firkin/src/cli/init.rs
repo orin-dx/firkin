@@ -9,7 +9,7 @@ use dialoguer::{Confirm, MultiSelect, Select};
 use ignore::WalkBuilder;
 
 use super::{write_block, write_line};
-use crate::config::{ProjectOverrides, load_workspace_defaults, read_package_json};
+use crate::config::{ProjectOverrides, load_workspace_defaults, read_package_json, uses_package_json_entries};
 use crate::error::{FirkinError, Result};
 use crate::file_io::{atomic_write, is_tsconfig_filename, rel_display};
 use crate::output::{RenderOptions, render_generate};
@@ -140,14 +140,15 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
             |t| t.resolve_specifier_extension(pkg.as_ref().and_then(|p| p.module_type.as_deref())),
         ),
     };
-    let strip_internal = ws_defaults
-        .and_then(|d| d.common.strip_internal)
-        .or_else(|| loaded_ts.as_ref().and_then(|t| t.strip_internal))
-        .unwrap_or(false);
+    let strip_internal = ws_defaults.and_then(|d| d.common.strip_internal).unwrap_or(true);
     let inherited_cycles = ws_defaults.and_then(|d| d.common.cycles).unwrap_or(CyclePolicy::Warn);
 
     let mut discovered_entries: BTreeMap<String, Utf8PathBuf> =
         pkg.as_ref().map_or_default(|p| p.exports_entries.clone());
+    // Entries firkin already derives from package.json `exports` need no `[entries]` table.
+    let entries_are_derived =
+        !discovered_entries.is_empty() && uses_package_json_entries(None, ws_defaults, None, pkg.as_ref());
+    let module_entries: Vec<String> = pkg.as_ref().map_or_default(|p| p.module_entries.iter().cloned().collect());
     if discovered_entries.is_empty() {
         discovered_entries.insert("index".to_owned(), cwd.join("src/index.ts"));
     }
@@ -162,10 +163,12 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
         strip_internal,
         ws_defaults_owned.as_ref().map(|(p, _)| p.as_path()),
         &discovered_entries,
+        &module_entries,
         nested_indices,
     )?;
 
-    let entry_list: Vec<(String, Utf8PathBuf)> = discovered_entries.into_iter().collect();
+    let entry_list: Vec<(String, Utf8PathBuf)> =
+        discovered_entries.into_iter().filter(|(name, _)| !module_entries.contains(name)).collect();
     let (active_entries, skipped_entries) = if interactive && entry_list.len() > 1 {
         let labels: Vec<String> = entry_list.iter().map(|(n, p)| format!("{n} -> {}", rel_display(p, cwd))).collect();
         let defaults = vec![true; labels.len()];
@@ -182,7 +185,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
         }
         (active, skipped)
     } else {
-        (entry_list.into_iter().collect(), Vec::new())
+        (entry_list.into_iter().collect::<BTreeMap<_, _>>(), Vec::new())
     };
 
     let directory_module_entries = entries_with_nested_indices(cwd, &active_entries, &skipped_entries);
@@ -207,7 +210,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
         cwd,
         chosen_tsconfig.as_deref(),
         spec_ext,
-        strip_internal,
+        entries_are_derived,
         cycles_to_emit,
         &skipped_entries,
         &active_entries,
@@ -219,11 +222,8 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
     let line_count = toml.lines().count();
     write_line(stdout, &format!("wrote firkin.toml ({line_count} lines)"))?;
 
-    let should_generate = if interactive {
-        prompter.confirm("Generate barrels now?", true).map_err(|detail| FirkinError::PromptAborted { detail })?
-    } else {
-        false
-    };
+    let should_generate = interactive
+        && prompter.confirm("Generate barrels now?", true).map_err(|detail| FirkinError::PromptAborted { detail })?;
 
     if should_generate {
         generate_initial_barrels(cwd, &target_toml, ws_defaults_owned.as_ref(), stdout)?;
@@ -243,6 +243,7 @@ fn print_detected_summary<W: std::io::Write>(
     strip_internal: bool,
     ws_config_path: Option<&Utf8Path>,
     discovered_entries: &BTreeMap<String, Utf8PathBuf>,
+    module_entries: &[String],
     nested_indices: usize,
 ) -> Result<()> {
     write_line(stdout, "Detected from project:")?;
@@ -252,12 +253,14 @@ fn print_detected_summary<W: std::io::Write>(
         write_line(stdout, "  tsconfig       none")?;
     }
     write_line(stdout, &format!("  specifiers     {spec_ext} ({spec_reason})"))?;
-    write_line(stdout, &format!("  stripInternal  {strip_internal}"))?;
+    let internal = if strip_internal { "left out" } else { "kept" };
+    write_line(stdout, &format!("  @internal      {internal}"))?;
     if let Some(ws_path) = ws_config_path {
         write_line(stdout, &format!("  workspace      inherits defaults from {}", rel_display(ws_path, cwd)))?;
     }
     for (name, path) in discovered_entries {
-        write_line(stdout, &format!("  entry          {name} -> {}", rel_display(path, cwd)))?;
+        let note = if module_entries.contains(name) { " (module, published as written)" } else { "" };
+        write_line(stdout, &format!("  entry          {name} -> {}{note}", rel_display(path, cwd)))?;
     }
     if nested_indices > 0 {
         write_line(stdout, &format!("  nested index   {nested_indices} nested index.ts(x) files under entry dirs"))?;
@@ -306,7 +309,7 @@ pub(super) fn render_init_toml(
     cwd: &Utf8Path,
     chosen_tsconfig: Option<&Utf8Path>,
     spec_ext: crate::types::ResolvedExtension,
-    strip_internal: bool,
+    entries_are_derived: bool,
     cycles: Option<CyclePolicy>,
     skipped_entries: &[String],
     active_entries: &BTreeMap<String, Utf8PathBuf>,
@@ -314,7 +317,7 @@ pub(super) fn render_init_toml(
     directory_module_entries: &[String],
 ) -> String {
     let mut lines = vec![
-        format!("# Derived from tsconfig.json: specifier_extension={spec_ext}, strip_internal={strip_internal}"),
+        format!("# Derived from tsconfig.json: specifier_extension={spec_ext}"),
         "# Run `firkin explain` to inspect all effective settings.".to_owned(),
         String::new(),
     ];
@@ -334,7 +337,7 @@ pub(super) fn render_init_toml(
 
     let is_default_single_entry =
         active_entries.len() == 1 && active_entries.get("index").is_some_and(|p| rel_display(p, cwd) == "src/index.ts");
-    if !is_default_single_entry {
+    if !is_default_single_entry && !entries_are_derived {
         lines.push(String::new());
         lines.push("[entries]".to_owned());
         for (name, path) in active_entries {
@@ -394,9 +397,6 @@ fn render_workspace_init_toml(marker_path: &Utf8Path, cwd: &Utf8Path) -> String 
     format!(
         "# Workspace root configuration (detected {}).\n\
          # Shared settings under [defaults] are inherited by every package in the workspace.\n\
-         \n\
-         [workspace]\n\
-         entries = \"config\"\n\
          \n\
          [defaults]\n\
          cycles = \"warn\"\n",

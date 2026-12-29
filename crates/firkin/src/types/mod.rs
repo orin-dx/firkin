@@ -39,6 +39,9 @@ impl fmt::Display for RelativePath {
     }
 }
 
+/// Built-in `exclude` patterns: files under an `internal/` directory and `_`-prefixed files or directories.
+pub const DEFAULT_EXCLUDE: &[&str] = &["**/internal/**", "**/_*", "**/_*/**"];
+
 /// Whether an exported symbol is a runtime value or a type-only declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExportKind {
@@ -59,6 +62,17 @@ impl ExportKind {
     }
 }
 
+/// The binding an export ultimately refers to: the module that declares it and its local name there.
+///
+/// Two exports with equal origins are the same binding re-exported, never a naming clash.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExportOrigin {
+    /// Canonical path of the declaring module.
+    pub module: Utf8PathBuf,
+    /// Name of the binding inside that module (`"default"` for a default export).
+    pub name: String,
+}
+
 /// Single exported symbol discovered in a TypeScript module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportItem {
@@ -66,6 +80,29 @@ pub struct ExportItem {
     pub name: String,
     /// Value or type classification.
     pub kind: ExportKind,
+    /// Declaring binding, when it could be resolved to a file.
+    pub origin: Option<ExportOrigin>,
+}
+
+/// Why an export a member file declares is left out of the barrel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OmitReason {
+    /// A member file's `export default`, which a barrel never lifts.
+    DefaultExport,
+    /// Tagged `@internal` while `strip_internal` is on.
+    Internal,
+    /// Named in the `omit` setting.
+    Configured,
+}
+
+impl fmt::Display for OmitReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DefaultExport => f.write_str("export default"),
+            Self::Internal => f.write_str("@internal"),
+            Self::Configured => f.write_str("omit"),
+        }
+    }
 }
 
 /// Severity of a structured diagnostic.
@@ -445,6 +482,8 @@ pub enum ExcludeReason {
     Tsconfig,
     /// Excluded by user `exclude` glob pattern.
     UserExclude,
+    /// Excluded by the built-in `exclude` default: under an `internal/` directory or `_`-prefixed.
+    ConventionInternal,
     /// Excluded by entry-level `exclude_dirs`.
     EntryExcludeDir,
     /// Excluded because it belongs to a peer entry's subtree or output file.
@@ -466,6 +505,7 @@ impl fmt::Display for ExcludeReason {
             Self::DenyDir => f.write_str("denied directory"),
             Self::Tsconfig => f.write_str("tsconfig include/exclude"),
             Self::UserExclude => f.write_str("firkin.toml exclude"),
+            Self::ConventionInternal => f.write_str("internal/ or _-prefixed path"),
             Self::EntryExcludeDir => f.write_str("entry exclude_dirs"),
             Self::PeerBoundary => f.write_str("peer entry boundary"),
             Self::SelfOutput => f.write_str("entry output file"),
@@ -519,6 +559,8 @@ pub struct FileExports {
     pub abs_path: Utf8PathBuf,
     /// Exported symbols sorted deterministically.
     pub exports: Vec<ExportItem>,
+    /// Exports this file declares but left out because they are tagged `@internal`.
+    pub internal_omitted: usize,
 }
 
 /// Planned barrel generation output for a single entry (pure computation, no disk writes).
@@ -532,6 +574,8 @@ pub struct EntryPlan {
     pub content: String,
     /// Number of exported symbols in the generated barrel.
     pub export_count: usize,
+    /// Counts of exports left out of the barrel keyed by reason.
+    pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Relative paths of files included in this entry.
     pub matched_files: Vec<Utf8PathBuf>,
     /// Counts of excluded files keyed by exclusion reason.
@@ -561,8 +605,10 @@ pub struct ProjectSettings {
     pub cycles: Provenanced<CyclePolicy>,
     /// Whether generated files include the header comment.
     pub header: Provenanced<bool>,
-    /// User exclude glob patterns (project-relative).
+    /// Exclude glob patterns (project-relative); the built-in default is [`DEFAULT_EXCLUDE`].
     pub exclude: Provenanced<Vec<String>>,
+    /// Export names left out of every barrel in the project.
+    pub omit: Provenanced<Vec<String>>,
     /// Resolved entries (including skipped entries for peer boundaries).
     pub entries: Provenanced<Vec<ResolvedEntry>>,
 }
@@ -593,6 +639,8 @@ pub struct EntryGenerateResult {
     pub changed: bool,
     /// Number of exported symbols.
     pub export_count: usize,
+    /// Counts of exports left out of the barrel keyed by reason.
+    pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Excluded file counts by reason.
     pub excluded_counts: BTreeMap<ExcludeReason, usize>,
     /// Diagnostics emitted for this entry.

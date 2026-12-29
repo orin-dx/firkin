@@ -4,7 +4,7 @@ use super::*;
 use crate::types::{DiagnosticLevel, ExportKind};
 
 fn export_items(names: &[&str]) -> Vec<ExportItem> {
-    names.iter().map(|&name| ExportItem { name: name.to_owned(), kind: ExportKind::Value }).collect()
+    names.iter().map(|&name| ExportItem { name: name.to_owned(), kind: ExportKind::Value, origin: None }).collect()
 }
 
 fn names(items: &[&str]) -> Vec<String> {
@@ -127,8 +127,8 @@ fn formatting_and_specifier_drift_with_same_exports_shows_exact_line_diff() {
     );
     let existing = "export { Button, type ButtonProps } from \"./button\";\n";
     let existing_exports = vec![
-        ExportItem { name: "Button".to_owned(), kind: ExportKind::Value },
-        ExportItem { name: "ButtonProps".to_owned(), kind: ExportKind::Type },
+        ExportItem { name: "Button".to_owned(), kind: ExportKind::Value, origin: None },
+        ExportItem { name: "ButtonProps".to_owned(), kind: ExportKind::Type, origin: None },
     ];
 
     let result = verify_entry(

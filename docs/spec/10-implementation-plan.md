@@ -74,7 +74,7 @@ Depends on spike 0.1 and 0.4.
 | --- | --- |
 | tsconfig loader, one function | Per ADR 0001 and the spike outcome |
 | File-set computation | [03](03-tsconfig.md#file-set), oracle `tsc --listFilesOnly` |
-| `stripInternal` default | [03](03-tsconfig.md#stripinternal) |
+| `@internal` default | [03](03-tsconfig.md#stripinternal) |
 | `paths` and `baseUrl` through `oxc_resolver` | For star re-exports |
 | `firkin explain` | Config provenance and per-file answers |
 | `firkin.toml` loading and `firkin schema` | [06](06-config.md) |
@@ -119,7 +119,7 @@ Depends on M2 and M4.
 | `--workspace` for `generate`, `verify`, `explain` | |
 | `workspace.output-collision` check | |
 | `follow = "workspace"` | Deferred past v0.1 |
-| `entries = "package-json"` | Shipped opt-in via `entries = "package-json"` / `[workspace] entries = "package-json"` |
+| `entries = "package-json"` | Shipped; default when `package.json` has `exports` ([ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)) |
 | `monorepo-moon` fixture and `workspace_verify_50_projects` bench | |
 | Documented moon task file | [05](05-monorepo.md#moon-tasks) |
 
