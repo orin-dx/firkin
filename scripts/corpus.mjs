@@ -79,6 +79,9 @@ function checkout(lib) {
     mkdirSync(dir, { recursive: true });
     git(["init", "-q"], dir);
     git(["remote", "add", "origin", `https://github.com/${lib.repo}.git`], dir);
+  }
+  // Checked by commit, not by .git, so a fetch that failed or was interrupted is retried on the next run.
+  if (run("git", ["cat-file", "-e", `${lib.commit}^{commit}`], dir).status !== 0) {
     git(["fetch", "-q", "--depth", "1", "origin", lib.commit], dir);
   }
   git(["checkout", "-q", "--force", lib.commit], dir);
@@ -107,7 +110,10 @@ function tsc(pkg) {
     .split("\n")
     .filter((line) => /error TS\d+/.test(line))
     .map((line) => line.replace(/^[^(:]+/, (file) => path.relative(pkg, path.resolve(ROOT, file))));
-  return { errors, ms: result.ms };
+  // tsc exits 1 or 2 when it reports errors; anything else, or a failure without a TS error, means it did not check.
+  const crashed = (result.status !== 0 && errors.length === 0) || ![0, 1, 2].includes(result.status);
+  const failure = crashed ? `tsc exited ${result.status}:\n${result.stderr}${result.stdout}`.trim() : undefined;
+  return { errors, failure, ms: result.ms };
 }
 
 function generate(bin, repo, pkg, env) {
@@ -152,6 +158,7 @@ function corpusRun(lib, bin) {
   if (JSON.stringify(first.barrels) !== JSON.stringify(second.barrels)) {
     problems.push(`barrels differ between runs: ${JSON.stringify(first.barrels)} vs ${JSON.stringify(second.barrels)}`);
   }
+  for (const check of [baseline, after]) if (check.failure) problems.push(check.failure);
   if (verify.status !== 0) {
     problems.push(`firkin verify exited ${verify.status} after generate:\n${verify.stdout}${verify.stderr}`);
   }
