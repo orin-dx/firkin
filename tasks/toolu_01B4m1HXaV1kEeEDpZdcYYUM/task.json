@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01B4m1HXaV1kEeEDpZdcYYUM",
+  "agent_id": "a87cf78a0079d40e3",
+  "subagent_type": "general-purpose",
+  "task_description": "Mutation testing pass pre-release",
+  "token_usage": {
+    "input_tokens": 180,
+    "cache_creation_tokens": 248444,
+    "cache_read_tokens": 13585836,
+    "output_tokens": 67191,
+    "api_call_count": 90
+  },
+  "started_at": "2026-12-29T11:27:26.721407-08:00",
+  "completed_at": "2026-12-29T12:18:34.434914-08:00"
+}
