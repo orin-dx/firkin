@@ -1,0 +1,4 @@
+$schema: "https://moonrepo.dev/schemas/project.json"
+
+# The Rust tasks pass the project id to `cargo -p`, so it must be the package name.
+id: "orin-firkin"
