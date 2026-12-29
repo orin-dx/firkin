@@ -551,21 +551,12 @@ impl Session {
             matched_omit.extend(generated.matched_omit);
 
             let mut diagnostics = scan.diagnostics;
-            if let Some(ts) = tsconfig_ref
-                && scan.files.is_empty()
-                && scan.excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) > 0
-            {
-                diagnostics.push(Diagnostic::new(
-                    DiagnosticLevel::Warn,
-                    "scan.empty-tsconfig-match",
-                    format!(
-                        "tsconfig.json excluded all candidate files in `{}`; check {}",
-                        entry.source_dir,
-                        ts.selection_fields()
-                    ),
-                    Some(entry.source_dir.clone()),
-                ));
-            }
+            diagnostics.extend(empty_tsconfig_match_diagnostic(
+                tsconfig_ref,
+                &scan.files,
+                &scan.excluded_counts,
+                &entry.source_dir,
+            ));
             diagnostics.extend(analyzed.diagnostics);
             diagnostics.extend(generated.diagnostics);
             for diag in &mut diagnostics {
@@ -771,6 +762,25 @@ impl Session {
 }
 
 /// Warns once per `omit` name that no barrel entry of the project exports, so a misspelled name is never silent.
+/// Warns when tsconfig selection rejected every candidate file in an entry, so an empty barrel is not silent.
+fn empty_tsconfig_match_diagnostic(
+    tsconfig: Option<&crate::tsconfig::LoadedTsconfig>,
+    files: &[(crate::types::RelativePath, Utf8PathBuf)],
+    excluded_counts: &BTreeMap<ExcludeReason, usize>,
+    source_dir: &Utf8Path,
+) -> Option<Diagnostic> {
+    let ts = tsconfig?;
+    if !files.is_empty() || excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) == 0 {
+        return None;
+    }
+    Some(Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "scan.empty-tsconfig-match",
+        format!("tsconfig.json excluded all candidate files in `{source_dir}`; check {}", ts.selection_fields()),
+        Some(source_dir.to_owned()),
+    ))
+}
+
 fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched: &BTreeSet<String>) -> Vec<Diagnostic> {
     let file = match &settings.omit.source {
         ValueSource::ProjectConfig(path) | ValueSource::WorkspaceDefaults(path) => Some(path.clone()),
