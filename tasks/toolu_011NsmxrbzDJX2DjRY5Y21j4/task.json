@@ -1,0 +1,28 @@
+{
+  "tool_use_id": "toolu_011NsmxrbzDJX2DjRY5Y21j4",
+  "agent_id": "atest-spike-c0c86efe531f4c86",
+  "subagent_type": "general-purpose",
+  "task_description": "Spike barrels in test runners",
+  "files": [
+    ".changeset/0-initial-release.md",
+    ".github/workflows/callisto-release.yml",
+    "CONTRIBUTING.md",
+    "Cargo.lock",
+    "README.md",
+    "callisto.toml",
+    "crates/firkin-napi/Cargo.toml",
+    "crates/firkin/Cargo.toml",
+    "docs/guide.md",
+    "docs/spec/11-research-and-decisions.md",
+    "justfile"
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 66378,
+    "cache_read_tokens": 356301,
+    "output_tokens": 2629,
+    "api_call_count": 7
+  },
+  "started_at": "2026-12-29T12:11:24.55591-08:00",
+  "completed_at": "2026-12-29T12:11:24.556269-08:00"
+}

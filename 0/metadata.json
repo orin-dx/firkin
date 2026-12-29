@@ -1,0 +1,113 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1PXATR8FXCS5Z55YKRKHRV",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T20:12:30.753894Z",
+  "branch": "feat/crates-io-orin-firkin",
+  "checkpoints_count": 6,
+  "save_step_count": 3,
+  "files_touched": [
+    ".changeset/0-initial-release.md",
+    ".changeset/crates-io-orin-firkin.md",
+    ".github/workflows/callisto-release.yml",
+    "CONTRIBUTING.md",
+    "Cargo.lock",
+    "README.md",
+    "callisto.toml",
+    "crates/firkin-napi/Cargo.toml",
+    "crates/firkin/Cargo.toml",
+    "crates/firkin/moon.yml",
+    "docs/guide.md",
+    "docs/spec/11-research-and-decisions.md",
+    "justfile"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "f29f54b784a4",
+  "previous_checkpoint_id": "01MB1P0D4ZQ93GY8CC7GK260GR",
+  "checkpoint_transcript_start": 6648,
+  "transcript_lines_at_start": 6648,
+  "compact_transcript_start": 479,
+  "token_usage": {
+    "input_tokens": 54,
+    "cache_creation_tokens": 39457,
+    "cache_read_tokens": 8339852,
+    "output_tokens": 19055,
+    "api_call_count": 27,
+    "subagent_tokens": {
+      "input_tokens": 60,
+      "cache_creation_tokens": 171480,
+      "cache_read_tokens": 3650082,
+      "output_tokens": 13144,
+      "api_call_count": 30
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 862,
+    "cache_creation_tokens": 802123,
+    "cache_read_tokens": 90472713,
+    "output_tokens": 189454,
+    "api_call_count": 431,
+    "subagent_tokens": {
+      "input_tokens": 570,
+      "cache_creation_tokens": 899947,
+      "cache_read_tokens": 28792926,
+      "output_tokens": 155041,
+      "api_call_count": 285
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 265,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 262,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 30
+  },
+  "summary": {
+    "intent": "Work out a plan for publishing the firkin Rust crate to crates.io given that the name `firkin` is taken by an unrelated project, and then move on with other queued work (export-intent defaults and a testing spike).",
+    "outcome": "Settled on publishing the package as `orin-firkin` (library and `firkin`/`frk` binaries unchanged), implemented the rename across config, workflow and docs on branch `feat/crates-io-orin-firkin`, passed `cargo publish --dry-run` and local `just ci`, then committed, pushed and opened a trail. Also launched background agents for export-intent defaults and a Vitest/Jest barrel spike.",
+    "learnings": {
+      "repo": [
+        "crates.io has no scopes: names are a flat global namespace, and RFC 3243 namespaces (`owner::crate`) are accepted but not implemented, so an org prefix is the only option.",
+        "`firkin`, `firkin-core` and about 20 other `firkin-*` crates on crates.io belong to delightful-ai/firkin (a containerization library), so `firkin-cli` would look like part of their family.",
+        "The `crates/firkin` library target is already named `firkin`, so renaming the package to `orin-firkin` keeps `use firkin::...` and the `firkin`/`frk` binaries working.",
+        "Renaming the package touches many places: `callisto.toml` (match, product-package, publish-to), `crates/firkin/moon.yml` project id (moon passes it to `cargo -p`), `justfile`, `.github/workflows/callisto-release.yml`, `firkin-napi`'s dependency (needs `package = \"orin-firkin\"`), changesets and CONTRIBUTING.",
+        "The callisto release workflow's execute step needs `CARGO_REGISTRY_TOKEN` in its env alongside `NPM_TOKEN` to publish to crates.io.",
+        "Release archives contain only `firkin`, not `frk`, so `cargo binstall` support was left out because it would likely fail.",
+        "Entire trail change numbers (e.g. firkin/16) are not GitHub PR numbers; the empty-match fix was actually PR #17 while #16 is the corpus PR."
+      ],
+      "code": [],
+      "workflow": null
+    },
+    "friction": [
+      "A subagent reported Entire's change number as a PR number, and it had to be checked against `gh pr list` to find the real one.",
+      "My first recommendation, `firkin-cli`, was wrong because it collides with the delightful-ai `firkin-*` family; the user's question surfaced this.",
+      "PR #15's Node job is blocked by the moon plugin registry move and needs the user's approval for the `MOON_PLUGINS_USE_URL_DIST` / `PROTO_PLUGINS_USE_URL_DIST` workaround.",
+      "The rename breaks #17's changeset, which uses `cargo/firkin`; whichever PR merges second needs a one-line fix."
+    ],
+    "open_items": [
+      "The user must create a crates.io API token and add it as the `CARGO_REGISTRY_TOKEN` secret on orin-dx/firkin, or the release will fail at the crates.io publish step.",
+      "Approval is still pending for setting `MOON_PLUGINS_USE_URL_DIST=true` and `PROTO_PLUGINS_USE_URL_DIST=true` in firkin's justfile to unblock #15.",
+      "The PR for `feat/crates-io-orin-firkin` (stacked on #15) was pushed and a trail created, but the PR number and CI status were not confirmed.",
+      "Update #17's changeset from `cargo/firkin` to `cargo/orin-firkin` after the rename lands.",
+      "Add `cargo binstall` metadata once the release archives include `frk` or binstall is configured to handle it.",
+      "Library crate publishing is deferred until the API is stable (post-1.0).",
+      "The `orin-dx` placeholder crate for a future namespace should only be published with real content.",
+      "Background work is still running: export-intent defaults on `feat/export-intent`, the Vitest/Jest barrel spike, and mutation testing.",
+      "CI for PRs #16 and #17 is pending, and how the changeset renders in the release PR is unverified."
+    ]
+  }
+}
