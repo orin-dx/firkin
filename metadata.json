@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1R4C74N9VJZKVN472W7TYV",
+  "strategy": "manual-commit",
+  "branch": "chore/tooling-moon-pnpm-just",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "packages/firkin/moon.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 3340,
+    "cache_read_tokens": 656436,
+    "output_tokens": 1292,
+    "api_call_count": 6,
+    "subagent_tokens": {
+      "input_tokens": 6,
+      "cache_creation_tokens": 3390,
+      "cache_read_tokens": 1014661,
+      "output_tokens": 653,
+      "api_call_count": 3
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 332,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 329,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "fb6f4dd06750305e1ee07719d0685202a64ff158"
+  ]
+}
