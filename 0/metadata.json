@@ -1,0 +1,115 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1N3MP6HCM1PVDXB1VKP9WP",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T19:41:08.116051Z",
+  "branch": "chore/tooling-moon-pnpm-just",
+  "checkpoints_count": 6,
+  "save_step_count": 1,
+  "files_touched": [
+    "packages/firkin/moon.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "3d8d751e70d4",
+  "previous_checkpoint_id": "01MAZEKNCB3MQHXWZX6G0RDVXQ",
+  "checkpoint_transcript_start": 5190,
+  "transcript_lines_at_start": 5190,
+  "compact_transcript_start": 369,
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 190200,
+    "cache_read_tokens": 4824684,
+    "output_tokens": 13546,
+    "api_call_count": 26,
+    "subagent_tokens": {
+      "input_tokens": 190,
+      "cache_creation_tokens": 249079,
+      "cache_read_tokens": 8942664,
+      "output_tokens": 48334,
+      "api_call_count": 95
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 700,
+    "cache_creation_tokens": 681847,
+    "cache_read_tokens": 68833117,
+    "output_tokens": 144956,
+    "api_call_count": 350,
+    "subagent_tokens": {
+      "input_tokens": 320,
+      "cache_creation_tokens": 477712,
+      "cache_read_tokens": 14675993,
+      "output_tokens": 76507,
+      "api_call_count": 160
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 196,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 196,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 19
+  },
+  "summary": {
+    "intent": "Get firkin's tooling PR #15 green on CI (moon, pnpm, just, Callisto release workflow), prepare the v0.1.0 release, and then pick up the next pieces of work in parallel with minimal ceremony, including addressing open trail findings.",
+    "outcome": "PR #15 now passes every CI job and Entire Gates, was renamed, and gained a commit declaring every published dist entry point as a moon build output (in response to a trail finding). Two background agents were started for a `just corpus` recipe and a pre-release mutation testing pass; PRs #15 and #10 still await the user's merge.",
+    "learnings": {
+      "repo": [
+        "Local runs diverged from CI in three ways: a mise shim ignored the Rust 1.101 pin (so lint ran on 1.100), CI's shallow checkout breaks moon's changed-files detection (the Node job needs full history), and `pnpm pack` in a temp dir has no .prototools so proto cannot resolve pnpm on CI.",
+        "`just test-napi` now pins Node and pnpm to the repo's versions because its pack-install E2E runs in temp dirs outside the repo.",
+        "The release workflow uses `callisto release pending` to find the oldest unfinished release and build from that commit, instead of checking whether the pushed tip added the release decision file. It has one workflow-wide concurrency group.",
+        "`callisto.toml` now uses a single `targets` list plus `asset-name` instead of four `[[release.artifact]]` blocks; `scripts/verify-release.sh` counts the new form.",
+        "Callisto 0.23's generated release workflow cannot build what firkin ships (no glibc 2.28 floor, CLI binary not placed in npm platform packages), so firkin keeps its hand-written workflow, `scripts/check-drift.sh` and `scripts/check-packaging.mjs`.",
+        "moon fails a build with `missing_outputs` (exit 1) when any declared output is absent, so listing each `dist/*.js` and `dist/*.d.ts` entry point in packages/firkin/moon.yml checks that types are still emitted.",
+        "Version bumps for Callisto must update `.prototools` (Callisto version and plugin commit) together with the action pins in both workflows so `check-drift` passes.",
+        "PRs created with GitHub's built-in Actions token do not trigger other workflows, which likely explains why release PR #10 shows only Entire Gates and no CI checks (unconfirmed).",
+        "`follow = \"workspace\"` and `firkin.toml` `extends` were deliberately deferred past v0.1; all implementation-plan milestones are done."
+      ],
+      "code": [
+        {
+          "path": "packages/firkin/moon.yml",
+          "finding": "The build task's `outputs` was changed from `dist` to explicit entries for index, vite-plugin and rolldown-plugin (.js and .d.ts). A probe adding a nonexistent `dist/missing.d.ts` made the build fail, confirming the check works; the probe was then removed."
+        }
+      ],
+      "workflow": [
+        "Reproduce CI conditions locally (exact toolchain versions, a shallow clone with PR env vars, a fresh proto home) before pushing a CI fix.",
+        "Mise and proto shims can silently override version pins, so check `rustc --version` and similar output rather than trusting the pin.",
+        "Retargeting a PR to a new base starts a new CI run that cancels the earlier one, which can look like a failure.",
+        "Independent work (corpus recipe, mutation testing) can be delegated to parallel agents in separate worktrees, then opened as PRs via Entire trails.",
+        "The `entire trail finding list <id> --project gh/orin-dx --json` command lists findings per trail, and findings can be resolved after pushing the fix.",
+        "The agent is not allowed to merge PRs; merging is left to the user."
+      ]
+    },
+    "friction": [
+      "The user had to point out that the earlier push was made without proper local verification against CI's setup.",
+      "Several commands were issued twice, once plain and once with the `rtk` wrapper, apparently because of tooling or hook interference (e.g. the `entire trail list` and `just test-ts` calls).",
+      "Entire CLI usage needed trial and error (`--repo` alone failed; `--project gh/orin-dx` was required).",
+      "A stale `callisto` 0.5.0 on PATH gave a misleading 'unknown field `release`' error.",
+      "`callisto init --workflow` would not run against an existing workflow file or a clone with a local-path push remote, which made comparing against the template awkward.",
+      "Dependabot cannot read Callisto's `callisto@0.23.0` tags as versions, so it moved action pins to an unreleased main commit and broke `check-drift`."
+    ],
+    "open_items": [
+      "Merge PR #15, then the refreshed release PR #10 (v0.1.0), then run `scripts/verify-release.sh 0.1.0`; the release workflow changes are untested until that first real release.",
+      "Collect the results of the two background agents (the `just corpus` recipe and the mutation testing pass), and open their PRs via Entire trails.",
+      "Finish resolving the trail finding on the moon build outputs, and review findings on the other trails (592, 614, 612, 615, 613, 603).",
+      "Reproduce `callisto status --strict` exiting 0 on a packaging warning and file it upstream if confirmed.",
+      "Bump the Callisto version, plugin commit and action pins when the next Callisto release ships, then diff firkin's workflow against `callisto init --workflow` and delete what it now covers.",
+      "Possible upstream Callisto improvements: v-style or major tags for the actions, a reusable release workflow, validation of napi platform package versions, a post-publish `release verify`, a minimum-version declaration in `callisto.toml`, and a stdout/`--diff` mode for `init --workflow`.",
+      "Deferred past v0.1: `follow = \"workspace\"` and `firkin.toml` `extends`."
+    ]
+  }
+}
