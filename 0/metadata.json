@@ -1,0 +1,116 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1P0D4ZQ93GY8CC7GK260GR",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T19:56:44.81058Z",
+  "branch": "fix/empty-tsconfig-match",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "2bdafc60dc72",
+  "previous_checkpoint_id": "01MB1NW962EAZ6A04H4NWKP59N",
+  "checkpoint_transcript_start": 6510,
+  "transcript_lines_at_start": 6510,
+  "compact_transcript_start": 471,
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 20613,
+    "cache_read_tokens": 1104108,
+    "output_tokens": 4592,
+    "api_call_count": 4,
+    "subagent_tokens": {
+      "input_tokens": 36,
+      "cache_creation_tokens": 75089,
+      "cache_read_tokens": 2176514,
+      "output_tokens": 18925,
+      "api_call_count": 18
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 808,
+    "cache_creation_tokens": 762666,
+    "cache_read_tokens": 82132861,
+    "output_tokens": 170399,
+    "api_call_count": 404,
+    "subagent_tokens": {
+      "input_tokens": 510,
+      "cache_creation_tokens": 728467,
+      "cache_read_tokens": 25142844,
+      "output_tokens": 141897,
+      "api_call_count": 255
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 244,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 241,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 24
+  },
+  "summary": {
+    "intent": "Keep the firkin repo moving: unblock CI broken by the moonrepo-to-titon org rename, design export-intent defaults for barrel generation, and fix the corpus issue where scan.empty-tsconfig-match logged at the wrong level.",
+    "outcome": "The fix for scan.empty-tsconfig-match is pushed on fix/empty-tsconfig-match (d880057) with three new failing-before tests and all checks passing, but no PR is open yet. The CI plugin fix and the export-intent and testing-spike work are waiting on user approval.",
+    "learnings": {
+      "repo": [
+        "The Dec 28 GitHub org rename (moonrepo to titon) retired the ghcr.io/moonrepo plugin images, so moon 2.x fails on any fresh machine; michi and caliper will hit the same thing.",
+        "Two workarounds exist: fix A sets MOON_PLUGINS_USE_URL_DIST=true and PROTO_PLUGINS_USE_URL_DIST=true. Fix B sets MOON_BUILTIN_REGISTRY_NAMESPACE=titon and PROTO_BUILTIN_REGISTRY_NAMESPACE=titon. Fix B was verified on #15 with an empty plugin cache.",
+        "The shared orin-dx/actions repo uses moonrepo/setup-toolchain, which must become titon/setup-toolchain in that repo.",
+        "CONTRIBUTING.md counts a changed output value as a breaking change, so the empty-tsconfig-match level change needs a minor bump with a **Breaking:** paragraph.",
+        "Oracle tests need packages/firkin/node_modules/.bin on PATH to find tsc, as CI sets it. The watch test fails in the sandbox because file watching is blocked.",
+        "Running pnpm install in the sandbox creates a .pnpm-store/ in the worktree, and it is not in .gitignore.",
+        "The CLI and NAPI both reach scanning through Session::plan_project, which is the only caller of scanner::scan_entry in the repo."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/session/mod.rs",
+          "finding": "Session::plan_project now emits scan.empty-tsconfig-match at Warn after scan_entry, when a tsconfig is loaded, no files matched and at least one was excluded by tsconfig. It lives here because only here is it known whether files or include/exclude caused the empty match."
+        },
+        {
+          "path": "crates/firkin/src/scanner/mod.rs",
+          "finding": "The emit block was removed. The scanner only receives the tsconfig as a yes/no predicate. Keeping the diagnostic here would need a new field on the public ScanRequest (33 struct literals, a library break)."
+        },
+        {
+          "path": "crates/firkin/src/tsconfig/mod.rs",
+          "finding": "New pub(crate) LoadedTsconfig::selection_fields() returns `files`, `files`/`include`/`exclude`, or `include`/`exclude` for use in the diagnostic message."
+        },
+        {
+          "path": "crates/firkin/src/types/mod.rs",
+          "line": 467,
+          "finding": "The ExcludeReason::Tsconfig Display prints 'tsconfig include/exclude N', which misattributes exclusions for files-only configs. It was left unfixed because it changes output in many places."
+        }
+      ],
+      "workflow": null
+    },
+    "friction": [
+      "Auto mode blocked the justfile edit for the moon plugin-source environment variables, so CI on #15 stays broken until the user approves.",
+      "Sandbox limits blocked file watching and registry access, so some checks had to run outside the sandbox.",
+      "The oracle tests failed to find tsc until PATH was set by hand.",
+      "The subagent's first commit accidentally included .pnpm-store/ and had to be reset."
+    ],
+    "open_items": [
+      "Get user approval to set MOON_PLUGINS_USE_URL_DIST and PROTO_PLUGINS_USE_URL_DIST in firkin's justfile, then remove them once a fixed moon release ships.",
+      "Change titon/setup-toolchain in the orin-dx/actions repo, and check michi and caliper for the same failure.",
+      "Redo the changeset as a minor bump with a **Breaking:** paragraph, add .pnpm-store/ to .gitignore, and open the PR for fix/empty-tsconfig-match.",
+      "CI has not run on the branch. The jose corpus rerun, the --force overwrite path, and the NAPI and plugin tests (just test-ts, test-napi) are not verified.",
+      "Fix the 'tsconfig include/exclude N' summary label for files-only configs, as a separate change.",
+      "On approval, write the export-intent design as a Proposed ADR plus spec changes and build it test-first against the corpus libraries.",
+      "Run the Vitest and Jest spike on barrels versus direct imports to decide whether a test-time import rewrite is worth building. This includes checking how Vitest 4 and Jest 30 handle barrels today.",
+      "Check the mutation-testing agent's results when it finishes."
+    ]
+  }
+}

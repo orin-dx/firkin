@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DTRexLv6H8MQ35FGYivCqZ",
+  "agent_id": "a93797e562d61745f",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix empty-tsconfig-match level",
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 101783,
+    "cache_read_tokens": 4206229,
+    "output_tokens": 20568,
+    "api_call_count": 51
+  },
+  "started_at": "2026-12-29T11:45:43.796528-08:00",
+  "completed_at": "2026-12-29T11:55:38.35133-08:00"
+}
