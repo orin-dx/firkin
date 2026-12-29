@@ -2,8 +2,12 @@ packages:
   - "packages/firkin"
   - "packages/firkin/npm/*"
 
-# Platform packages in packages/firkin/npm/* are declared in optionalDependencies and published
-# alongside @orin-dx/firkin. Ignoring them in the workspace install lets `--frozen-lockfile` succeed
-# before a version is published to npm.
-ignoredOptionalDependencies:
-  - "@orin-dx/firkin-*"
+# Platform packages in packages/firkin/npm/* are declared in optionalDependencies and published alongside
+# @orin-dx/firkin. Dropping them from the workspace install lets `--frozen-lockfile` succeed before a version is on npm.
+overrides:
+  "@orin-dx/firkin-*:optional": "-"
+
+# tsdown asks to install agent skills; nothing here needs them.
+permissions:
+  tsdown:
+    skills: false

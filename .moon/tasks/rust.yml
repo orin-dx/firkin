@@ -11,6 +11,10 @@
 # `just build`/`lint`/`test`, `just build-affected`/`lint-affected`/`test-affected`), which
 # issue exactly one `cargo --workspace` (or one multi-`-p`) invocation no matter how many
 # crates exist.
+# Rust projects only; packages/firkin is a JS project. No publish or audit task: Callisto publishes, `just deny` audits.
+inheritedBy:
+  toolchains: ["rust"]
+
 tasks:
   build:
     command: "cargo"
@@ -62,17 +66,3 @@ tasks:
       - "Cargo.toml"
     options:
       runInCI: false
-
-  audit:
-    command: "cargo-deny"
-    args: ["check", "advisories"]
-    inputs:
-      - "Cargo.lock"
-      - "Cargo.toml"
-
-  publish:
-    command: "cargo"
-    args: ["publish", "-p", "$project", "--no-verify"]
-    inputs:
-      - "src/**/*"
-      - "Cargo.toml"

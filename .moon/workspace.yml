@@ -3,6 +3,7 @@ $schema: "https://titon.dev/schemas/v2/workspace.json"
 
 projects:
   - "crates/*"
+  - "packages/firkin"
 
 vcs:
   client: git
