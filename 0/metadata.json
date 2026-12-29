@@ -1,0 +1,108 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1R9719734NJKPPGY67V0NZ",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T20:36:29.258785Z",
+  "branch": "corpus-sync",
+  "checkpoints_count": 4,
+  "save_step_count": 1,
+  "files_touched": [
+    "scripts/corpus.mjs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "bc5f59adee76",
+  "previous_checkpoint_id": "01MB1R4C74N9VJZKVN472W7TYV",
+  "checkpoint_transcript_start": 8032,
+  "transcript_lines_at_start": 8032,
+  "compact_transcript_start": 576,
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 9541,
+    "cache_read_tokens": 1386939,
+    "output_tokens": 4463,
+    "api_call_count": 12,
+    "subagent_tokens": {
+      "input_tokens": 22,
+      "cache_creation_tokens": 108937,
+      "cache_read_tokens": 3292131,
+      "output_tokens": 11627,
+      "api_call_count": 11
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 962,
+    "cache_creation_tokens": 931558,
+    "cache_read_tokens": 103435360,
+    "output_tokens": 208019,
+    "api_call_count": 481,
+    "subagent_tokens": {
+      "input_tokens": 894,
+      "cache_creation_tokens": 1328205,
+      "cache_read_tokens": 61545742,
+      "output_tokens": 310430,
+      "api_call_count": 449
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 346,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 343,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 36
+  },
+  "summary": {
+    "intent": "Fix findings in the corpus-sync branch's scripts/corpus.mjs (interrupted git fetch not retried, crashing tsc not reported), then bring all branches up to date by merging the tooling branch and addressing spec findings.",
+    "outcome": "Patched scripts/corpus.mjs so fetch is retried based on commit presence and a crashed tsc is recorded as a problem; verified with a fake crashing tsc and an interrupted-fetch simulation, committed, and began merging the tooling branch into feat/crates-io-orin-firkin. The spec finding and the radash 545 baseline tsc errors were not resolved in this transcript.",
+    "learnings": {
+      "repo": [
+        "The corpus run is specified as report-only (docs/spec/09-testing.md), so scripts/corpus.mjs exiting 0 even when problems are found is intentional; problems appear in the report.",
+        "FIRKIN_TSC_BIN env var overrides the tsc binary used by scripts/corpus.mjs, which makes it easy to inject a fake tsc for testing.",
+        "Corpus checkouts live in $TMPDIR/firkin-corpus/<lib>-<commit prefix> and are shallow-fetched by pinned commit.",
+        "Tooling is managed via proto shims and cargo (PATH needs ~/.proto/shims and ~/.cargo/bin); firkin is built with `cargo build --release -p firkin`.",
+        "Branch workflow: tooling branch chore/tooling-moon-pnpm-just is merged into each feature branch (corpus-sync, feat/crates-io-orin-firkin) to keep them current."
+      ],
+      "code": [
+        {
+          "path": "scripts/corpus.mjs",
+          "finding": "Clone step previously skipped fetch whenever .git existed, so an interrupted fetch left a checkout that never retried. Now fetch is gated on `git cat-file -e <commit>^{commit}` failing."
+        },
+        {
+          "path": "scripts/corpus.mjs",
+          "finding": "tsc exits 1 or 2 when it reports type errors; a nonzero exit with no parsed TS errors, or any other exit code, is now treated as a crash and added to `problems` via a new `failure` field on the tsc result."
+        }
+      ],
+      "workflow": [
+        "Use a fake executable shell script via an env-var override to test crash handling without modifying real tools.",
+        "Simulate an interrupted fetch by recreating a checkout with git init + remote add but no fetch, then re-run the script.",
+        "Python heredoc with exact-count asserts (`assert s.count(old)==1`) is a safe way to apply multi-line source patches.",
+        "Command output redirected to $TMPDIR files can land in a different path (/private/tmp vs /var/folders), requiring path checks."
+      ]
+    },
+    "friction": [
+      "$TMPDIR path resolution was inconsistent (/var/folders vs /private/tmp/claude-501), causing the c2.txt report file to be hard to locate and multiple ls/sed retries.",
+      "Radash showed 545 baseline tsc errors after re-fetch, raising suspicion that the fresh checkout's type check was not clean; cause was not determined in this transcript.",
+      "Initial fake-tsc test showed the crash caught but exit code still 0, requiring a check of the spec to confirm it was intended."
+    ],
+    "open_items": [
+      "Investigate why radash has 545 baseline tsc errors in a fresh checkout (possibly missing tsconfig.corpus.json setup or deps).",
+      "Finish merging chore/tooling-moon-pnpm-just into feat/crates-io-orin-firkin and check for conflicts (git diff --diff-filter=U output not yet seen).",
+      "Address the spec finding at docs/spec/01-product-and-scope.md line 15 and docs/spec/10-implementation-plan.md line 42.",
+      "Prettier check on scripts/corpus.mjs was run but the formatter convention in the justfile was not confirmed.",
+      "Bring remaining branches up to date with the tooling branch."
+    ]
+  }
+}
