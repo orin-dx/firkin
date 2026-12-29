@@ -27,6 +27,7 @@ just install-tools  # nextest, llvm-cov, machete, mutants, deny, typos, zizmor
 | `just deny` | Licenses, advisories, bans and sources |
 | `just machete` | Unused dependencies |
 | `just mutants` | Mutation testing, on demand only |
+| `just corpus [library...]` | Barrels and `tsc --noEmit` on pinned public libraries, on demand only (needs network) |
 | `just changeset <bump> "<summary>"` | Record a pending change for the next release (Callisto) |
 | `just changesets` | Check Callisto config and pending changesets |
 | `just verify-release <version>` | Check a published release: tag, assets, npm packages, attestation, binary |
