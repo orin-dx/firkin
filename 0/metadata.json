@@ -1,0 +1,129 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1Q6Q5VVQSN6P3HCYG49VB5",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T20:17:44.218552Z",
+  "branch": "test/mutation-gaps",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "f29f54b784a4",
+  "previous_checkpoint_id": "01MB1PXATR8FXCS5Z55YKRKHRV",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 1255,
+    "cache_read_tokens": 665594,
+    "output_tokens": 813,
+    "api_call_count": 2,
+    "subagent_tokens": {
+      "input_tokens": 116,
+      "cache_creation_tokens": 139076,
+      "cache_read_tokens": 8981006,
+      "output_tokens": 45549,
+      "api_call_count": 59
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 866,
+    "cache_creation_tokens": 803378,
+    "cache_read_tokens": 91138307,
+    "output_tokens": 190267,
+    "api_call_count": 433,
+    "subagent_tokens": {
+      "input_tokens": 686,
+      "cache_creation_tokens": 1039023,
+      "cache_read_tokens": 37773932,
+      "output_tokens": 200590,
+      "api_call_count": 344
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 281,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 278,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 31
+  },
+  "summary": {
+    "intent": "Pick up work agy left on firkin: fix four open Entire findings on trail 603 (PR #11) with regression tests, then move the TypeScript oracle to the latest version and continue related follow-ups (CI, crates.io publishing, export-intent design).",
+    "outcome": "All four findings were fixed in 8f4464d with regression tests, pushed and resolved; `just ci` passes with tsc 7.1.2. The session also opened PR #18 to publish the crate as `orin-firkin`, and started export-intent and test-runner spike work in the background. The moon plugin CI fix is still awaiting user approval.",
+    "learnings": {
+      "repo": [
+        "`just ci` runs lint, test, doc-check, deny, machete, typos, zizmor, check-drift, changesets and coverage. Coverage gates at 90% lines; removing covered escalation code dropped it to 89.90%, so extra tests or refactoring were needed.",
+        "Oracle tests need the lockfile-pinned tsc on PATH (`packages/firkin/node_modules/.bin`) and `CI=1` so a missing tsc fails rather than skips.",
+        "The sandbox blocks the file-watcher test (FSEvents) and GPG commit signing; those steps must run outside the sandbox. `pnpm install` leaves a stray `.pnpm-store/` that was not gitignored (now added).",
+        "Changesets are required for output changes; CONTRIBUTING counts a changed output value as breaking (minor bump plus a `**Breaking:**` paragraph).",
+        "Renaming the cargo package requires updating `callisto.toml`, changesets, the justfile, the release workflow, the moon project id (used for `cargo -p`), and `firkin-napi`'s dependency (`package = \"orin-firkin\"`).",
+        "crates.io has no scopes (RFC 3243 is unimplemented), so names are global. `firkin` and about 20 `firkin-*` crates belong to the unrelated delightful-ai project, so the crate publishes as `orin-firkin` with the `firkin`/`frk` binaries and lib name unchanged.",
+        "The `ghcr.io/moonrepo` plugin images were retired by the GitHub org rename to titon. Moon 2.x on a fresh machine fails with 'Not authorized'; the fixes are `MOON_BUILTIN_REGISTRY_NAMESPACE=titon` (tested) or `*_PLUGINS_USE_URL_DIST=true`.",
+        "Entire trail change numbers are not GitHub PR numbers (the empty-match change was #16 on the trail but PR #17 on GitHub)."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 584,
+          "end_line": 590,
+          "finding": "The `export *` zombie-export guard now skips only the entry's own barrel (`is_own_barrel`). Peer barrels are followed like ordinary modules and no longer set `skip_cache`."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 1337,
+          "end_line": 1370,
+          "finding": "`check_barrel_self_imports` now reports runtime own and peer barrel imports at the configured cycle severity; only type-only imports report at info. `escalate_cyclic_peer_barrel_imports` in session/mod.rs was removed."
+        },
+        {
+          "path": "crates/firkin/src/tsconfig/mod.rs",
+          "line": 826,
+          "end_line": 833,
+          "finding": "`expand_tsconfig_pattern` takes a `PatternUsage`. For include, `/**` is appended only when the last segment has no `.`, `*` or `?`; exclude keeps its old rule."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 166,
+          "end_line": 175,
+          "finding": "The ParseCache 4096-entry cap and half-eviction were removed, leaving one entry per analyzed file for the process lifetime as spec 02 describes."
+        }
+      ],
+      "workflow": [
+        "Entire commands and `gh` need network access outside the sandbox. zsh does not word-split `$R`, so flags must be passed inline or through a function.",
+        "Subagent reports can misstate identifiers (for example an Entire change number reported as a PR number), so verify with `gh pr list`.",
+        "`git cherry` confirmed the subagent commits were patch-equivalent to the ones already on the stacked branch before merging.",
+        "Auto mode blocked a justfile edit that would change where tool plugins download from, so explicit user approval is needed first."
+      ]
+    },
+    "friction": [
+      "The lockfile pins TypeScript 5.9.3 while the finding and AGENTS.md reference tsc 7.1.2, so finding 3 was first verified against the wrong oracle version.",
+      "Commit signing and the sandbox blocked the first commit, and the push later timed out (the branch still reached GitHub via `entire trail create`).",
+      "The `finding resolve` calls succeeded, but `finding list` afterwards showed all counts at 0, which looks like head scoping and is unconfirmed.",
+      "The Node job on #15 fails twice on the moon ghcr 'Not authorized' error, blocking #15 and the PRs stacked on it.",
+      "Merging PR #11 into the stacked branch produced four conflicts (session code, spec 04, package.json, lockfile) that had to be resolved by hand.",
+      "An early suggestion of `firkin-cli` as the crate name was wrong because it would look like part of the unrelated firkin-* family."
+    ],
+    "open_items": [
+      "User approval is needed for setting `MOON_PLUGINS_USE_URL_DIST` and `PROTO_PLUGINS_USE_URL_DIST` (or the titon namespace variable) in the justfile to unblock PR #15; `orin-dx/actions` also needs `moonrepo/setup-toolchain` changed to `titon/setup-toolchain`.",
+      "The user must create the crates.io token and add the `CARGO_REGISTRY_TOKEN` secret before PR #18's release can publish.",
+      "PR #17's changeset uses `cargo/firkin`; whichever of #17 and #18 merges second needs a one-line rename to `cargo/orin-firkin`.",
+      "CI on PRs #11, #15, #16, #17 and #18 was still pending or unverified.",
+      "Export-intent implementation (`feat/export-intent`), the Vitest/Jest barrel spike and the mutation-testing agent were still running in the background.",
+      "tsc 7.1.2 `--listFilesOnly` was confirmed only through the installed oracle, and the new regression tests were not shown to fail with the fixes reverted.",
+      "`cargo binstall` support was left out because the release archives lack `frk`; the summary line still labels `files`-only exclusions as 'tsconfig include/exclude'.",
+      "Parse cache memory now grows with the number of distinct files seen, including deleted ones; peer-barrel following can lag one run behind the peer's sources."
+    ]
+  }
+}
