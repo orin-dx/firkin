@@ -18,8 +18,14 @@ tasks:
       - "tsdown.config.ts"
       - "tsconfig.json"
       - "package.json"
+    # Every published entry point, so a build that stops emitting one (types included) fails here.
     outputs:
-      - "dist"
+      - "dist/index.js"
+      - "dist/index.d.ts"
+      - "dist/vite-plugin.js"
+      - "dist/vite-plugin.d.ts"
+      - "dist/rolldown-plugin.js"
+      - "dist/rolldown-plugin.d.ts"
   test:
     script: "node --test test/plugins.test.mjs && FIRKIN_TEST_DIST=1 node --test test/plugins.test.mjs"
     inputs:
