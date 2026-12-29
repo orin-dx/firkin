@@ -340,8 +340,14 @@ fn resolve_specifier_extension_covers_module_resolution_matrix() {
 
     let nodenext = load_with("tsconfig.nodenext.json", r#"{ "compilerOptions": { "moduleResolution": "NodeNext" } }"#);
     assert_eq!(nodenext.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
-    assert_eq!(nodenext.resolve_specifier_extension(Some("commonjs")).0, ResolvedExtension::None);
-    assert_eq!(nodenext.resolve_specifier_extension(None).0, ResolvedExtension::None);
+    assert_eq!(
+        nodenext.resolve_specifier_extension(Some("commonjs")),
+        (ResolvedExtension::None, r#"moduleResolution=NodeNext with package.json type="commonjs""#.to_owned())
+    );
+    assert_eq!(
+        nodenext.resolve_specifier_extension(None),
+        (ResolvedExtension::None, "moduleResolution=NodeNext with no package.json type (CommonJS)".to_owned())
+    );
 
     let node16 = load_with("tsconfig.node16.json", r#"{ "compilerOptions": { "moduleResolution": "node16" } }"#);
     assert_eq!(node16.resolve_specifier_extension(Some("module")).0, ResolvedExtension::Js);
@@ -512,22 +518,78 @@ fn captures_referenced_tsconfig_paths() {
 #[test]
 fn case_insensitive_filesystem_matches_mixed_case_files_and_globs() {
     let (_tmp, root) = temp_dir();
+    let probe = root.join("probe");
+    write(&probe, "");
+    let fs_is_case_insensitive = root.join("PROBE").exists();
+
     let tsconfig = root.join("tsconfig.json");
     write(
         &tsconfig,
         r#"{
             "compilerOptions": { "outDir": "Dist" },
-            "files": ["src/Explicit.ts"],
-            "include": ["src/**/*"]
+            "files": ["lib/Explicit.ts"],
+            "include": ["src/**/*", "Dist/**/*", "dist/**/*"]
         }"#,
     );
     let (loaded, _resolver) = load_tsconfig(&tsconfig).unwrap();
-    if loaded.case_insensitive {
-        assert!(loaded.includes_file(&root.join("SRC/explicit.ts")));
-        assert!(loaded.includes_file(&root.join("SRC/App.ts")));
-        assert!(!loaded.includes_file(&root.join("dist/out.ts")));
+    assert_eq!(loaded.case_insensitive, fs_is_case_insensitive);
+
+    let included = |rel: &str| loaded.includes_file(&root.join(rel));
+    let candidates =
+        ["src/App.ts", "SRC/App.ts", "lib/Explicit.ts", "LIB/explicit.ts", "Dist/out.ts", "dist/out.ts"].map(included);
+    if fs_is_case_insensitive {
+        assert_eq!(candidates, [true, true, true, true, false, false]);
     } else {
-        assert!(loaded.includes_file(&root.join("src/Explicit.ts")));
-        assert!(!loaded.includes_file(&root.join("SRC/App.ts")));
+        assert_eq!(candidates, [true, false, true, false, false, true]);
     }
+}
+
+#[test]
+fn array_extends_resolves_extensionless_relative_entries() {
+    let (_tmp, root) = temp_dir();
+    write(&root.join("tsconfig.first.json"), r#"{ "compilerOptions": { "stripInternal": false } }"#);
+    write(&root.join("tsconfig.second.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    let child = root.join("tsconfig.json");
+    write(&child, r#"{ "extends": ["./tsconfig.first", "./tsconfig.second"] }"#);
+
+    let (loaded, _resolver) = load_tsconfig(&child).unwrap();
+    assert_eq!(loaded.strip_internal, Some(true));
+}
+
+#[test]
+fn build_resolver_matches_types_condition_in_package_self_reference() {
+    let (_tmp, root) = temp_dir();
+    write(&root.join("package.json"), r#"{ "name": "@org/lib", "exports": { ".": { "types": "./src/index.ts" } } }"#);
+    let target = root.join("src/index.ts");
+    write(&target, "export const x = 1;\n");
+
+    let resolver = build_resolver(None);
+    let self_ref = resolver.resolve(root.join("src").as_std_path(), "@org/lib").unwrap();
+    assert_eq!(fs::canonicalize(self_ref.path()).unwrap(), fs::canonicalize(target.as_std_path()).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_project_dir_maps_parent_relative_include_to_logical_paths() {
+    use std::os::unix::fs::symlink;
+
+    let (_tmp, root) = temp_dir();
+    let real = root.join("real");
+    write(&real.join("app/tsconfig.json"), r#"{ "include": ["src", "../shared"] }"#);
+    write(&real.join("shared/util.ts"), "export const u = 1;\n");
+    symlink(&real, root.join("link")).unwrap();
+
+    let logical = root.join("link");
+    let canonical = Utf8PathBuf::from_path_buf(fs::canonicalize(&real).unwrap()).unwrap();
+    let (loaded, _resolver) = load_tsconfig(&logical.join("app/tsconfig.json")).unwrap();
+    assert_eq!(
+        [
+            logical.join("app/src/a.ts"),
+            logical.join("shared/util.ts"),
+            canonical.join("shared/util.ts"),
+            logical.join("other/x.ts"),
+        ]
+        .map(|p| loaded.includes_file(&p)),
+        [true, true, true, false]
+    );
 }

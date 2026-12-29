@@ -620,6 +620,23 @@ fn tsconfig_file_set_matches_tsc_list_files_only() {
         &wildcard_files,
         &["src/a.ts", "packages/top.ts", "lib/x.ts", "lib/deep/y.ts"],
     );
+
+    // An exclude entry also excludes everything beneath it, even when its last segment ends in a TS extension.
+    let ext_dir_root = root.join("exclude-extension-named-directory");
+    write(
+        &ext_dir_root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": { "noEmit": true, "skipLibCheck": true },
+            "include": ["src"],
+            "exclude": ["src/foo.ts", "src/gen.d.ts"]
+        }"#,
+    );
+    let ext_dir_files = ["src/keep.ts", "src/foo.ts/bar.ts", "src/gen.d.ts/x.ts"];
+    for rel in ext_dir_files {
+        write(&ext_dir_root, rel, "export const marker = 1;\n");
+    }
+    assert_file_set_matches_oracle(&ext_dir_root, &ext_dir_files, &["src/keep.ts"]);
 }
 
 #[test]
