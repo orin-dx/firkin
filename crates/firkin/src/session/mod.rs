@@ -547,6 +547,21 @@ impl Session {
             let generated = generate_barrel(&analyzed.files, &gen_opts);
 
             let mut diagnostics = scan.diagnostics;
+            if let Some(ts) = tsconfig_ref
+                && scan.files.is_empty()
+                && scan.excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) > 0
+            {
+                diagnostics.push(Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "scan.empty-tsconfig-match",
+                    format!(
+                        "tsconfig.json excluded all candidate files in `{}`; check {}",
+                        entry.source_dir,
+                        ts.selection_fields()
+                    ),
+                    Some(entry.source_dir.clone()),
+                ));
+            }
             diagnostics.extend(analyzed.diagnostics);
             diagnostics.extend(generated.diagnostics);
             for diag in &mut diagnostics {
