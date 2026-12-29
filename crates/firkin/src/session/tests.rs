@@ -400,3 +400,232 @@ fn invalidate_tsconfig_only_evicts_affected_projects() {
     assert_eq!(d2.cache_hits, 1);
     assert_eq!(d2.resolvers_created, 0);
 }
+
+fn canonical_temp_root() -> (TempDir, Utf8PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    (dir, root)
+}
+
+fn workspace_target(skipped_disabled: usize, skipped_non_library: usize) -> ExecutionTarget {
+    ExecutionTarget::Workspace {
+        workspace_root: Utf8PathBuf::from("/ws"),
+        workspace_defaults: None,
+        projects: Vec::new(),
+        skipped_disabled,
+        skipped_non_library,
+        discovery_diagnostics: vec![Diagnostic::new(
+            DiagnosticLevel::Warn,
+            "workspace.walk-error",
+            "walk failed",
+            None,
+        )],
+        auto_detected_marker: None,
+    }
+}
+
+#[test]
+fn skipped_projects_diagnostic_counts_only_nonzero_skip_reasons() {
+    let summarize = |disabled, non_library| {
+        workspace_target(disabled, non_library).skipped_projects_diagnostic().map(|d| (d.message, d.fields))
+    };
+
+    assert_eq!(summarize(0, 0), None);
+    assert_eq!(
+        summarize(2, 0),
+        Some(("skipped 2 disabled project(s)".to_owned(), BTreeMap::from([("disabled".to_owned(), "2".to_owned())])))
+    );
+    assert_eq!(
+        summarize(0, 3),
+        Some((
+            "skipped 3 non-library project(s)".to_owned(),
+            BTreeMap::from([("nonLibrary".to_owned(), "3".to_owned())])
+        ))
+    );
+    assert_eq!(
+        summarize(1, 4),
+        Some((
+            "skipped 1 disabled, 4 non-library project(s)".to_owned(),
+            BTreeMap::from([("disabled".to_owned(), "1".to_owned()), ("nonLibrary".to_owned(), "4".to_owned())])
+        ))
+    );
+}
+
+#[test]
+fn discovery_diagnostics_are_returned_for_workspace_targets_only() {
+    let codes: Vec<_> = workspace_target(0, 0).discovery_diagnostics().iter().map(|d| d.code.clone()).collect();
+    assert_eq!(codes, vec!["workspace.walk-error".to_owned()]);
+
+    let single = ExecutionTarget::Single {
+        project_root: Utf8PathBuf::from("/p"),
+        workspace_root: None,
+        workspace_defaults: None,
+        explicit_config: None,
+    };
+    assert_eq!(single.discovery_diagnostics(), &[] as &[Diagnostic]);
+}
+
+#[test]
+fn session_reloads_tsconfig_when_an_extended_or_referenced_config_or_package_json_changes() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("package.json"), r#"{ "name": "app" }"#).unwrap();
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::fs::write(root.join("tsconfig.base.json"), "{}\n").unwrap();
+    std::fs::write(root.join("shared/tsconfig.json"), r#"{ "compilerOptions": { "composite": true } }"#).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{ "extends": "./tsconfig.base.json", "references": [{ "path": "./shared" }] }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+
+    let session = Session::new();
+    let plan = || drop(session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
+    plan();
+    plan();
+    assert_eq!(session.stats().resolvers_created, 1);
+
+    std::fs::write(root.join("tsconfig.base.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#).unwrap();
+    plan();
+    assert_eq!(session.stats().resolvers_created, 2);
+
+    std::fs::write(root.join("shared/tsconfig.json"), r#"{ "compilerOptions": { "composite": false } }"#).unwrap();
+    plan();
+    assert_eq!(session.stats().resolvers_created, 3);
+
+    std::fs::write(root.join("package.json"), r#"{ "name": "app", "type": "module" }"#).unwrap();
+    plan();
+    assert_eq!(session.stats().resolvers_created, 4);
+}
+
+#[test]
+fn invalidate_tsconfig_evicts_projects_whose_tsconfig_extends_the_changed_file() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::write(root.join("tsconfig.base.json"), "{}\n").unwrap();
+    for pkg in ["p1", "p2"] {
+        let p = root.join(pkg);
+        std::fs::create_dir_all(p.join("src")).unwrap();
+        std::fs::write(p.join("src/mod.ts"), format!("export const {pkg}Val = 1;\n")).unwrap();
+    }
+    std::fs::write(root.join("p1/tsconfig.json"), r#"{ "extends": "../tsconfig.base.json" }"#).unwrap();
+    std::fs::write(root.join("p2/tsconfig.json"), "{}\n").unwrap();
+
+    let session = Session::new();
+    let p1 = root.join("p1");
+    let p2 = root.join("p2");
+    drop(session.plan_project(&p1, None, None, &ProjectOverrides::default()).unwrap());
+    drop(session.plan_project(&p2, None, None, &ProjectOverrides::default()).unwrap());
+
+    session.invalidate_tsconfig(&root.join("tsconfig.base.json"));
+
+    let before = session.stats();
+    drop(session.plan_project(&p1, None, None, &ProjectOverrides::default()).unwrap());
+    drop(session.plan_project(&p2, None, None, &ProjectOverrides::default()).unwrap());
+    let delta = session.stats_since(&before);
+    assert_eq!((delta.resolvers_created, delta.files_parsed, delta.cache_hits), (1, 1, 1));
+}
+
+#[test]
+fn ignored_defaults_warning_skips_the_workspace_root_config() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::write(root.join("firkin.toml"), "[defaults]\nheader = false\n").unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+    let member = root.join("packages/member");
+    std::fs::create_dir_all(member.join("src")).unwrap();
+    std::fs::write(member.join("firkin.toml"), "[defaults]\nheader = false\n").unwrap();
+    std::fs::write(member.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(member.join("src/b.ts"), "export const B = 1;\n").unwrap();
+
+    let ws_config = root.join("firkin.toml");
+    let defaults = DefaultsToml::default();
+    let session = Session::new();
+    let ignored_defaults_files = |project: &Utf8Path| -> Vec<Option<Utf8PathBuf>> {
+        let plan = session
+            .plan_project(project, Some((ws_config.as_path(), &defaults)), None, &ProjectOverrides::default())
+            .unwrap();
+        plan.diagnostics.into_iter().filter(|d| d.code == "config.ignored-defaults").map(|d| d.file).collect()
+    };
+
+    assert_eq!(ignored_defaults_files(&root), Vec::<Option<Utf8PathBuf>>::new());
+    assert_eq!(ignored_defaults_files(&member), vec![Some(member.join("firkin.toml"))]);
+}
+
+#[test]
+fn lazy_barrel_hint_appears_only_without_side_effects_false() {
+    let (_dir, root) = canonical_temp_root();
+    let session = Session::new();
+    let hint_count = |pkg_json: &str| {
+        let project = root.join(format!("p{}", pkg_json.len()));
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(project.join("package.json"), pkg_json).unwrap();
+        std::fs::write(project.join("tsconfig.json"), "{}\n").unwrap();
+        std::fs::write(project.join("src/a.ts"), "export const A = 1;\n").unwrap();
+        let plan = session.plan_project(&project, None, None, &ProjectOverrides::default()).unwrap();
+        plan.diagnostics.iter().filter(|d| d.code == "derived.lazy-barrel").count()
+    };
+
+    assert_eq!(hint_count(r#"{ "name": "a" }"#), 1);
+    assert_eq!(hint_count(r#"{ "name": "a", "sideEffects": false }"#), 0);
+}
+
+#[test]
+fn project_disabled_diagnostic_points_at_firkin_toml_only_when_it_disabled_the_project() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(root.join("firkin.toml"), "enabled = false\n").unwrap();
+
+    let session = Session::new();
+    let disabled_file = |overrides: &ProjectOverrides| {
+        let plan = session.plan_project(&root, None, None, overrides).unwrap();
+        plan.diagnostics.into_iter().filter(|d| d.code == "project.disabled").map(|d| d.file).collect::<Vec<_>>()
+    };
+
+    assert_eq!(disabled_file(&ProjectOverrides::default()), vec![Some(root.join("firkin.toml"))]);
+    assert_eq!(disabled_file(&ProjectOverrides { enabled: Some(false), ..Default::default() }), vec![None]);
+}
+
+#[test]
+fn generate_and_verify_report_read_errors_other_than_a_missing_barrel() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::create_dir_all(root.join("src/index.ts")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+    let barrel = root.join("src/index.ts");
+    let read_error_path = |err: FirkinError| match err {
+        FirkinError::Io(io) if io.op == file_io::FileIoOp::Read => Some(io.path),
+        _ => None,
+    };
+
+    assert_eq!(read_error_path(session.generate_project(&plan, false).unwrap_err()), Some(barrel.clone()));
+    assert_eq!(read_error_path(session.verify_project(&plan).unwrap_err()), Some(barrel));
+}
+
+#[cfg(unix)]
+#[test]
+fn invalidate_tsconfig_matches_an_extended_config_reached_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let (_dir, root) = canonical_temp_root();
+    let real_base = root.join("shared/base.json");
+    std::fs::create_dir_all(real_base.parent().unwrap()).unwrap();
+    std::fs::write(&real_base, "{}\n").unwrap();
+    symlink(&real_base, root.join("tsconfig.link.json")).unwrap();
+    std::fs::write(root.join("tsconfig.json"), r#"{ "extends": "./tsconfig.link.json" }"#).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+
+    let session = Session::new();
+    drop(session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
+
+    session.invalidate_tsconfig(&real_base);
+
+    let before = session.stats();
+    drop(session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
+    assert_eq!(session.stats_since(&before).resolvers_created, 1);
+}
