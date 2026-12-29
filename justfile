@@ -75,7 +75,7 @@ test-napi:
     #!/usr/bin/env bash
     set -euo pipefail
     moon run firkin-npm:build
-    cargo build --release --locked -p firkin -p firkin-napi
+    cargo build --release --locked -p orin-firkin -p firkin-napi
     addon="$(mktemp -d)/firkin_napi.node"
     cp target/release/libfirkin_napi.$([ "$(uname -s)" = Darwin ] && echo dylib || echo so) "$addon"
     export FIRKIN_NATIVE_ADDON="$addon" FIRKIN_REQUIRE_NATIVE=1
@@ -108,7 +108,7 @@ changesets:
 
 # Record a pending change for the next release, e.g. `just changeset minor "Add the search command"`
 changeset bump summary:
-    callisto add --package cargo/firkin:{{ bump }} --summary "{{ summary }}"
+    callisto add --package cargo/orin-firkin:{{ bump }} --summary "{{ summary }}"
 
 # Workflow audit for permission, credential and supply-chain issues
 zizmor:

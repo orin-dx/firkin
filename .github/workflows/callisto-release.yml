@@ -180,7 +180,7 @@ jobs:
           while IFS= read -r target; do
             target_args+=(--target "${target}${GLIBC:+.$GLIBC}")
           done < <(jq -r '.[].target' <<< "$TARGETS_JSON")
-          cargo "${ZIG:+zig}build" --release --locked -p firkin --bin firkin "${target_args[@]}"
+          cargo "${ZIG:+zig}build" --release --locked -p orin-firkin --bin firkin "${target_args[@]}"
           while IFS=' ' read -r target platform; do
             mkdir -p "$RUNNER_TEMP/cli-out/cli-${platform}"
             cp "target/${target}/release/firkin" "$RUNNER_TEMP/cli-out/cli-${platform}/firkin"
@@ -402,6 +402,7 @@ jobs:
           fi
           callisto release execute "${args[@]}"
         env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}
       - name: Summarize receipt

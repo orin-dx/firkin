@@ -53,7 +53,7 @@ Conventions are in [AGENTS.md](AGENTS.md). Highlights: no `unwrap()`/`expect()`/
 
 Each changeset becomes one bullet in the changelog. Each version lists its bullets under `Major Changes`, `Minor Changes` and `Patch Changes` headings, below the release date and a compare link. The release PR titles each change by its first line and collapses the rest.
 
-- **One topic per file** in `.changeset/`, with `"cargo/firkin": minor` for a new capability or `"cargo/firkin": patch` for a fix (or run `just changeset minor "..."`).
+- **One topic per file** in `.changeset/`, with `"cargo/orin-firkin": minor` for a new capability or `"cargo/orin-firkin": patch` for a fix (or run `just changeset minor "..."`).
 - **Entries appear in filename order within their bump heading.** Prefix a filename with `0-` (then `1-`) to make an entry lead its heading.
 - **Put identifiers, flags and syntax in backticks.**
 - `just changesets` validates them. The rendered text only shows in the release PR, so read it there before merging.
