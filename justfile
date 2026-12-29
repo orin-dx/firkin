@@ -1,6 +1,11 @@
 # The tsc oracle the tests use: the lockfile-pinned TypeScript that `pnpm install` puts here.
 export FIRKIN_TSC_BIN := justfile_directory() / "packages/firkin/node_modules/.bin/tsc"
 
+# moonrepo became titon and its ghcr.io/moonrepo plugin images are gone; fetch the same plugin versions from GitHub
+# releases, as https://titon.dev/blog/titon-github-rename advises, until a moon release defaults to the new registry.
+export MOON_PLUGINS_USE_URL_DIST := "true"
+export PROTO_PLUGINS_USE_URL_DIST := "true"
+
 # List available commands
 default:
     @just --list
