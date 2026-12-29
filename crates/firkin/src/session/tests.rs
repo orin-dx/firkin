@@ -451,6 +451,33 @@ fn skipped_projects_diagnostic_counts_only_nonzero_skip_reasons() {
     );
 }
 
+fn empty_tsconfig_match(tsconfig: &str) -> (Utf8PathBuf, Vec<Diagnostic>) {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("tsconfig.json"), tsconfig).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export { A } from \"./a\";\n").unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const A = 1;\n").unwrap();
+
+    let plan = Session::new().plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+    let diags = plan.entries[0].diagnostics.iter().filter(|d| d.code == "scan.empty-tsconfig-match").cloned().collect();
+    (root, diags)
+}
+
+#[test]
+fn empty_tsconfig_match_through_files_warns_and_names_files() {
+    let (root, diags) = empty_tsconfig_match(r#"{ "files": ["./src/index.ts"] }"#);
+    assert_eq!(
+        diags,
+        vec![Diagnostic::new(
+            DiagnosticLevel::Warn,
+            "scan.empty-tsconfig-match",
+            format!("tsconfig.json excluded all candidate files in `{root}/src`; check `files`"),
+            Some(root.join("src")),
+        )]
+    );
+}
+
 #[test]
 fn discovery_diagnostics_are_returned_for_workspace_targets_only() {
     let codes: Vec<_> = workspace_target(0, 0).discovery_diagnostics().iter().map(|d| d.code.clone()).collect();
@@ -628,4 +655,32 @@ fn invalidate_tsconfig_matches_an_extended_config_reached_through_a_symlink() {
     let before = session.stats();
     drop(session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
     assert_eq!(session.stats_since(&before).resolvers_created, 1);
+}
+
+#[test]
+fn empty_tsconfig_match_through_include_warns_and_names_include_and_exclude() {
+    let (root, diags) = empty_tsconfig_match(r#"{ "include": ["lib/**/*"] }"#);
+    assert_eq!(
+        diags,
+        vec![Diagnostic::new(
+            DiagnosticLevel::Warn,
+            "scan.empty-tsconfig-match",
+            format!("tsconfig.json excluded all candidate files in `{root}/src`; check `include`/`exclude`"),
+            Some(root.join("src")),
+        )]
+    );
+}
+
+#[test]
+fn empty_tsconfig_match_through_files_and_include_names_all_three_fields() {
+    let (root, diags) = empty_tsconfig_match(r#"{ "files": ["./src/index.ts"], "include": ["lib/**/*"] }"#);
+    assert_eq!(
+        diags,
+        vec![Diagnostic::new(
+            DiagnosticLevel::Warn,
+            "scan.empty-tsconfig-match",
+            format!("tsconfig.json excluded all candidate files in `{root}/src`; check `files`/`include`/`exclude`"),
+            Some(root.join("src")),
+        )]
+    );
 }

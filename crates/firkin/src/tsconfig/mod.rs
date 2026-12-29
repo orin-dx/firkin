@@ -332,6 +332,15 @@ impl LoadedTsconfig {
         }
     }
 
+    /// Names the fields that decide which files this configuration selects, in Markdown code spans.
+    pub(crate) fn selection_fields(&self) -> &'static str {
+        match (&self.files, &self.include_globs) {
+            (Some(_), None) => "`files`",
+            (Some(_), Some(_)) => "`files`/`include`/`exclude`",
+            (None, _) => "`include`/`exclude`",
+        }
+    }
+
     /// Derives the relative specifier extension style and a human-readable provenance reason.
     ///
     /// `package_type` is the `"type"` field from the nearest `package.json`, if any.
