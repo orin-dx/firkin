@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TncLKqLQWhW5aoLCq59nVp",
+  "agent_id": "ae6fc570b7fbb2d49",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement export-intent defaults",
+  "token_usage": {
+    "input_tokens": 440,
+    "cache_creation_tokens": 597739,
+    "cache_read_tokens": 46153775,
+    "output_tokens": 176328,
+    "api_call_count": 219
+  },
+  "started_at": "2026-12-29T12:11:25.112129-08:00",
+  "completed_at": "2026-12-29T13:01:11.706541-08:00"
+}
