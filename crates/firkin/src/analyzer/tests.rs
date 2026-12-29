@@ -1174,7 +1174,8 @@ fn classifies_locally_declared_namespaces_exported_by_name() {
     let file = dir.write(
         "src/local_ns.ts",
         r"
-namespace AliasOnly { type A = string; interface B {} ; }
+namespace AliasOnly { type A = string; interface B {} }
+namespace StraySemicolon { type F = string; ; }
 namespace NestedOnly { namespace Inner { type C = number; } }
 namespace TypeReexport { type D = string; export type { D }; }
 namespace EmptyExport { export {}; }
@@ -1182,7 +1183,7 @@ namespace Runtime { export const x = 1; }
 namespace MergedLocal { type E = string; }
 const MergedLocal = 1;
 const plainValue = 2;
-export { AliasOnly, NestedOnly, TypeReexport, EmptyExport, Runtime, MergedLocal, plainValue };
+export { AliasOnly, NestedOnly, TypeReexport, EmptyExport, Runtime, MergedLocal, StraySemicolon, plainValue };
 ",
     );
 
@@ -1199,6 +1200,7 @@ export { AliasOnly, NestedOnly, TypeReexport, EmptyExport, Runtime, MergedLocal,
             export("MergedLocal", ExportKind::Value),
             export("NestedOnly", ExportKind::Type),
             export("Runtime", ExportKind::Value),
+            export("StraySemicolon", ExportKind::Value),
             export("TypeReexport", ExportKind::Type),
             export("plainValue", ExportKind::Value),
         ]
