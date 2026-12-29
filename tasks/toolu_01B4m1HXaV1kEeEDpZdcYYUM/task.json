@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_01B4m1HXaV1kEeEDpZdcYYUM",
+  "agent_id": "a87cf78a0079d40e3",
+  "subagent_type": "general-purpose",
+  "task_description": "Mutation testing pass pre-release",
+  "started_at": "2026-12-29T11:27:26.721407-08:00"
+}
