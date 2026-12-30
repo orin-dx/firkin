@@ -3,9 +3,8 @@
 //! Core result types deliberately do not derive `Serialize`; all wire serialization lives here,
 //! projecting through [`crate::report`].
 
-use michi::kv::{KvItem, KvValue};
 use michi::toon::Value as ToonValue;
-use michi::{AgentResponse, OutputFormat as MichiFormat, Section, TruncationOutcome, truncate_by_count};
+use michi::{AgentResponse, DomainError, ErrorCode, OutputFormat as MichiFormat, TruncationOutcome, truncate_by_count};
 
 use crate::error::{FirkinError, Result};
 use crate::report::ReportDiagnostic;
@@ -82,8 +81,8 @@ struct ListWindow<T> {
 impl<T> ListWindow<T> {
     fn new(items: Vec<T>, limit: usize) -> Self {
         let outcome = truncate_by_count(items, limit);
-        let items_returned = outcome.kept.len();
-        let items_total = outcome.total_before;
+        let items_returned = outcome.kept().len();
+        let items_total = outcome.total_before();
         Self { outcome, items_returned, items_total }
     }
 
@@ -110,44 +109,46 @@ pub fn render_error(err: &FirkinError, format: RenderFormat) -> Result<String> {
             error: WireError { code: err.code(), message: err.to_string(), help: err.help_text() },
         }),
         RenderFormat::Toon => {
-            let resp = AgentResponse::new("error")
-                .section(Section::kv(
-                    "error",
-                    vec![
-                        KvItem::new("code", KvValue::Text(err.code().to_owned())),
-                        KvItem::new("message", KvValue::Text(err.to_string())),
-                    ],
-                ))
-                .as_error()
-                .hint(err.help_text());
+            let resp = AgentResponse::new("error").error(domain_error(err));
             Ok(resp.render(MichiFormat::Text))
         }
         RenderFormat::Text => Ok(format!("error: {err}\nhelp: {}\n", err.help_text())),
     }
 }
 
+/// Maps a [`FirkinError`] onto michi's error block. michi's codes are a closed set of classes, so the stable firkin
+/// code leads the message in brackets, the same form the NAPI errors use.
+fn domain_error(err: &FirkinError) -> DomainError {
+    let class = match err {
+        FirkinError::InvalidConfig { .. }
+        | FirkinError::UnknownConfigKey { .. }
+        | FirkinError::InvalidConfigValue { .. }
+        | FirkinError::EntryPathEscapesRoot { .. }
+        | FirkinError::Usage { .. }
+        | FirkinError::TsconfigLoad { .. }
+        | FirkinError::PackageJsonParse { .. }
+        | FirkinError::NonUtf8Path { .. }
+        | FirkinError::PromptAborted { .. } => ErrorCode::InvalidInput,
+        FirkinError::NonBarrelTarget { .. } | FirkinError::OutputCollision { .. } => ErrorCode::Conflict,
+        FirkinError::Io(_) => ErrorCode::ExternalFailure,
+    };
+    DomainError::new(class, format!("[{}] {err}", err.code())).retryable(false).hint(err.help_text())
+}
+
 fn append_toon_diagnostics(resp: AgentResponse, visible_diags: &[ReportDiagnostic], limit: usize) -> AgentResponse {
     let window = ListWindow::new(visible_diags.to_vec(), limit);
-    let diag_rows = window
-        .outcome
-        .kept
-        .iter()
-        .map(|d| {
+    resp.truncated_section(
+        "diagnostics",
+        vec!["level".to_owned(), "code".to_owned(), "file".to_owned(), "message".to_owned()],
+        &window.outcome,
+        |d| {
             vec![
                 ToonValue::from(d.level.to_string()),
                 ToonValue::from(d.code.as_str()),
                 ToonValue::from(d.file.as_deref().unwrap_or("")),
                 ToonValue::from(d.message.as_str()),
             ]
-        })
-        .collect();
-    resp.truncated_section(
-        Section::toon(
-            "diagnostics",
-            vec!["level".to_owned(), "code".to_owned(), "file".to_owned(), "message".to_owned()],
-            diag_rows,
-        ),
-        &window.outcome,
+        },
         window.limit_guidance(),
     )
 }
@@ -164,14 +165,14 @@ fn render_text_diagnostics(out: &mut String, visible_diags: &[ReportDiagnostic],
     }
     let total_errors = filtered.iter().filter(|d| d.level == DiagnosticLevel::Error).count();
     let window = ListWindow::new(filtered, limit);
-    for diag in &window.outcome.kept {
+    for diag in window.outcome.kept() {
         match &diag.file {
             Some(file) => push_line(out, &format!("{} {file}: {}", diag.level, diag.message)),
             None => push_line(out, &format!("{} {}", diag.level, diag.message)),
         }
     }
     let hidden_errors =
-        total_errors.saturating_sub(window.outcome.kept.iter().filter(|d| d.level == DiagnosticLevel::Error).count());
+        total_errors.saturating_sub(window.outcome.kept().iter().filter(|d| d.level == DiagnosticLevel::Error).count());
     render_text_truncation_hint(out, &window, "diagnostics", quiet && hidden_errors == 0);
 }
 

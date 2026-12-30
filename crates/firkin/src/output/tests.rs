@@ -164,9 +164,10 @@ fn render_error_formats_text_json_and_toon() {
     assert_eq!(parsed["error"]["help"], "run `firkin --help` to inspect command usage");
 
     let toon = render_error(&err, RenderFormat::Toon).unwrap();
-    assert!(toon.contains("code: \"firkin::usage\"") || toon.contains("code: firkin::usage"));
-    assert!(toon.contains("message: invalid --entry"));
-    assert!(toon.contains("help[1]: run `firkin --help` to inspect command usage"));
+    assert_eq!(
+        toon,
+        "error: invalid_input\nmessage: \"[firkin::usage] invalid --entry\"\nexit_code: 1\nhelp[1]: run `firkin --help` to inspect command usage"
+    );
 }
 
 #[test]
