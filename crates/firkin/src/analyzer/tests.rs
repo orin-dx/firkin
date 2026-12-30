@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::error::FirkinError;
 use crate::file_io::atomic_write;
+use crate::types::DiagnosticLevel;
 
 struct FixtureDir {
     _temp: TempDir,
