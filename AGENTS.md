@@ -81,7 +81,7 @@ A change is done when:
 
 - CI has passed on the PR. Until it has run, say it is pending.
 - Docs, comments, tests and dead code that described the old behavior are updated or removed.
-- A test guards the change and fails without it.
+- A regression test guards the change. Don't spend a step showing it fail first; `cargo mutants` on the changed modules shows the tests catch faults.
 - Nothing is skipped, dropped or defaulted without a count or a message.
 - Claims in the PR, docs and comments hold for the current code. Anything taken from another agent or an earlier run is rechecked or marked unverified.
 

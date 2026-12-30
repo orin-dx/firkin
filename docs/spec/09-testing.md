@@ -6,7 +6,7 @@ Rules (from `AGENTS.md`):
 
 - Assert content, not presence: `assert_eq!` on the exact value.
 - Unit tests live in `<module>/tests.rs` behind `#[cfg(test)] mod tests;`, never inline.
-- A test guards every behavior change and fails without it.
+- A regression test guards every behavior change. No red-first step; `cargo mutants` on the changed modules checks that tests catch faults.
 - A function that mirrors an already-tested one gets a test asserting the same contract (sibling-path parity).
 - Accept an `insta` snapshot change only after confirming the new output is correct, not just different.
 
