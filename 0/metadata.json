@@ -1,0 +1,188 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4FVJJ53ZPT2C6M8N2EX6TT",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T22:07:04.329481Z",
+  "branch": "build/michi-0.12",
+  "checkpoints_count": 3,
+  "save_step_count": 2,
+  "files_touched": [
+    ".changeset/toon-errors-use-michi-error-block.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/firkin/src/output/explain.rs",
+    "crates/firkin/src/output/generate.rs",
+    "crates/firkin/src/output/mod.rs",
+    "crates/firkin/src/output/tests.rs",
+    "crates/firkin/src/output/verify.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "724f219352a3",
+  "previous_checkpoint_id": "01MB4EA2BQE27Q2P7S73K06AXE",
+  "checkpoint_transcript_start": 14801,
+  "transcript_lines_at_start": 14801,
+  "compact_transcript_start": 1012,
+  "token_usage": {
+    "input_tokens": 88,
+    "cache_creation_tokens": 70818,
+    "cache_read_tokens": 7991887,
+    "output_tokens": 19772,
+    "api_call_count": 44,
+    "subagent_tokens": {
+      "input_tokens": 254,
+      "cache_creation_tokens": 161142,
+      "cache_read_tokens": 25484480,
+      "output_tokens": 63413,
+      "api_call_count": 123
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1724,
+    "cache_creation_tokens": 3078722,
+    "cache_read_tokens": 185260652,
+    "output_tokens": 423567,
+    "api_call_count": 849,
+    "subagent_tokens": {
+      "input_tokens": 2914,
+      "cache_creation_tokens": 3770290,
+      "cache_read_tokens": 198911111,
+      "output_tokens": 947792,
+      "api_call_count": 1453
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 816,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 813,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 81
+  },
+  "summary": {
+    "intent": "Open the M8.0 module-split trail after verifier passed, then upgrade the michi dependency (michi-core) to the latest version in the firkin repo.",
+    "outcome": "M8.0 verified and opened as PR #23. michi-core bumped 0.10 to 0.12, output code ported to new truncation/accessor APIs, TOON errors moved to michi's DomainError block, all just checks passed, committed and pushed on build/michi-0.12 with a changeset; verifier not yet started.",
+    "learnings": {
+      "repo": [
+        "Firkin enforces a 600-line file limit and 100-line function limit (clippy too-many-lines-threshold 100, no exemptions) via `just lint` and a file-size recipe.",
+        "Check suite is `just lint/test/doc-check/machete/coverage/test-napi/test-ts/deny`, plus `just changesets` to validate changesets; user-facing changes need a .changeset file.",
+        "Running tests in the sandbox needs FSEvents access and moon cannot fetch nodejs.org through the proxy, so some recipes must run outside the sandbox.",
+        "Firkin error codes (`firkin::usage` etc.) are now mapped to michi ErrorCode classes (InvalidInput, Conflict, ExternalFailure) and the firkin code leads the message in brackets, matching NAPI errors.",
+        "Commits carry a `Claude-Session:` trailer."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/output/mod.rs",
+          "finding": "Hand-built error KV section replaced by `domain_error()` helper building michi `DomainError` with class, retryable(false) and hint from help_text; michi 0.11 reserves `error` and `message` root keys so the old section stopped rendering."
+        },
+        {
+          "path": "crates/firkin/src/output/tests.rs",
+          "line": 167,
+          "finding": "Toon error test now asserts exact output: `error: invalid_input`, quoted `[firkin::usage]` message, `exit_code: 1`, help line."
+        },
+        {
+          "path": "crates/firkin/src/output/generate.rs",
+          "finding": "michi 0.12 `Section::truncated_section` replaces manual `outcome.kept.iter().map().collect()` plus `Section::toon`; `kept` and `total_before` are now accessor methods."
+        }
+      ],
+      "workflow": [
+        "Regex-based mass rewrites across files failed the first time and had to be reverted with git checkout; a bracket-balancing parser script worked on retry.",
+        "Reading the dependency source in ~/.cargo/registry/src is a fast way to learn new API shapes after a bump.",
+        "crates.io API needs a User-Agent header; the first curl without one returned nothing usable.",
+        "Verify behaviour changes (cell truncation with a 230-char filename) with a real CLI run, not only snapshots."
+      ]
+    },
+    "friction": [
+      "First regex port script mangled output files and was reverted.",
+      "crates.io API call failed without a custom User-Agent.",
+      "Initial `git checkout -b` ran in a different directory than expected, so branch state had to be rechecked.",
+      "Full check suite and coverage are slow, run as a background task.",
+      "Staging mod.rs with `git add -p` was awkward and was replaced by a plain add."
+    ],
+    "open_items": [
+      "Independent verifier for the michi 0.12 bump has not yet been run and no trail/PR opened for build/michi-0.12.",
+      "M8.0 PR #23 awaits user approval; GitHub CI pending because runners are backed up.",
+      "Linux not tested; macOS only.",
+      "file_io read/write split deferred until the M8.2 and M8.3 lanes land; the M8.0 spec row should be updated.",
+      "M8.1 to M8.4 lanes still running and each needs verifier then trail.",
+      "TOON output now truncates long cells (with a counted truncated table) while JSON keeps full paths; behaviour change worth confirming."
+    ]
+  }
+}
