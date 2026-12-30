@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
+
+use camino::Utf8Path;
 use tempfile::TempDir;
 
-use crate::config::CliOverrides;
-use crate::types::ResolvedExtension;
-
 use super::*;
+use crate::config::{CliOverrides, DefaultsToml, ProjectOverrides};
+use crate::error::FirkinError;
+use crate::file_io;
+use crate::types::{Diagnostic, DiagnosticLevel, ExcludeReason, ResolvedExtension};
 
 #[test]
 fn session_clear_cache_and_aggregate_excluded_counts_work() {
