@@ -136,7 +136,7 @@ Acceptance: a 3-project fixture runs in one process with a shared cache (observa
 
 Agents run every item; no step waits on a person except the ones listed under "Owner actions". Each item is one pull request from one agent, briefed with the template below.
 
-- **Bugs start with a failing test** (`/wisp:fix`): the repro from [11](11-research-and-decisions.md#performance-and-model-review-2026-12-30) becomes a test that fails on `main`, then the fix.
+- **Each fix lands with the test for its behavior.** The repros in [11](11-research-and-decisions.md#performance-and-model-review-2026-12-30) are already written as fixtures in [09](09-testing.md#new-fixtures); the agent encodes them with the fix. No separate step that shows the test failing first: `cargo mutants` on the changed modules is the check that tests catch faults.
 - **Gates are mechanical:** `just ci` green locally by exit code before the push, CI green on the PR, Entire findings fixed or dismissed with a reason. A changeset when users see the change.
 - **Speed claims need numbers:** `hyperfine` medians before and after on the workloads in [09](09-testing.md#benchmarks), recorded in `docs/benchmarks.md`. Barrels stay byte-identical on those workloads unless the item says otherwise.
 - **Model work also runs** `cargo mutants` on the changed modules and the corpus (`just corpus`); a corpus barrel that changes is explained in the PR.
