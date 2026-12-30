@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01LpCArBK9mN7Fc35vv6pLRT",
+  "agent_id": "acb430bcf60f34ee6",
+  "subagent_type": "general-purpose",
+  "task_description": "Perf spike: measure no-index fixes",
+  "token_usage": {
+    "input_tokens": 126,
+    "cache_creation_tokens": 135847,
+    "cache_read_tokens": 6098827,
+    "output_tokens": 34549,
+    "api_call_count": 63
+  },
+  "started_at": "2026-12-30T06:03:34.393529-08:00",
+  "completed_at": "2026-12-30T06:31:58.568074-08:00"
+}

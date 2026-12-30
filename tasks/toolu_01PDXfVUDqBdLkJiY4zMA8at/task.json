@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PDXfVUDqBdLkJiY4zMA8at",
+  "agent_id": "a68cd74f023710ece",
+  "subagent_type": "Explore",
+  "task_description": "Doc sweep for statements plan changes",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 98451,
+    "cache_read_tokens": 718437,
+    "output_tokens": 9736,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-30T06:03:34.181955-08:00",
+  "completed_at": "2026-12-30T06:05:38.153258-08:00"
+}

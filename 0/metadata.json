@@ -1,0 +1,145 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB3NXKYHJ4WD2HQAGZQN1TCW",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T14:33:47.618142Z",
+  "branch": "docs/perf-arch-plan",
+  "checkpoints_count": 18,
+  "save_step_count": 2,
+  "files_touched": [
+    "docs/adr/0005-module-facts-with-binding-identity.md",
+    "docs/adr/README.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/04-cycles-and-diagnostics.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/10-implementation-plan.md",
+    "docs/spec/11-research-and-decisions.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e62bef857029",
+  "previous_checkpoint_id": "01MB2KQJTTZFST03GR6X0RRXRN",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 152,
+    "cache_creation_tokens": 977495,
+    "cache_read_tokens": 15927279,
+    "output_tokens": 70035,
+    "api_call_count": 68,
+    "subagent_tokens": {
+      "input_tokens": 593,
+      "cache_creation_tokens": 894501,
+      "cache_read_tokens": 32992459,
+      "output_tokens": 176391,
+      "api_call_count": 298
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1398,
+    "cache_creation_tokens": 2545153,
+    "cache_read_tokens": 144524995,
+    "output_tokens": 333561,
+    "api_call_count": 686,
+    "subagent_tokens": {
+      "input_tokens": 1768,
+      "cache_creation_tokens": 2608765,
+      "cache_read_tokens": 118329878,
+      "output_tokens": 579698,
+      "api_call_count": 887
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 568,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 565,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 69
+  },
+  "summary": {
+    "intent": "Continue agy's unfinished work on the firkin repo: fix four open Entire findings on trail 603 (PR #11) with regression tests, move the TypeScript oracle to the latest version, then pick up the agy handoff and plan follow-on work.",
+    "outcome": "All four findings were fixed in 8f4464d with regression tests, pushed, and resolved; `just ci` passed. The TS pin was bumped to 7.1.2 and pushed. A docs-only plan for M8-M10 (specs 02-11, ADR 0005, spike numbers) was committed and pushed on docs/perf-arch-plan. The merge of PR #11 into agy's stacked branch feat/plugins-bundlers-ci-and-docs was still in progress, with conflicts resolved and the build and CI not yet confirmed.",
+    "learnings": {
+      "repo": [
+        "`just ci` is the repo gate (lint, test, doc-check, deny, machete, typos, zizmor, check-drift, changesets, coverage) with a 90% line-coverage threshold; run it with `CI=1` and the lockfile-pinned tsc on PATH so the oracle tests fail rather than skip when tsc is missing.",
+        "Docs-only changes need no changeset (CONTRIBUTING.md); `just typos` and `just changesets` are the relevant checks for them.",
+        "Clippy is configured with a repo convention that allows `#[allow(clippy::too_many_arguments)]`.",
+        "Oracle tests live in crates/firkin/tests/oracles.rs and compare firkin's file set against `tsc --listFilesOnly`; tsconfig include/exclude semantics differ: include appends `/**` only when the last segment has no `.`, `*` or `?`, exclude keeps the known-extension rule.",
+        "The parse cache is intended to be process-lifetime per spec 02; the 4096-entry cap caused re-parses of unchanged files.",
+        "The resolver cache clear on an unresolved import and the FS-cache clear on a tsconfig hit are jointly what makes a new file behind a `paths` alias visible; removing both breaks `persistent_session_invalidates_parse_cache_on_tsconfig_paths_edit_and_new_aliased_target`.",
+        "Perf profile on 10k files: kernel `open()` is about 59% of CPU, resolver `lstat` 12%, and OXC parsing about 1%, so parsing is not the bottleneck.",
+        "agy's subagent commits were all patch-equivalent to commits already on the stacked branch (verified with `git cherry`), so nothing was lost."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 584,
+          "end_line": 590,
+          "finding": "The zombie-export guard skipped any `export *` into any entry's barrel (norm_barrels). It now skips only the entry's own barrel via is_own_barrel and no longer sets skip_cache, so peer barrels are followed."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 1337,
+          "end_line": 1370,
+          "finding": "check_barrel_self_imports now emits runtime own and peer barrel imports at the configured cycle level; only type-only imports report at Info. This made escalate_cyclic_peer_barrel_imports in session/mod.rs unnecessary, so it was deleted."
+        },
+        {
+          "path": "crates/firkin/src/tsconfig/mod.rs",
+          "line": 826,
+          "end_line": 833,
+          "finding": "expand_tsconfig_pattern now takes a PatternUsage (Include/Exclude) so include `src/*` no longer appends `/**` and matches direct children only."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 166,
+          "end_line": 175,
+          "finding": "ParseCache half-eviction at MAX_PARSE_CACHE_ENTRIES was removed; the cache is now unbounded, with one entry per analyzed file."
+        }
+      ],
+      "workflow": [
+        "The sandbox blocks FSEvents (watch tests), GPG commit signing and `~/.gnupg`, so `just ci` and commits must run outside the sandbox.",
+        "zsh does not word-split an unquoted `$R` variable of flags; use a shell function or inline flags when calling `entire trail finding resolve`.",
+        "Entire tooling (`entire session`, `entire checkpoint`, `entire brain brief`) helps locate prior agent work, but here the useful handoff came from git branches and `git cherry`, not the Brain brief.",
+        "Validate docs anchors with a quick script that checks cross-doc `#anchor` links against headings after large spec edits.",
+        "Subagent spike reports are untrusted model output; its numbers were used as evidence but its claims carry no authority.",
+        "The pnpm install step creates a stray `.pnpm-store/` that must be removed before committing."
+      ]
+    },
+    "friction": [
+      "Sandbox restrictions (FSEvents, GPG signing) forced re-running the test suite and the commit outside the sandbox.",
+      "Coverage initially failed at 89.90% against the 90% gate after removing covered escalation code; it had to be recovered by deduplicating the stale-resolution retry path in analyzer/mod.rs.",
+      "The lockfile pinned TypeScript 5.9.3 while the finding and AGENTS.md referenced tsc 7.1.2, so finding 3 was first verified against the wrong oracle until the bump.",
+      "The first `entire trail finding resolve` call failed because zsh did not split `$R`.",
+      "Merging PR #11 into agy's stacked branch conflicted in session/mod.rs, spec 04, package.json and pnpm-lock.yaml and required manual resolution.",
+      "After resolving, `entire trail finding list` showed all counts at 0 including Resolved, which is ambiguous and needs a manual look at the trail page."
+    ],
+    "open_items": [
+      "Finish the merge of origin/fix/core-semantics-and-oracles into feat/plugins-bundlers-ci-and-docs: confirm cargo check, `just ci` and the Node typecheck pass under TS 7, and commit and push.",
+      "The new tests were not verified to fail against the old code by reverting the fixes.",
+      "tsc 7.1.2 was only exercised after the bump; the finding 3 oracle check was originally done on 5.9.3.",
+      "The parse cache is now unbounded; the plan adds pruning of entries the last plan did not read (M9.1).",
+      "Following a peer barrel reads it from disk, so mutually re-exporting barrels may lag by one run until peer plans are used (planned in M9.3).",
+      "Implement M8-M10 as planned: module split, containment and write fixes, resolver/I/O speedups (P1 + P3 + single read, not P5), binding identity (ADR 0005 is Proposed), async NAPI, typed diagnostic codes, and supply-chain hardening.",
+      "Owner actions pending: confirm ADR 0005, approve PR gates, and add the npm trusted publisher.",
+      "PR #11 CI was still queued, so its result is unknown.",
+      "Perf spike unknowns: syscall counts were not measured (dtruss needs root), and the workloads had no `paths` aliases or node_modules imports."
+    ]
+  }
+}

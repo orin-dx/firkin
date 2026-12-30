@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB3NXKYHJ4WD2HQAGZQN1TCW",
+  "strategy": "manual-commit",
+  "branch": "docs/perf-arch-plan",
+  "checkpoints_count": 18,
+  "files_touched": [
+    "docs/adr/0005-module-facts-with-binding-identity.md",
+    "docs/adr/README.md",
+    "docs/spec/02-baseline-behavior.md",
+    "docs/spec/03-tsconfig.md",
+    "docs/spec/04-cycles-and-diagnostics.md",
+    "docs/spec/05-monorepo.md",
+    "docs/spec/06-config.md",
+    "docs/spec/07-cli-and-output.md",
+    "docs/spec/08-napi-and-plugins.md",
+    "docs/spec/09-testing.md",
+    "docs/spec/10-implementation-plan.md",
+    "docs/spec/11-research-and-decisions.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 152,
+    "cache_creation_tokens": 977495,
+    "cache_read_tokens": 15927279,
+    "output_tokens": 70035,
+    "api_call_count": 68,
+    "subagent_tokens": {
+      "input_tokens": 593,
+      "cache_creation_tokens": 894501,
+      "cache_read_tokens": 32992459,
+      "output_tokens": 176391,
+      "api_call_count": 298
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 568,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 565,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "219b3d530227cfb150eb8b9e01b5c67f039b5efc"
+  ]
+}
