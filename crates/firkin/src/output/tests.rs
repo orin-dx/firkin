@@ -1,10 +1,12 @@
-use camino::Utf8PathBuf;
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
 use crate::error::FirkinError;
 use crate::types::{
-    CyclePolicy, DepthMode, EntryPlan, ExcludeReason, FileDecision, ProjectSettings, Provenanced, ResolvedEntry,
-    ResolvedExtension, TypeFormat, ValueSource,
+    CyclePolicy, DepthMode, Diagnostic, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision,
+    ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, RunStats, TypeFormat, ValueSource,
 };
 
 fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_count: usize) -> EntryGenerateResult {
