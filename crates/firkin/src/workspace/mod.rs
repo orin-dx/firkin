@@ -1,4 +1,8 @@
-//! Monorepo workspace root detection, manifest-aware project discovery, and cross-project collision checks.
+//! Monorepo workspace root detection, manifest-aware project discovery, and output collision checks.
+//!
+//! [`check_output_collisions`] runs on every plan before anything is written: on each single-project plan and on
+//! the full set of workspace plans. Two entries collide when their canonical parent directories and file names
+//! match after case folding, whether they belong to one project or to two.
 
 use std::collections::hash_map::Entry;
 use std::fmt;
@@ -12,7 +16,7 @@ use serde_json::Value as JsonValue;
 
 use crate::config::{load_firkin_toml, package_json_workspaces_globs};
 use crate::error::{FirkinError, Result};
-use crate::file_io::{is_ts_project_dir, normalize_lexical};
+use crate::file_io::{is_ts_project_dir, normalize_lexical, output_identity};
 use crate::scanner::DEFAULT_DENY_DIRS;
 use crate::types::{Diagnostic, DiagnosticLevel, ProjectPlan};
 
@@ -215,26 +219,34 @@ pub fn should_auto_workspace(cwd: &Utf8Path) -> Option<WorkspaceRoot> {
     Some(ws)
 }
 
-/// Checks that no two projects in `plans` claim the same barrel output path.
+/// Checks that no two entries in `plans` write the same file, within one project or across projects.
+///
+/// Two outputs are the same file when their [`output_identity`] keys match: the canonical parent directory
+/// (symlinks resolved) joined with the file name, case-folded. So `src/a/index.ts` and `src/A/index.ts` collide,
+/// as they do on a case-insensitive file system such as APFS, and so do two paths that reach one directory
+/// through a symlink. Entries are checked in plan order (project root, then entry name), so the error names the
+/// same first owner on every run.
+///
+/// # Errors
+/// Returns [`FirkinError::OutputCollision`] naming the output and both entries on the first collision found.
 pub fn check_output_collisions(plans: &[ProjectPlan]) -> Result<()> {
-    let mut owners: FxHashMap<Utf8PathBuf, &Utf8Path> = FxHashMap::default();
+    let mut owners: FxHashMap<String, (&Utf8Path, &str)> = FxHashMap::default();
 
     for plan in plans {
         for entry in &plan.entries {
-            let key = normalize_lexical(&entry.output_path);
-            match owners.entry(key) {
+            match owners.entry(output_identity(&entry.output_path)) {
                 Entry::Occupied(existing) => {
-                    let first_project = *existing.get();
-                    if first_project != plan.project_root.as_path() {
-                        return Err(FirkinError::OutputCollision {
-                            output: entry.output_path.clone(),
-                            first_project: first_project.to_owned(),
-                            second_project: plan.project_root.clone(),
-                        });
-                    }
+                    let (first_project, first_entry) = *existing.get();
+                    return Err(FirkinError::OutputCollision {
+                        output: entry.output_path.clone(),
+                        first_project: first_project.to_owned(),
+                        first_entry: first_entry.to_owned(),
+                        second_project: plan.project_root.clone(),
+                        second_entry: entry.name.clone(),
+                    });
                 }
                 Entry::Vacant(slot) => {
-                    slot.insert(plan.project_root.as_path());
+                    slot.insert((plan.project_root.as_path(), entry.name.as_str()));
                 }
             }
         }

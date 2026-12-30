@@ -10,11 +10,14 @@ use super::ProjectOverrides;
 use super::firkin_toml::{DefaultsToml, EntriesToml, FirkinToml};
 use super::package_json::PackageJsonInfo;
 use crate::error::{FirkinError, Result};
-use crate::file_io::normalize_lexical;
+use crate::file_io::{ensure_output_contained, normalize_lexical};
 use crate::scanner::compute_peer_boundaries;
 use crate::types::{DepthMode, EntriesMode, Provenanced, ResolvedEntry, ValueSource};
 
 /// Validates and normalizes an entry output path, rejecting any path that escapes `project_root`.
+///
+/// The path must stay inside the root lexically (no leading `..`, no absolute path elsewhere) and after symlinks
+/// are resolved: an entry under a symlinked `src` that points outside the project is refused too.
 ///
 /// # Examples
 /// ```
@@ -52,6 +55,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
                 root: project_root.to_owned(),
             });
         }
+        ensure_output_contained(project_root, entry_name, &norm_candidate)?;
         return Ok(norm_candidate);
     }
 
@@ -91,6 +95,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
     for seg in depth_segments {
         resolved.push(seg);
     }
+    ensure_output_contained(project_root, entry_name, &resolved)?;
     Ok(resolved)
 }
 

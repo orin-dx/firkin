@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use camino::Utf8Path;
+
 use super::Session;
 use crate::analyzer::inspect_barrel_source;
 use crate::error::{FirkinError, Result};
@@ -20,38 +22,50 @@ pub fn aggregate_excluded_counts(plan: &ProjectPlan) -> BTreeMap<ExcludeReason, 
     totals
 }
 
+/// Returns whether `entry` needs a write, after the containment check and, unless `force`, the overwrite guards.
+fn precheck_write(project_root: &Utf8Path, entry: &EntryPlan, force: bool) -> Result<bool> {
+    file_io::ensure_output_contained(project_root, &entry.name, &entry.output_path)?;
+
+    let existing_text = match std::fs::read_to_string(&entry.output_path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(err) => {
+            return Err(file_io::FileIoError::new(file_io::FileIoOp::Read, &entry.output_path, err).into());
+        }
+    };
+    if file_io::normalize_lf(&existing_text) == file_io::normalize_lf(&entry.content) {
+        return Ok(false);
+    }
+    if force {
+        return Ok(true);
+    }
+
+    let existing = inspect_barrel_source(&existing_text, &entry.output_path);
+    if !existing.is_pure_barrel {
+        return Err(FirkinError::NonBarrelTarget { path: entry.output_path.clone() });
+    }
+    if entry.export_count == 0 && existing.has_exports() {
+        return Err(FirkinError::EmptyBarrel {
+            entry: entry.name.clone(),
+            path: entry.output_path.clone(),
+            existing_exports: existing.exports.len() + existing.star_exports,
+        });
+    }
+    Ok(true)
+}
+
 impl Session {
-    /// Applies a [`ProjectPlan`] to disk using atomic write-on-change and the non-barrel overwrite guard.
+    /// Applies a [`ProjectPlan`] to disk using atomic write-on-change and the overwrite guards.
     ///
-    /// Pre-checks every changing entry for non-barrel hand-written content before writing any file so
-    /// a `NonBarrelTarget` error never leaves earlier entries partially written.
+    /// Pre-checks every entry before writing any file, so a refusal never leaves earlier entries partially
+    /// written. Each output's canonical parent must be inside the project root (a symlinked `src` that points
+    /// elsewhere is `EntryPathEscapesRoot`). Unless `force` is set, a changing entry may not overwrite a file
+    /// with hand-written statements (`NonBarrelTarget`) or replace a barrel that has exports with an empty one
+    /// (`EmptyBarrel`).
     pub fn generate_project(&self, plan: &ProjectPlan, force: bool) -> Result<Vec<EntryGenerateResult>> {
         let mut pending: Vec<(&EntryPlan, bool)> = Vec::with_capacity(plan.entries.len());
-
         for entry in &plan.entries {
-            let existing_text = match std::fs::read_to_string(&entry.output_path) {
-                Ok(text) => Some(text),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                Err(err) => {
-                    return Err(file_io::FileIoError::new(file_io::FileIoOp::Read, &entry.output_path, err).into());
-                }
-            };
-
-            let needs_write = match existing_text {
-                Some(ref text) if file_io::normalize_lf(text) == file_io::normalize_lf(&entry.content) => false,
-                Some(ref text) => {
-                    if !force {
-                        let existing = inspect_barrel_source(text, &entry.output_path);
-                        if !existing.is_pure_barrel {
-                            return Err(FirkinError::NonBarrelTarget { path: entry.output_path.clone() });
-                        }
-                    }
-                    true
-                }
-                None => true,
-            };
-
-            pending.push((entry, needs_write));
+            pending.push((entry, precheck_write(&plan.project_root, entry, force)?));
         }
 
         let mut out = Vec::with_capacity(pending.len());

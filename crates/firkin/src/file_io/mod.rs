@@ -1,12 +1,15 @@
 //! Atomic file I/O, LF-normalized idempotent writes, and race-free content reading.
 
+mod write;
+
+pub use write::{atomic_write, ensure_output_contained, output_identity, write_if_changed};
+
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::time::SystemTime;
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
-use tempfile::NamedTempFile;
 use thiserror::Error;
 
 /// File I/O operation that failed.
@@ -135,59 +138,6 @@ pub fn normalize_lf(input: &str) -> std::borrow::Cow<'_, str> {
     } else {
         std::borrow::Cow::Borrowed(input)
     }
-}
-
-/// Atomically writes `content` to `path` only if the existing LF-normalized content differs.
-///
-/// Returns `Ok(true)` when the file was written, or `Ok(false)` when existing content already matched.
-pub fn write_if_changed(path: &Utf8Path, content: &str) -> Result<bool, FileIoError> {
-    match fs::read_to_string(path) {
-        Ok(existing) => {
-            if normalize_lf(&existing) == normalize_lf(content) {
-                return Ok(false);
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(FileIoError::new(FileIoOp::Read, path, err)),
-    }
-
-    atomic_write(path, content.as_bytes())?;
-    Ok(true)
-}
-
-/// Writes `bytes` to `path` via a temporary file in the same directory and an atomic rename.
-///
-/// Preserves existing file permissions on Unix when overwriting, or defaults to `0o644` for new files.
-pub fn atomic_write(path: &Utf8Path, bytes: &[u8]) -> Result<(), FileIoError> {
-    let parent = path.parent().filter(|p| !p.as_str().is_empty()).unwrap_or(Utf8Path::new("."));
-    fs::create_dir_all(parent).map_err(|e| FileIoError::new(FileIoOp::CreateDir, parent, e))?;
-
-    let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
-
-    let mut tmp = NamedTempFile::new_in(parent).map_err(|e| FileIoError::new(FileIoOp::CreateTemp, parent, e))?;
-    tmp.write_all(bytes).map_err(|e| FileIoError::new(FileIoOp::Write, path, e))?;
-    tmp.flush().map_err(|e| FileIoError::new(FileIoOp::Write, path, e))?;
-
-    apply_permissions(tmp.as_file(), existing_perms, path)?;
-
-    tmp.persist(path.as_std_path()).map_err(|e| FileIoError::new(FileIoOp::Persist, path, e.error))?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn apply_permissions(file: &File, existing: Option<fs::Permissions>, path: &Utf8Path) -> Result<(), FileIoError> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let perms = existing.unwrap_or_else(|| fs::Permissions::from_mode(0o644));
-    file.set_permissions(perms).map_err(|e| FileIoError::new(FileIoOp::Write, path, e))
-}
-
-#[cfg(not(unix))]
-fn apply_permissions(file: &File, existing: Option<fs::Permissions>, path: &Utf8Path) -> Result<(), FileIoError> {
-    if let Some(perms) = existing {
-        file.set_permissions(perms).map_err(|e| FileIoError::new(FileIoOp::Write, path, e))?;
-    }
-    Ok(())
 }
 
 /// Converts a standard path to [`Utf8PathBuf`], returning a structured error on non-UTF-8 paths.

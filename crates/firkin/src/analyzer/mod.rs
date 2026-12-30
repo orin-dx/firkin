@@ -60,8 +60,18 @@ pub struct AnalyzeOutput {
 pub struct ExistingBarrel {
     /// Exported symbol names and kinds sorted by name.
     pub exports: Vec<ExportItem>,
+    /// Number of unnamed `export * from` statements, whose names `exports` cannot list.
+    pub star_exports: usize,
     /// `true` when the file parses cleanly and contains only re-export statements (`export { ... } from`, `export *`, or empty `export {};`).
     pub is_pure_barrel: bool,
+}
+
+impl ExistingBarrel {
+    /// Returns `true` when the barrel exports anything: a named export or an `export *`.
+    #[must_use]
+    pub const fn has_exports(&self) -> bool {
+        !self.exports.is_empty() || self.star_exports > 0
+    }
 }
 
 /// Pre-normalized shared context derived once before Rayon fan-out.
@@ -159,7 +169,7 @@ pub fn inspect_barrel_source(source: &str, file_hint: &Utf8Path) -> ExistingBarr
     let ret = parse_module(&allocator, source, source_type);
     // Without a module record the file cannot be shown to be a pure barrel, so it is never overwritten.
     let Some(module_record) = &ret.module_record else {
-        return ExistingBarrel { exports: Vec::new(), is_pure_barrel: false };
+        return ExistingBarrel { exports: Vec::new(), star_exports: 0, is_pure_barrel: false };
     };
 
     let mut exports_map: FxHashMap<String, ExportKind> = FxHashMap::default();
@@ -179,7 +189,8 @@ pub fn inspect_barrel_source(source: &str, file_hint: &Utf8Path) -> ExistingBarr
             _ => false,
         });
 
-    ExistingBarrel { exports: sorted_export_items(exports_map), is_pure_barrel }
+    let star_exports = module_record.star_export_entries.len();
+    ExistingBarrel { exports: sorted_export_items(exports_map), star_exports, is_pure_barrel }
 }
 
 /// Reads and parses an existing barrel file from disk.

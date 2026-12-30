@@ -330,10 +330,60 @@ fn check_output_collisions_detects_conflicts_across_projects() {
 
     let err = check_output_collisions(&[colliding_a, colliding_b]).unwrap_err();
     match err {
-        FirkinError::OutputCollision { output, first_project, second_project } => {
+        FirkinError::OutputCollision { output, first_project, first_entry, second_project, second_entry } => {
             assert_eq!(output, shared_b);
             assert_eq!(first_project, proj_a);
+            assert_eq!(first_entry, "entry-0");
             assert_eq!(second_project, proj_b);
+            assert_eq!(second_entry, "entry-0");
+        }
+        other => panic!("expected OutputCollision, got {other:?}"),
+    }
+}
+
+#[test]
+fn check_output_collisions_detects_case_only_conflicts_within_one_project() {
+    let proj = Utf8PathBuf::from("/nonexistent/repo/packages/a");
+    let lower = proj.join("src/a/index.ts");
+    let upper = proj.join("src/A/index.ts");
+    let plan = dummy_project_plan(&proj, &[lower, upper.clone()]);
+
+    let err = check_output_collisions(std::slice::from_ref(&plan)).unwrap_err();
+    match err {
+        FirkinError::OutputCollision { output, first_project, first_entry, second_project, second_entry } => {
+            assert_eq!(output, upper);
+            assert_eq!(first_project, proj);
+            assert_eq!(first_entry, "entry-0");
+            assert_eq!(second_project, proj);
+            assert_eq!(second_entry, "entry-1");
+        }
+        other => panic!("expected OutputCollision, got {other:?}"),
+    }
+
+    let case_named = dummy_project_plan(&proj, &[proj.join("src/index.ts"), proj.join("src/INDEX.ts")]);
+    assert_eq!(check_output_collisions(&[case_named]).unwrap_err().code(), "firkin::workspace::output_collision");
+
+    let distinct = dummy_project_plan(&proj, &[proj.join("src/index.ts"), proj.join("src/server.ts")]);
+    assert!(check_output_collisions(&[distinct]).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn check_output_collisions_resolves_symlinked_parents_across_projects() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    fs::create_dir_all(root.join("a/src")).unwrap();
+    fs::create_dir_all(root.join("b")).unwrap();
+    std::os::unix::fs::symlink(root.join("a/src"), root.join("b/src")).unwrap();
+
+    let plan_a = dummy_project_plan(&root.join("a"), &[root.join("a/src/index.ts")]);
+    let plan_b = dummy_project_plan(&root.join("b"), &[root.join("b/src/index.ts")]);
+    let err = check_output_collisions(&[plan_a, plan_b]).unwrap_err();
+    match err {
+        FirkinError::OutputCollision { output, first_project, second_project, .. } => {
+            assert_eq!(output, root.join("b/src/index.ts"));
+            assert_eq!(first_project, root.join("a"));
+            assert_eq!(second_project, root.join("b"));
         }
         other => panic!("expected OutputCollision, got {other:?}"),
     }
