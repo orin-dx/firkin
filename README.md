@@ -121,6 +121,8 @@ Real subprocess wall-clock medians (4.3 MB native binary, macOS arm64, zero Node
 | 50-package monorepo (1,000 files) | **18.4 ms** | ~2.9 s (est.) | ~4.0 s (est.) | ~22.3 s (est.) | **~155x – 1,200x** |
 | 100-package monorepo (5,000 files) | **49.7 ms** | ~5.7 s (est.) | ~8.1 s (est.) | ~44.6 s (est.) | **~115x – 900x** |
 
+A single package of 10,000 files takes about 1.0 s of CPU for a cold `generate --force` whether or not every file imports Node builtins; es-toolkit (834 files, 20 entries) takes about 130 ms of CPU. Those runs are in [docs/benchmarks.md](docs/benchmarks.md#large-single-packages-and-es-toolkit-generate---force).
+
 Cached in-process runs (Vite/Rolldown plugins and `firkin watch`): **2.17 ms** on 235 files and **3.99 ms** across a 50-package monorepo (400 files). Full methodology, peak memory, and TypeScript 7.1.2 verification details are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## How firkin compares

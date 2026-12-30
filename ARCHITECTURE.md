@@ -99,7 +99,7 @@ Every stage returns diagnostics instead of aborting. A failure in one entry is a
 Every execution mode — single-project CLI, `--workspace`, `watch`, and NAPI — runs through one `Session` holding two process-lifetime caches:
 
 - **`ParseCache`**: keyed by `(canonical_path, strip_internal, Option<tsconfig_path>)`. Stores owned export lists and every transitively visited star re-export dependency with `(mtime, len)` and a BLAKE3 content hash captured at read time. Lookups clone a reference-counted entry under a read lock and release the lock before touching the file system. A matching `(mtime, len)` takes the fast path; a mismatch re-reads and checks the BLAKE3 hash, closing the read-then-stat race and avoiding re-parsing on touch-only edits.
-- **`ResolverCache`**: one `oxc_resolver` instance per tsconfig path, shared across entries and workspace projects.
+- **`ResolverCache`**: one `oxc_resolver` instance per tsconfig path, shared across entries and workspace projects. A plan that reuses a cached resolver clears its file-system cache first. Within a plan, a miss on a relative, `paths` or `baseUrl` specifier clears it and retries, since a file created since the last lookup can satisfy it; a miss on a builtin or package specifier does not. Resolved paths under the project root are normalized lexically, because `oxc_resolver` already returns symlink-resolved paths.
 
 Within a `Session`, `plan(project)` is pure with respect to the workspace on disk: it resolves settings with provenance, records why each scanned file was included or excluded, computes the expected barrel content for every entry, and collects diagnostics into a `ProjectPlan`. The commands are thin consumers of that plan:
 
