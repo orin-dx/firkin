@@ -1289,3 +1289,154 @@ fn parse_cache_invalidates_when_shadowing_file_is_created_beside_a_directory_ind
     let second = analyze_files(&[facade], &ctx);
     assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
 }
+
+/// Writes `src/c0000.ts` re-exporting `c0001` and so on; the last link exports `last` and `Last`.
+fn write_star_chain(dir: &FixtureDir, links: usize) -> Vec<(RelativePath, Utf8PathBuf)> {
+    (0..links)
+        .map(|i| {
+            let body = if i + 1 < links {
+                format!("export * from \"./c{:04}\";\n", i + 1)
+            } else {
+                "export const last = 1;\nexport type Last = number;\n".to_owned()
+            };
+            dir.write(&format!("src/c{i:04}.ts"), &body)
+        })
+        .collect()
+}
+
+#[test]
+fn star_chain_of_two_thousand_roots_parses_each_file_once() {
+    let dir = FixtureDir::new();
+    let files = write_star_chain(&dir, 2_000);
+    let cache = ParseCache::new();
+    let out = analyze_files(&files, &default_ctx(&cache, &dir.root));
+
+    let expected = vec![export("Last", ExportKind::Type), export("last", ExportKind::Value)];
+    assert_eq!(out.files.len(), 2_000);
+    assert!(out.files.iter().all(|file| file.exports == expected), "every link exports the last file's names");
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(cache.stats(), (2_000, 0));
+
+    // A second pass validates the shared chain once per file instead of once per root and link.
+    drop(analyze_files(&files, &default_ctx(&cache, &dir.root)));
+    assert_eq!(cache.stats(), (2_000, 2_000));
+}
+
+#[test]
+fn star_chain_head_alone_walks_five_thousand_links_without_recursion() {
+    let dir = FixtureDir::new();
+    let files = write_star_chain(&dir, 5_000);
+    let cache = ParseCache::new();
+    // A 2 MiB worker overflowed at about a thousand links when the walk recursed per link.
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).stack_size(2 * 1024 * 1024).build().unwrap();
+    let out = pool.install(|| analyze_files(&files[..1], &default_ctx(&cache, &dir.root)));
+    assert_eq!(out.files[0].exports, vec![export("Last", ExportKind::Type), export("last", ExportKind::Value)]);
+    assert_eq!(cache.stats(), (5_000, 0));
+    // Dropping the cached chain frees it link by link on this 2 MiB thread too.
+    pool.install(|| drop(cache));
+}
+
+#[test]
+fn star_cycle_roots_reuse_nothing_cut_by_another_root_and_parse_each_file_once() {
+    let dir = FixtureDir::new();
+    // a -> b -> c -> a, and c -> d (acyclic leaf). Each root cuts the ring at itself, so the ring members' exports
+    // differ by root, while the leaf's result is shared.
+    let a = dir.write("src/a.ts", "export * from \"./b\";\nexport const A = 1;\n");
+    let b = dir.write("src/b.ts", "export * from \"./c\";\nexport const B = 1;\n");
+    let c = dir.write("src/c.ts", "export * from \"./a\";\nexport * from \"./d\";\nexport const C = 1;\n");
+    let d = dir.write("src/d.ts", "export const D = 1;\n");
+    let cache = ParseCache::new();
+    let out = analyze_files(&[a, b, c, d], &default_ctx(&cache, &dir.root));
+
+    let all = vec![
+        export("A", ExportKind::Value),
+        export("B", ExportKind::Value),
+        export("C", ExportKind::Value),
+        export("D", ExportKind::Value),
+    ];
+    for file in &out.files[..3] {
+        assert_eq!(file.exports, all, "{} sees the whole ring and the leaf", file.rel_path);
+    }
+    assert_eq!(out.files[3].exports, vec![export("D", ExportKind::Value)]);
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(out.diagnostics[0].fields["chain"], "src/a.ts -> src/b.ts -> src/c.ts -> src/a.ts");
+    assert_eq!(cache.stats(), (4, 0));
+}
+
+#[test]
+fn cyclic_shared_result_is_rewalked_when_it_reaches_the_current_path() {
+    let dir = FixtureDir::new();
+    // `ring` is finished first as part of `head`'s walk (it cuts its own cycle, so it is shared); `x` then reaches
+    // `ring` while `x` is on the path, and `ring` reaches `x`, so the shared result must not be reused there.
+    let head = dir.write("src/head.ts", "export * from \"./ring\";\n");
+    let ring = dir.write("src/ring.ts", "export * from \"./x\";\nexport const Ring = 1;\n");
+    let x = dir.write("src/x.ts", "export * from \"./ring\";\nexport const X = 1;\n");
+    let cache = ParseCache::new();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let out = pool.install(|| analyze_files(&[head, ring, x], &default_ctx(&cache, &dir.root)));
+
+    let both = vec![export("Ring", ExportKind::Value), export("X", ExportKind::Value)];
+    assert_eq!(out.files.iter().map(|f| f.exports.clone()).collect::<Vec<_>>(), vec![both.clone(), both.clone(), both]);
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(out.diagnostics[0].fields["chain"], "src/ring.ts -> src/x.ts -> src/ring.ts");
+    assert_eq!(cache.stats(), (3, 0));
+}
+
+#[test]
+fn analysis_output_is_identical_on_one_thread_and_many() {
+    let dir = FixtureDir::new();
+    let mut files = write_star_chain(&dir, 300);
+    files.push(
+        dir.write("src/ring_a.ts", "export * from \"./ring_b\";\nexport * from \"./c0100\";\nexport const RA = 1;\n"),
+    );
+    files.push(dir.write("src/ring_b.ts", "export * from \"./ring_c\";\nexport type RB = 1;\n"));
+    files.push(dir.write("src/ring_c.ts", "export * from \"./ring_a\";\nexport * from \"./missing\";\n"));
+    files.push(dir.write("src/typed.ts", "export type * from \"./ring_b\";\nexport * from \"pkg\";\n"));
+    files.push(dir.write("src/broken.ts", "export * from \"./c0000\";\nexport const = ;\n"));
+    files.push(dir.write("src/via_broken.ts", "export * from \"./broken\";\nexport * from \"./ring_c\";\n"));
+
+    let run = |threads: usize| {
+        let cache = ParseCache::new();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        let out = pool.install(|| analyze_files(&files, &default_ctx(&cache, &dir.root)));
+        (out, cache.stats())
+    };
+    let (single, single_stats) = run(1);
+    let (many, many_stats) = run(8);
+    assert_eq!(single, many);
+    assert_eq!(single_stats, (files.len(), 0));
+    assert_eq!(many_stats, (files.len(), 0));
+    assert_eq!(
+        single.diagnostics.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        vec!["parse.syntax-error", "cycle.export-star", "star.missing-target", "star.unresolved"]
+    );
+}
+
+#[test]
+fn cached_chain_node_computed_under_one_entry_barrel_is_not_reused_under_another() {
+    let dir = FixtureDir::new();
+    // `facade` re-exports `peer/index.ts`. Under the peer entry that barrel is skipped; under any other entry it is
+    // followed. The cached result from one entry must not answer for the other.
+    let _peer_barrel = dir.write("src/peer/index.ts", "export const PeerBarrel = 1;\n");
+    let facade = dir.write("src/facade.ts", "export * from \"./peer/index\";\nexport const Facade = 1;\n");
+    let peer_barrel_path = dir.root.join("src/peer/index.ts");
+    let other_barrel_path = dir.root.join("src/index.ts");
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx_for = |own: &'static str| AnalyzeContext {
+        resolver: Some(&resolver),
+        own_barrel: Some(if own == "peer" { peer_barrel_path.as_path() } else { other_barrel_path.as_path() }),
+        ..default_ctx(&cache, &dir.root)
+    };
+
+    let under_peer = analyze_files(std::slice::from_ref(&facade), &ctx_for("peer"));
+    assert_eq!(under_peer.files[0].exports, vec![export("Facade", ExportKind::Value)]);
+    let under_other = analyze_files(std::slice::from_ref(&facade), &ctx_for("other"));
+    assert_eq!(
+        under_other.files[0].exports,
+        vec![export("Facade", ExportKind::Value), export("PeerBarrel", ExportKind::Value)]
+    );
+    let again_under_peer = analyze_files(std::slice::from_ref(&facade), &ctx_for("peer"));
+    assert_eq!(again_under_peer.files[0].exports, vec![export("Facade", ExportKind::Value)]);
+    assert_eq!(cache.stats(), (4, 0));
+}
