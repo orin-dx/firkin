@@ -109,8 +109,10 @@ pub fn render_error(err: &FirkinError, format: RenderFormat) -> Result<String> {
             error: WireError { code: err.code(), message: err.to_string(), help: err.help_text() },
         }),
         RenderFormat::Toon => {
-            let resp = AgentResponse::new("error").error(domain_error(err));
-            Ok(resp.render(MichiFormat::Text))
+            let rendered = AgentResponse::new("error").error(domain_error(err)).render(MichiFormat::Text);
+            // michi always writes `exit_code: 1`; the document must state the code the process exits with.
+            let code = err.exit_code();
+            Ok(rendered.replacen("\nexit_code: 1\n", &format!("\nexit_code: {code}\n"), 1))
         }
         RenderFormat::Text => Ok(format!("error: {err}\nhelp: {}\n", err.help_text())),
     }
