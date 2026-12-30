@@ -109,6 +109,7 @@ fn every_error_variant_has_code_help_and_exit_classification() {
 
     let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/p/tsconfig.json"), limit: 64 };
     assert_eq!(too_deep.to_string(), "tsconfig `extends` chain from /p/tsconfig.json is deeper than 64 configs");
+    assert_eq!(too_deep.help_text(), "shorten the `extends` chain; real chains are a handful of configs deep");
 
     let non_barrel = FirkinError::NonBarrelTarget { path: Utf8PathBuf::from("src/index.ts") };
     assert_eq!(non_barrel.to_string(), "refusing to overwrite non-barrel file src/index.ts");

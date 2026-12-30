@@ -1440,3 +1440,51 @@ fn cached_chain_node_computed_under_one_entry_barrel_is_not_reused_under_another
     assert_eq!(again_under_peer.files[0].exports, vec![export("Facade", ExportKind::Value)]);
     assert_eq!(cache.stats(), (4, 0));
 }
+
+/// Each level holds two files that both re-export both files of the next level: 2^40 paths through 82 files.
+#[test]
+fn star_diamond_ladder_reuses_each_shared_result_instead_of_walking_every_path() {
+    const LEVELS: usize = 40;
+    let dir = FixtureDir::new();
+    for level in 0..LEVELS {
+        let next = if level + 1 < LEVELS {
+            format!("export * from \"./a{0:02}\";\nexport * from \"./b{0:02}\";\n", level + 1)
+        } else {
+            "export * from \"./bottom\";\n".to_owned()
+        };
+        for side in ["a", "b"] {
+            dir.write(&format!("src/{side}{level:02}.ts"), &format!("{next}export const {side}{level:02} = 1;\n"));
+        }
+    }
+    // An unresolved target keeps every result out of the parse cache, so only this pass's memo can share them.
+    dir.write("src/bottom.ts", "export * from \"./nowhere\";\nexport const bottom = 1;\n");
+    let top = dir.write("src/top.ts", "export * from \"./a00\";\nexport * from \"./b00\";\n");
+
+    let cache = ParseCache::new();
+    let out = analyze_files(&[top], &default_ctx(&cache, &dir.root));
+
+    let mut expected: Vec<ExportItem> = ["a", "b"]
+        .iter()
+        .flat_map(|side| (0..LEVELS).map(move |level| export(&format!("{side}{level:02}"), ExportKind::Value)))
+        .collect();
+    expected.push(export("bottom", ExportKind::Value));
+    assert_eq!(out.files[0].exports, expected);
+    let codes: Vec<&str> = out.diagnostics.iter().map(|diag| diag.code.as_str()).collect();
+    assert_eq!(codes, vec!["star.missing-target"]);
+    assert_eq!(cache.stats(), (82, 0));
+}
+
+#[test]
+fn file_with_a_syntax_error_follows_none_of_its_star_exports() {
+    let dir = FixtureDir::new();
+    dir.write("src/target.ts", "export const fromTarget = 1;\n");
+    let broken = dir.write("src/broken.ts", "export * from \"./target\";\nexport const = {{{;\n");
+
+    let cache = ParseCache::new();
+    let out = analyze_files(&[broken], &default_ctx(&cache, &dir.root));
+
+    assert_eq!(out.files[0].exports, Vec::<ExportItem>::new());
+    let codes: Vec<&str> = out.diagnostics.iter().map(|diag| diag.code.as_str()).collect();
+    assert_eq!(codes, vec!["parse.syntax-error"]);
+    assert_eq!(cache.stats(), (1, 0));
+}
