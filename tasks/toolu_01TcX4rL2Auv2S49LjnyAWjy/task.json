@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TcX4rL2Auv2S49LjnyAWjy",
+  "agent_id": "a6fba1c4275d96ab1",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M8.0 module split",
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 147571,
+    "cache_read_tokens": 9300885,
+    "output_tokens": 36817,
+    "api_call_count": 78
+  },
+  "started_at": "2026-12-30T13:12:41.458213-08:00",
+  "completed_at": "2026-12-30T13:38:28.958938-08:00"
+}

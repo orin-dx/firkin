@@ -1,0 +1,176 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4EA2BQE27Q2P7S73K06AXE",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T21:40:13.176784Z",
+  "branch": "refactor/m8-module-split",
+  "checkpoints_count": 4,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/firkin-napi/src/tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "3a2aca866891",
+  "previous_checkpoint_id": "01MB4CE1985G9KW427BXNMDY9G",
+  "checkpoint_transcript_start": 13953,
+  "transcript_lines_at_start": 13953,
+  "compact_transcript_start": 984,
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 123629,
+    "cache_read_tokens": 3703278,
+    "output_tokens": 13817,
+    "api_call_count": 19,
+    "subagent_tokens": {
+      "input_tokens": 706,
+      "cache_creation_tokens": 831392,
+      "cache_read_tokens": 44684826,
+      "output_tokens": 255400,
+      "api_call_count": 351
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1636,
+    "cache_creation_tokens": 3007904,
+    "cache_read_tokens": 177268765,
+    "output_tokens": 403795,
+    "api_call_count": 805,
+    "subagent_tokens": {
+      "input_tokens": 2660,
+      "cache_creation_tokens": 3609148,
+      "cache_read_tokens": 173426631,
+      "output_tokens": 884379,
+      "api_call_count": 1330
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 769,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 766,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 78
+  },
+  "summary": {
+    "intent": "Deliver firkin's M8 perf and architecture plan agentically: finish M8.0 (split large Rust modules into submodules with a 600-line file and 100-line function limit, behavior unchanged), then run M8.1–M8.4 as parallel lanes. Every check is gated locally by exit code, with no human ceremony or over-engineering.",
+    "outcome": "M8.0 was split, locally verified (all `just` checks exit 0, barrels byte-identical to main) and pushed on `refactor/m8-module-split`. The verifier's one blocker (a 235-line NAPI test with a too_many_lines allow) was fixed by splitting it into per-option tests and committed and pushed. The four M8 lanes are still running, and no trails are open yet.",
+    "learnings": {
+      "repo": [
+        "Barrel byte-identity against main is checked by building both binaries, running `generate --force --format json` on a synthetic 2,000-file single project and a 5-package workspace, then `diff -r`.",
+        "`just lint` now includes a `file-size` recipe (600-line limit for non-test files). `.clippy.toml` sets too-many-lines-threshold = 100, and AGENTS.md:57 states both limits.",
+        "Unit tests live in one `<module>/tests.rs` per parent module and reach submodule items through parent re-exports or `super::<sub>::` imports.",
+        "The NAPI `mod ffi` was moved to ffi.rs, keeping `#[allow(unsafe_code)] mod ffi;` in lib.rs.",
+        "`file_io/mod.rs` (375 lines) is still unsplit although the spec row lists `file_io/{read,write}.rs`, so M8.2 and M8.3 will both edit it."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin-napi/src/tests.rs",
+          "line": 300,
+          "end_line": 535,
+          "finding": "`every_option_changes_real_output` was a 235-line test hidden behind `#[allow(clippy::too_many_lines)]`. It was split into one test per option so the 100-line limit holds with no exemptions."
+        }
+      ],
+      "workflow": [
+        "Commits need gpg signing and the pre-push hook, so they must run with the sandbox disabled, since the sandbox hides ~/.gnupg.",
+        "FSEvents-based watch tests fail under the macOS sandbox, so `just test` and `just coverage` must run outside it. moon also cannot fetch nodejs.org through the sandbox proxy.",
+        "Subagent lanes branch from the unmerged M8.0 branch and read the spec from the unmerged docs branch (PR #23). They must not open PRs or trails, and the coordinator does that after independent verifier review.",
+        "A fresh-context wisp:verifier at shared tier caught a literal outcome violation (a lint exemption) that the author's own checks missed.",
+        "With GitHub Actions backed up, local exit-code evidence is the gate. Branches are still pushed so PRs are ready when GitHub recovers."
+      ]
+    },
+    "friction": [
+      "gpg signing failed in the sandbox and needed the sandbox disabled.",
+      "The sandbox blocked FSEvents (watch tests) and the nodejs.org fetch, forcing evidence runs outside it.",
+      "GitHub Actions and runners are degraded, so CI cannot be relied on.",
+      "The split scripts needed repeated hand fixes: pub(super) on trait impl fns, missed `const fn`, and imports removed by cargo fix.",
+      "cargo-semver-checks could not run offline, so the verifier compared rustdoc JSON by hand."
+    ],
+    "open_items": [
+      "Wait for the M8.1–M8.4 lane reports, run the verifier on each, then open their trails.",
+      "Open the M8.0 trail. Re-verify or confirm the verifier's blocker is resolved: lint passed after the test split, but the result of the lint and nextest runs wasn't shown.",
+      "Decide whether to split `file_io/mod.rs` into read.rs and write.rs, since the M8.2 and M8.3 lanes touch it.",
+      "Lanes will need a rebase if M8.0 changes after review.",
+      "Tell the user that the wisp:fix description still prescribes red-first, that three worktrees with modifications were left, and that the architecture doc has stale thread-cap and lock claims.",
+      "Check CI on PR #23, which needs user approval along with #21 and #22. Also pending: ADR 0005 confirmation, the CARGO_REGISTRY_TOKEN secret, and the npm trusted publisher at M10.3.",
+      "Possibly remove the agent-a195 worktree, and never commit `.claude/settings.json`."
+    ]
+  }
+}
