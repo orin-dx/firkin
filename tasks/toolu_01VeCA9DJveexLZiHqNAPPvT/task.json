@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VeCA9DJveexLZiHqNAPPvT",
+  "agent_id": "a7f1560b11a432fb2",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M8.2 write containment",
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 130408,
+    "cache_read_tokens": 4238219,
+    "output_tokens": 28179,
+    "api_call_count": 42
+  },
+  "started_at": "2026-12-30T14:14:35.664883-08:00",
+  "completed_at": "2026-12-30T14:20:51.055199-08:00"
+}

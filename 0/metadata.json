@@ -1,0 +1,184 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4GY2N2AG7PVTE13C5JBJW6",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T22:25:51.873424Z",
+  "branch": "fix/m8-1-star-walk",
+  "checkpoints_count": 4,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "567b1fab7a9f",
+  "previous_checkpoint_id": "01MB4GJAKFDNECF75B7HSB35Z4",
+  "checkpoint_transcript_start": 16184,
+  "transcript_lines_at_start": 16184,
+  "compact_transcript_start": 1086,
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 27323,
+    "cache_read_tokens": 1792025,
+    "output_tokens": 6173,
+    "api_call_count": 7,
+    "subagent_tokens": {
+      "input_tokens": 152,
+      "cache_creation_tokens": 443397,
+      "cache_read_tokens": 10413823,
+      "output_tokens": 44664,
+      "api_call_count": 76
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1768,
+    "cache_creation_tokens": 3140709,
+    "cache_read_tokens": 190536616,
+    "output_tokens": 440669,
+    "api_call_count": 871,
+    "subagent_tokens": {
+      "input_tokens": 3306,
+      "cache_creation_tokens": 4501139,
+      "cache_read_tokens": 227624010,
+      "output_tokens": 1065393,
+      "api_call_count": 1649
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 864,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 861,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 87
+  },
+  "summary": {
+    "intent": "Drive the firkin M8 milestone: upgrade to michi-core 0.12 and land the parallel M8 lanes (M8.0 module split, M8.1 star walk, M8.2 write containment, M8.3 resolver/I/O perf, M8.4 config honesty), each with independent verification.",
+    "outcome": "michi 0.12 was opened as trail 667 with the TOON error exit-code fix. M8.3 and M8.4 were pushed with all local gates passing and verifiers launched; M8.2 and M8.1 are unfinished, and M8.0 is open as trail 662.",
+    "learnings": {
+      "repo": [
+        "TOON errors now render through michi's DomainError (class, bracketed code message, help) because michi 0.11+ reserves the error and message root keys.",
+        "FirkinError::exit_code owns the 2-vs-1 exit rule for the CLI and the render. michi hardcodes exit_code 1, so firkin rewrites that line after rendering (a replacen workaround).",
+        "firkin is unreleased, so changesets describing changes to previously shipped behavior (old TOON error format) are unnecessary or misleading.",
+        "Resolver cache is cleared on a miss only for relative specifiers or tsconfig paths/baseUrl alias matches. node: and bare package misses keep the cache, which cuts instructions up to 74%.",
+        "M8.4 adds FirkinError::UnknownEntry with an EntryRefKey enum, because a String key pushed the variant over clippy's result_large_err limit.",
+        "skip lists now replace rather than union across layers (ProjectOverrides::skip is Option<Vec<String>>). explain now reports 8 settings, including tsconfig and enabled provenance.",
+        "Several lanes add FirkinError variants in error/mod.rs. M8.2 and M8.3 both edit the `use std::io` line in file_io/mod.rs, so merging needs a cleanup pass.",
+        "Tests that use FSEvents watching fail inside the sandbox, so just test, coverage, test-napi and test-ts must run outside it."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/analyzer/resolve.rs",
+          "finding": "resolve_with_retry and miss_may_be_stale decide whether to clear the resolver cache, using oxc's find_tsconfig/resolve_path_alias_or_base_url to detect alias misses."
+        },
+        {
+          "path": "crates/firkin/src/file_io/read.rs",
+          "finding": "New file with read_snapshot, read_stamp and read_sized. read_sized does one read into a buffer of stat size + 1 and handles short reads, Interrupted and file growth."
+        },
+        {
+          "path": "crates/firkin/src/config/entry_refs.rs",
+          "finding": "New file holding the unknown-entry validation, kept separate to minimize conflicts with M8.2's edits to entries.rs."
+        }
+      ],
+      "workflow": [
+        "Each lane builds on origin/refactor/m8-module-split and is checked by an independent verifier before review. Lane agents do not open PRs or trails.",
+        "Under heavy machine load (load average 80+), wall-clock benchmarks vary 3x. CPU time and instruction counts are the reliable measures.",
+        "Subagent hand-back reports are model output and need verification, not trust.",
+        "Mutation-test timeouts under load should be rerun with a larger --timeout (600 worked)."
+      ]
+    },
+    "friction": [
+      "GitHub CI runners were backed up, so no CI results were available.",
+      "The sandbox blocked FSEvents, the pnpm store lock and registry.npmjs.org, so some checks had to run outside it and `just changesets` could not be verified for M8.3.",
+      "Heavy machine load made wall-clock benchmarks noisy and caused 11 mutation-test timeouts that were not rerun.",
+      "The M8.2 verifier stopped with its own background work still running, so no verdict was returned.",
+      "The spike benchmarked outside the sandbox and M8.3 inside it, so the two sets of numbers are not directly comparable."
+    ],
+    "open_items": [
+      "Wait for the M8.2, M8.3 and M8.4 verifier verdicts, and finish M8.1 (star walk).",
+      "Merge all lanes, resolving the error/mod.rs variant conflicts and the file_io/mod.rs import line (drop Read/Write, and File if unused).",
+      "Ask michi for a settable exit code so firkin can drop its replacen rewrite.",
+      "Check whether the M8.4 changeset's Breaking paragraphs are meaningful for an unreleased project.",
+      "Verify that the plugin's bundler-derived fallback entry names (e.g. `main`) do not trip unknown_entry in real Vite projects.",
+      "Run Linux and GitHub CI. Re-benchmark the final M8.3 commit and rerun the 11 timed-out mutants.",
+      "The spec lists `omit` among the lists that replace, but `omit` does not exist in the code yet.",
+      "Create `just corpus`, and decide whether to keep the M8.3 bare-miss regression test, which pins internal caching behavior.",
+      "Open PRs and trails for M8.1-M8.4 after verification."
+    ]
+  }
+}
