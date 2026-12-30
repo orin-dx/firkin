@@ -9,8 +9,8 @@ use rustc_hash::FxHashSet;
 
 use super::LoadedTsconfig;
 use super::file_set::{
-    absolutize_path, compile_exclude_matchers, compile_include_globs, compute_symlink_remap, detect_case_insensitive,
-    remap_canonical_to_logical, resolve_tsconfig_path,
+    SymlinkRemap, absolutize_path, compile_exclude_matchers, compile_include_globs, compute_symlink_remap,
+    detect_case_insensitive, remap_canonical_to_logical, resolve_tsconfig_path,
 };
 use super::inherit::load_extra_fields;
 use crate::error::{FirkinError, Result};
@@ -124,59 +124,25 @@ pub fn load_tsconfig(path: &Utf8Path) -> Result<(LoadedTsconfig, Arc<Resolver>)>
         None => directory.clone(),
     });
 
-    let out_dir = tsconfig
-        .compiler_options
-        .out_dir
-        .as_ref()
-        .map(|p| -> Result<Utf8PathBuf> {
-            let utf8 = normalize_lexical(&into_utf8_path(p.clone())?);
-            Ok(remap_canonical_to_logical(&utf8, symlink_remap.as_ref()))
-        })
-        .transpose()?;
+    let out_dir =
+        tsconfig.compiler_options.out_dir.as_ref().map(|p| logical_path(p, symlink_remap.as_ref())).transpose()?;
     let declaration_dir = tsconfig
         .compiler_options
         .declaration_dir
         .as_ref()
-        .map(|p| -> Result<Utf8PathBuf> {
-            let utf8 = normalize_lexical(&into_utf8_path(p.clone())?);
-            Ok(remap_canonical_to_logical(&utf8, symlink_remap.as_ref()))
-        })
+        .map(|p| logical_path(p, symlink_remap.as_ref()))
         .transpose()?;
 
     let allow_js = tsconfig.compiler_options.allow_js;
-    if allow_js == Some(true) {
-        diagnostics.push(Diagnostic::new(
-            DiagnosticLevel::Info,
-            "tsconfig.allow-js",
-            "tsconfig enables allowJs, but .js and .jsx files are not currently scanned.",
-            Some(resolved_path.clone()),
-        ));
-    }
-
     let content_mappers = extra.content_mappers.into_option().unwrap_or_default();
-    if !content_mappers.is_empty() {
-        diagnostics.push(Diagnostic::new(
-            DiagnosticLevel::Info,
-            "tsconfig.content-mappers",
-            "tsconfig defines contentMappers, but non-TypeScript mapped extensions are not currently scanned.",
-            Some(resolved_path.clone()),
-        ));
-    }
+    push_unscanned_source_diagnostics(allow_js, &content_mappers, &resolved_path, &mut diagnostics);
 
     let has_files_or_include = tsconfig.files.is_some() || tsconfig.include.is_some();
 
     let files = tsconfig
         .files
         .as_ref()
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|p| {
-                    let utf8 = normalize_lexical(&into_utf8_path(p.clone())?);
-                    Ok(remap_canonical_to_logical(&utf8, symlink_remap.as_ref()))
-                })
-                .collect::<Result<Vec<_>>>()
-        })
+        .map(|entries| entries.iter().map(|p| logical_path(p, symlink_remap.as_ref())).collect::<Result<Vec<_>>>())
         .transpose()?;
 
     let include_globs = compile_include_globs(
@@ -254,4 +220,35 @@ fn collect_referenced_paths(root: &TsConfig) -> Result<Vec<Utf8PathBuf>> {
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// Converts a resolver path to UTF-8 and maps it back from its canonical form to the path the user wrote.
+fn logical_path(path: &std::path::Path, symlink_remap: Option<&SymlinkRemap>) -> Result<Utf8PathBuf> {
+    let utf8 = normalize_lexical(&into_utf8_path(path.to_path_buf())?);
+    Ok(remap_canonical_to_logical(&utf8, symlink_remap))
+}
+
+/// Reports tsconfig settings that select sources firkin does not scan (`allowJs`, `contentMappers`).
+fn push_unscanned_source_diagnostics(
+    allow_js: Option<bool>,
+    content_mappers: &[String],
+    tsconfig_path: &Utf8Path,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if allow_js == Some(true) {
+        diagnostics.push(Diagnostic::new(
+            DiagnosticLevel::Info,
+            "tsconfig.allow-js",
+            "tsconfig enables allowJs, but .js and .jsx files are not currently scanned.",
+            Some(tsconfig_path.to_owned()),
+        ));
+    }
+    if !content_mappers.is_empty() {
+        diagnostics.push(Diagnostic::new(
+            DiagnosticLevel::Info,
+            "tsconfig.content-mappers",
+            "tsconfig defines contentMappers, but non-TypeScript mapped extensions are not currently scanned.",
+            Some(tsconfig_path.to_owned()),
+        ));
+    }
 }

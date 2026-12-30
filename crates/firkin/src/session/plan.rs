@@ -6,6 +6,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use rayon::prelude::*;
 
 use super::Session;
+use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
     DefaultsToml, FirkinToml, ProjectOverrides, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
@@ -16,7 +17,9 @@ use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
 use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
-use crate::types::{Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan};
+use crate::types::{
+    Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry,
+};
 use crate::workspace::check_output_collisions;
 
 /// Outcome of isolated parallel workspace planning.
@@ -184,93 +187,107 @@ impl Session {
         let barrel_targets: Vec<Utf8PathBuf> =
             settings.entries.value.iter().map(|e| canonicalize_best_effort(&e.output_path)).collect();
 
-        let resolver_ref = loaded_tsconfig.as_ref().map(|t| t.1.as_ref());
-        let tsconfig_ref = loaded_tsconfig.as_ref().map(|t| &t.0);
-
         let mut entry_plans = Vec::new();
-        for entry in &settings.entries.value {
-            if entry.skipped {
-                continue;
-            }
-            let tsconfig_filter = tsconfig_ref.map(|ts| move |p: &Utf8Path| ts.includes_file(p));
-            let scan_req = ScanRequest {
-                project_root: &project_root,
+        for entry in settings.entries.value.iter().filter(|e| !e.skipped) {
+            entry_plans.push(self.plan_entry(
                 entry,
-                user_exclude_globs: &settings.exclude.value,
-                tsconfig_filter: tsconfig_filter.as_ref().map(|f| f as &(dyn Fn(&Utf8Path) -> bool + Sync)),
-            };
-            let scan = scan_entry(&scan_req)?;
-            self.files_scanned.fetch_add(scan.files.len(), Ordering::Relaxed);
-
-            let own_barrel = canonicalize_best_effort(&entry.output_path);
-            let analyze_ctx = AnalyzeContext {
-                cache: &self.cache,
-                resolver: resolver_ref,
-                tsconfig_key: loaded_tsconfig.as_ref().map(|t| t.0.path.as_path()),
-                strip_internal: settings.strip_internal.value,
-                cycle_policy: settings.cycles.value,
-                own_barrel: Some(own_barrel.as_path()),
-                barrel_targets: &barrel_targets,
-                project_root: &project_root,
-            };
-            let analyzed = analyze_files(&scan.files, &analyze_ctx);
-
-            let gen_opts = GenerateOptions {
-                type_format: settings.type_format.value,
-                extension: settings.specifier_extension.value,
-                header: settings.header.value,
-            };
-            let generated = generate_barrel(&analyzed.files, &gen_opts);
-
-            let mut diagnostics = scan.diagnostics;
-            if let Some(ts) = tsconfig_ref
-                && scan.files.is_empty()
-                && scan.excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) > 0
-            {
-                diagnostics.push(Diagnostic::new(
-                    DiagnosticLevel::Warn,
-                    "scan.empty-tsconfig-match",
-                    format!(
-                        "tsconfig.json excluded all candidate files in `{}`; check {}",
-                        entry.source_dir,
-                        ts.selection_fields()
-                    ),
-                    Some(entry.source_dir.clone()),
-                ));
-            }
-            diagnostics.extend(analyzed.diagnostics);
-            diagnostics.extend(generated.diagnostics);
-            for diag in &mut diagnostics {
-                if let Some(file) = &mut diag.file
-                    && file.is_relative()
-                {
-                    *file = project_root.join(file.as_path());
-                }
-            }
-            Diagnostic::sort_deterministic(&mut diagnostics);
-            diagnostics.dedup();
-
-            let matched_files = scan
-                .files
-                .iter()
-                .map(|(_, abs)| abs.strip_prefix(&project_root).map_or_else(|_| abs.clone(), Utf8Path::to_path_buf))
-                .collect();
-
-            entry_plans.push(EntryPlan {
-                name: entry.name.clone(),
-                output_path: entry.output_path.clone(),
-                content: generated.content,
-                export_count: generated.export_count,
-                matched_files,
-                excluded_counts: scan.excluded_counts,
-                file_decisions: scan.file_decisions,
-                diagnostics,
-            });
+                &project_root,
+                &settings,
+                loaded_tsconfig.as_ref(),
+                &barrel_targets,
+            )?);
         }
 
         entry_plans.sort_by(|a, b| a.name.cmp(&b.name));
 
         Ok(ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics })
+    }
+
+    /// Scans, analyzes and generates one entry of a project.
+    fn plan_entry(
+        &self,
+        entry: &ResolvedEntry,
+        project_root: &Utf8Path,
+        settings: &ProjectSettings,
+        loaded_tsconfig: Option<&CachedTsconfig>,
+        barrel_targets: &[Utf8PathBuf],
+    ) -> Result<EntryPlan> {
+        let resolver_ref = loaded_tsconfig.map(|t| t.1.as_ref());
+        let tsconfig_ref = loaded_tsconfig.map(|t| &t.0);
+        let tsconfig_filter = tsconfig_ref.map(|ts| move |p: &Utf8Path| ts.includes_file(p));
+        let scan_req = ScanRequest {
+            project_root,
+            entry,
+            user_exclude_globs: &settings.exclude.value,
+            tsconfig_filter: tsconfig_filter.as_ref().map(|f| f as &(dyn Fn(&Utf8Path) -> bool + Sync)),
+        };
+        let scan = scan_entry(&scan_req)?;
+        self.files_scanned.fetch_add(scan.files.len(), Ordering::Relaxed);
+
+        let own_barrel = canonicalize_best_effort(&entry.output_path);
+        let analyze_ctx = AnalyzeContext {
+            cache: &self.cache,
+            resolver: resolver_ref,
+            tsconfig_key: loaded_tsconfig.as_ref().map(|t| t.0.path.as_path()),
+            strip_internal: settings.strip_internal.value,
+            cycle_policy: settings.cycles.value,
+            own_barrel: Some(own_barrel.as_path()),
+            barrel_targets,
+            project_root,
+        };
+        let analyzed = analyze_files(&scan.files, &analyze_ctx);
+
+        let gen_opts = GenerateOptions {
+            type_format: settings.type_format.value,
+            extension: settings.specifier_extension.value,
+            header: settings.header.value,
+        };
+        let generated = generate_barrel(&analyzed.files, &gen_opts);
+
+        let mut diagnostics = scan.diagnostics;
+        if let Some(ts) = tsconfig_ref
+            && scan.files.is_empty()
+            && scan.excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) > 0
+        {
+            diagnostics.push(Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "scan.empty-tsconfig-match",
+                format!(
+                    "tsconfig.json excluded all candidate files in `{}`; check {}",
+                    entry.source_dir,
+                    ts.selection_fields()
+                ),
+                Some(entry.source_dir.clone()),
+            ));
+        }
+        diagnostics.extend(analyzed.diagnostics);
+        diagnostics.extend(generated.diagnostics);
+        for diag in &mut diagnostics {
+            if let Some(file) = &mut diag.file
+                && file.is_relative()
+            {
+                *file = project_root.join(file.as_path());
+            }
+        }
+        Diagnostic::sort_deterministic(&mut diagnostics);
+        diagnostics.dedup();
+
+        let matched_files = scan
+            .files
+            .iter()
+            .map(|(_, abs)| abs.strip_prefix(project_root).map_or_else(|_| abs.clone(), Utf8Path::to_path_buf))
+            .collect();
+
+        Ok(EntryPlan {
+            name: entry.name.clone(),
+            output_path: entry.output_path.clone(),
+            content: generated.content,
+            export_count: generated.export_count,
+            matched_files,
+            excluded_counts: scan.excluded_counts,
+            file_decisions: scan.file_decisions,
+            diagnostics,
+        })
     }
 
     /// Plans multiple workspace projects in parallel and validates there are no output collisions.

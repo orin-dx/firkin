@@ -524,7 +524,11 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
     assert!(stale_toon.contains("warn,cycle.barrel-self-import,src/a.ts,self import"));
     assert!(stale_toon.contains("pass --limit 2"));
     assert!(stale_toon.contains("firkin generate to update"));
+}
 
+#[test]
+fn render_verify_limits_rows_in_text_and_toon() {
+    let base = Utf8PathBuf::from("/proj");
     let ok_1 = sample_verify_entry("alpha", base.join("src/alpha.ts"), true, Vec::new(), Vec::new());
     let ok_2 = sample_verify_entry("beta", base.join("src/beta.ts"), true, Vec::new(), Vec::new());
     let stale_3 = sample_verify_entry("gamma", base.join("src/gamma.ts"), false, vec!["G".to_owned()], Vec::new());
