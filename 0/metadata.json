@@ -1,0 +1,93 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4BNFE16PNZDTQ7TBKDGAD3",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T20:53:37.04478Z",
+  "branch": "refactor/module-split",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/firkin/src/session/mod.rs",
+    "crates/firkin/src/session/plan.rs",
+    "crates/firkin/src/session/run.rs",
+    "crates/firkin/src/session/target.rs",
+    "crates/firkin/src/session/tests.rs",
+    "crates/firkin/src/session/tsconfig_cache.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "6087a138aacf",
+  "previous_checkpoint_id": "01MB4BHP36HWNBMDBF7N29TFQB",
+  "checkpoint_transcript_start": 12489,
+  "transcript_lines_at_start": 12489,
+  "compact_transcript_start": 888,
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
+    "subagent_tokens": {
+      "input_tokens": 22,
+      "cache_creation_tokens": 12417,
+      "cache_read_tokens": 1752849,
+      "output_tokens": 5947,
+      "api_call_count": 11
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1436,
+    "cache_creation_tokens": 2764903,
+    "cache_read_tokens": 148527049,
+    "output_tokens": 345981,
+    "api_call_count": 705,
+    "subagent_tokens": {
+      "input_tokens": 1950,
+      "cache_creation_tokens": 2775580,
+      "cache_read_tokens": 128407569,
+      "output_tokens": 628721,
+      "api_call_count": 977
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 620,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 617,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 74
+  },
+  "summary": {
+    "intent": "The user asked what to work on next and wanted the session to use the updated wisp plugins and to clean up leftover background agents and sessions.",
+    "outcome": "The transcript has only the request and a list of modified files, all under crates/firkin/src/session/ (mod.rs, plan.rs, run.rs, target.rs, tests.rs, tsconfig_cache.rs). It does not show what changed, whether the wisp plugins were updated, or whether any cleanup happened.",
+    "learnings": {
+      "repo": [
+        "The firkin crate keeps its session logic in crates/firkin/src/session/, split into mod, plan, run, target, tests and tsconfig_cache modules.",
+        "The session module has a tsconfig_cache.rs, so it appears to cache TypeScript tsconfig data."
+      ],
+      "code": [],
+      "workflow": []
+    },
+    "friction": [
+      "The transcript has no tool calls, diffs or assistant responses, so the actual work and its verification cannot be determined."
+    ],
+    "open_items": [
+      "Confirm the updated wisp plugins are actually in use.",
+      "Confirm background agents and sessions were cleaned up.",
+      "Check that the session/ changes, including tests.rs, build and pass.",
+      "The user's question about what to work on next is unanswered in the transcript."
+    ]
+  }
+}
