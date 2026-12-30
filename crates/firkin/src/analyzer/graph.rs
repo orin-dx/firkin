@@ -405,7 +405,7 @@ fn check_barrel_self_imports(
 
     for (file_path, import) in imports {
         let Some(barrel_path) =
-            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels)
+            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels, &env.norm_root)
         else {
             continue;
         };

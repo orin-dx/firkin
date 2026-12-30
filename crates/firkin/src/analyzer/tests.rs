@@ -1289,3 +1289,72 @@ fn parse_cache_invalidates_when_shadowing_file_is_created_beside_a_directory_ind
     let second = analyze_files(&[facade], &ctx);
     assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
 }
+
+#[test]
+fn paths_alias_miss_finds_the_aliased_file_once_it_is_created_with_the_same_resolver() {
+    let dir = FixtureDir::new();
+    drop(dir.write("tsconfig.json", r#"{ "compilerOptions": { "paths": { "@/*": ["./src/lib/*"] } } }"#));
+    let facade = dir.write("src/facade.ts", "export * from \"@/late\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(Some(&dir.root.join("tsconfig.json")));
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+    let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
+    assert_eq!(missing.files[0].exports, vec![]);
+
+    drop(dir.write("src/lib/late.ts", "export const Late = 1;\n"));
+
+    let found = analyze_files(&[facade], &ctx);
+    assert_eq!(found.files[0].exports, vec![export("Late", ExportKind::Value)]);
+}
+
+#[test]
+fn relative_miss_finds_the_target_once_it_is_created_with_the_same_resolver() {
+    let dir = FixtureDir::new();
+    let facade = dir.write("src/facade.ts", "export * from \"./late\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+    let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
+    assert_eq!(missing.files[0].exports, vec![]);
+
+    drop(dir.write("src/late.ts", "export const Late = 1;\n"));
+
+    let found = analyze_files(&[facade], &ctx);
+    assert_eq!(found.files[0].exports, vec![export("Late", ExportKind::Value)]);
+}
+
+/// A builtin or package specifier cannot start resolving because a project file appeared, so its miss keeps the
+/// resolver's cached lookups. The cached `./helpers` lookup still points at `helpers/index.ts` after `helpers.ts` is
+/// created; a `Session` clears the resolver at the start of each plan, which is when the shadowing file is seen.
+#[test]
+fn builtin_and_package_misses_keep_cached_resolutions_with_and_without_a_tsconfig() {
+    for with_tsconfig in [false, true] {
+        let dir = FixtureDir::new();
+        drop(dir.write("tsconfig.json", r#"{ "compilerOptions": { "paths": { "@/*": ["./src/lib/*"] } } }"#));
+        drop(dir.write("src/helpers/index.ts", "export const FromDir = 1;\n"));
+        let first = dir.write("src/first.ts", "export * from \"./helpers\";\n");
+        let bare = dir.write("src/bare.ts", "export * from \"node:fs\";\nexport * from \"left-pad\";\n");
+        let second = dir.write("src/second.ts", "export * from \"./helpers\";\n");
+
+        let cache = ParseCache::new();
+        let tsconfig = dir.root.join("tsconfig.json");
+        let resolver = ts_resolver(with_tsconfig.then_some(tsconfig.as_path()));
+        let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+        let primed = analyze_files(&[first], &ctx);
+        assert_eq!(primed.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+
+        drop(dir.write("src/helpers.ts", "export const FromShadowFile = 2;\n"));
+
+        let misses = analyze_files(&[bare], &ctx);
+        let codes: Vec<_> = misses.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, vec!["star.unresolved", "star.unresolved"], "tsconfig: {with_tsconfig}");
+
+        let after = analyze_files(&[second], &ctx);
+        assert_eq!(after.files[0].exports, vec![export("FromDir", ExportKind::Value)], "tsconfig: {with_tsconfig}");
+    }
+}

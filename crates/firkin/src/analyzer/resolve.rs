@@ -1,7 +1,7 @@
 //! Module specifier resolution for star and barrel targets, and path normalization helpers.
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
-use oxc_resolver::Resolver;
+use oxc_resolver::{Resolution, Resolver};
 use oxc_span::SourceType;
 use rustc_hash::FxHashSet;
 
@@ -16,25 +16,19 @@ pub(super) fn resolve_star_target(
 ) -> StarResolution {
     let is_relative = is_relative_specifier(specifier);
 
-    if let Some(resolver) = resolver {
-        let lookup = resolver.resolve_file(from_file.as_std_path(), specifier).or_else(|_| {
-            // In a persistent Session, `oxc_resolver`'s internal FsCache may hold a negative lookup
-            // from before the target file was created; clear and retry once on miss.
-            resolver.clear_cache();
-            resolver.resolve_file(from_file.as_std_path(), specifier)
-        });
-        if let Ok(res) = lookup {
-            let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
-                return StarResolution::UnresolvedBare;
-            };
-            let norm = normalize_path(&utf8);
-            // Enforce `follow = "never"` for cross-package `export *`: bare specifiers resolving
-            // outside `norm_root` or inside `node_modules` are never followed.
-            if !is_relative && (is_in_node_modules(&norm, norm_root) || !norm.starts_with(norm_root)) {
-                return StarResolution::ExternalPackage;
-            }
-            return StarResolution::Resolved(norm);
+    if let Some(resolver) = resolver
+        && let Some(res) = resolve_with_retry(resolver, from_file, specifier)
+    {
+        let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
+            return StarResolution::UnresolvedBare;
+        };
+        let norm = normalize_resolved(&utf8, norm_root);
+        // Enforce `follow = "never"` for cross-package `export *`: bare specifiers resolving
+        // outside `norm_root` or inside `node_modules` are never followed.
+        if !is_relative && (is_in_node_modules(&norm, norm_root) || !norm.starts_with(norm_root)) {
+            return StarResolution::ExternalPackage;
         }
+        return StarResolution::Resolved(norm);
     }
 
     if is_relative {
@@ -54,18 +48,14 @@ pub(super) fn resolve_barrel_target(
     specifier: &str,
     resolver: Option<&Resolver>,
     norm_barrels: &FxHashSet<Utf8PathBuf>,
+    norm_root: &Utf8Path,
 ) -> Option<Utf8PathBuf> {
-    if let Some(resolver) = resolver {
-        let lookup = resolver.resolve_file(from_file.as_std_path(), specifier).or_else(|_| {
-            resolver.clear_cache();
-            resolver.resolve_file(from_file.as_std_path(), specifier)
-        });
-        if let Ok(res) = lookup
-            && let Ok(utf8) = into_utf8_path(res.into_path_buf())
-        {
-            let norm = normalize_path(&utf8);
-            return norm_barrels.contains(&norm).then_some(norm);
-        }
+    if let Some(resolver) = resolver
+        && let Some(res) = resolve_with_retry(resolver, from_file, specifier)
+        && let Ok(utf8) = into_utf8_path(res.into_path_buf())
+    {
+        let norm = normalize_resolved(&utf8, norm_root);
+        return norm_barrels.contains(&norm).then_some(norm);
     }
 
     if is_relative_specifier(specifier) {
@@ -82,6 +72,39 @@ pub(super) fn resolve_barrel_target(
     }
 
     None
+}
+
+/// Resolves `specifier`, retrying once after clearing the resolver cache when a miss could be stale.
+///
+/// A persistent `Session` keeps the resolver, whose cache may hold a negative lookup from before the target file was
+/// created. A relative or `paths`/`baseUrl` specifier can name such a file, so its miss clears and retries. A builtin or
+/// package specifier cannot, and clearing on its miss would drop every cached lookup once per import of `node:fs`.
+fn resolve_with_retry(resolver: &Resolver, from_file: &Utf8Path, specifier: &str) -> Option<Resolution> {
+    let from = from_file.as_std_path();
+    if let Ok(res) = resolver.resolve_file(from, specifier) {
+        return Some(res);
+    }
+    if !miss_may_be_stale(resolver, from_file, specifier) {
+        return None;
+    }
+    resolver.clear_cache();
+    resolver.resolve_file(from, specifier).ok()
+}
+
+/// Whether a resolver miss on `specifier` could turn into a hit once a file is created under the project.
+fn miss_may_be_stale(resolver: &Resolver, from_file: &Utf8Path, specifier: &str) -> bool {
+    if is_relative_specifier(specifier) {
+        return true;
+    }
+    if specifier.starts_with("node:") {
+        return false;
+    }
+    match resolver.find_tsconfig(from_file.as_std_path()) {
+        Ok(Some(tsconfig)) => !tsconfig.resolve_path_alias_or_base_url(specifier).is_empty(),
+        Ok(None) => false,
+        // A tsconfig that cannot be loaded leaves the alias question open; clear as before.
+        Err(_) => true,
+    }
 }
 
 fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
@@ -170,6 +193,14 @@ pub(super) fn source_type_for_path(path: &Utf8Path) -> SourceType {
 
 pub(super) fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
     canonicalize_best_effort(path)
+}
+
+/// Normalizes a path returned by the resolver.
+///
+/// The resolver follows symlinks, so a result under the canonical `norm_root` is already real and only needs its
+/// `.`/`..` components folded; that skips one `realpath` per resolved specifier. Anything else is canonicalized.
+fn normalize_resolved(path: &Utf8Path, norm_root: &Utf8Path) -> Utf8PathBuf {
+    if path.starts_with(norm_root) { normalize_lexical(path) } else { normalize_path(path) }
 }
 
 pub(super) fn hash_dir_entries(dir: &Utf8Path) -> std::io::Result<ContentHash> {
