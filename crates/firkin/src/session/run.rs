@@ -44,11 +44,12 @@ fn precheck_write(project_root: &Utf8Path, entry: &EntryPlan, force: bool) -> Re
     if !existing.is_pure_barrel {
         return Err(FirkinError::NonBarrelTarget { path: entry.output_path.clone() });
     }
-    if entry.export_count == 0 && existing.has_exports() {
+    let existing_exports = existing.export_statement_count();
+    if entry.export_count == 0 && existing_exports > 0 {
         return Err(FirkinError::EmptyBarrel {
             entry: entry.name.clone(),
             path: entry.output_path.clone(),
-            existing_exports: existing.exports.len() + existing.star_exports,
+            existing_exports,
         });
     }
     Ok(true)

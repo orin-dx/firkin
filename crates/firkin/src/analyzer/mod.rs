@@ -61,16 +61,16 @@ pub struct ExistingBarrel {
     /// Exported symbol names and kinds sorted by name.
     pub exports: Vec<ExportItem>,
     /// Number of unnamed `export * from` statements, whose names `exports` cannot list.
-    pub star_exports: usize,
+    star_exports: usize,
     /// `true` when the file parses cleanly and contains only re-export statements (`export { ... } from`, `export *`, or empty `export {};`).
     pub is_pure_barrel: bool,
 }
 
 impl ExistingBarrel {
-    /// Returns `true` when the barrel exports anything: a named export or an `export *`.
+    /// Number of exports, counting each unnamed `export * from` statement as one.
     #[must_use]
-    pub const fn has_exports(&self) -> bool {
-        !self.exports.is_empty() || self.star_exports > 0
+    pub(crate) const fn export_statement_count(&self) -> usize {
+        self.exports.len() + self.star_exports
     }
 }
 

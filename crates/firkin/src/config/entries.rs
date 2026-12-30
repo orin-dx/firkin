@@ -32,6 +32,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
         return Err(FirkinError::EntryPathEscapesRoot {
             entry: entry_name.to_owned(),
             path: Utf8PathBuf::from(raw_path),
+            resolved: None,
             root: project_root.to_owned(),
         });
     }
@@ -45,6 +46,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
             return Err(FirkinError::EntryPathEscapesRoot {
                 entry: entry_name.to_owned(),
                 path: Utf8PathBuf::from(raw_path),
+                resolved: None,
                 root: project_root.to_owned(),
             });
         };
@@ -52,6 +54,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
             return Err(FirkinError::EntryPathEscapesRoot {
                 entry: entry_name.to_owned(),
                 path: Utf8PathBuf::from(raw_path),
+                resolved: None,
                 root: project_root.to_owned(),
             });
         }
@@ -69,6 +72,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
                     return Err(FirkinError::EntryPathEscapesRoot {
                         entry: entry_name.to_owned(),
                         path: Utf8PathBuf::from(raw_path),
+                        resolved: None,
                         root: project_root.to_owned(),
                     });
                 }
@@ -77,6 +81,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
                 return Err(FirkinError::EntryPathEscapesRoot {
                     entry: entry_name.to_owned(),
                     path: Utf8PathBuf::from(raw_path),
+                    resolved: None,
                     root: project_root.to_owned(),
                 });
             }
@@ -87,6 +92,7 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
         return Err(FirkinError::EntryPathEscapesRoot {
             entry: entry_name.to_owned(),
             path: Utf8PathBuf::from(raw_path),
+            resolved: None,
             root: project_root.to_owned(),
         });
     }

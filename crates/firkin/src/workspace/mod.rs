@@ -221,7 +221,7 @@ pub fn should_auto_workspace(cwd: &Utf8Path) -> Option<WorkspaceRoot> {
 
 /// Checks that no two entries in `plans` write the same file, within one project or across projects.
 ///
-/// Two outputs are the same file when their [`output_identity`] keys match: the canonical parent directory
+/// Two outputs are the same file when their identity keys match: the canonical parent directory
 /// (symlinks resolved) joined with the file name, case-folded. So `src/a/index.ts` and `src/A/index.ts` collide,
 /// as they do on a case-insensitive file system such as APFS, and so do two paths that reach one directory
 /// through a symlink. Entries are checked in plan order (project root, then entry name), so the error names the

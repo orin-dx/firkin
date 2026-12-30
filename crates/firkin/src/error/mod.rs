@@ -1,6 +1,6 @@
 //! Error types for firkin.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use thiserror::Error;
 
 use crate::file_io::FileIoError;
@@ -61,8 +61,8 @@ pub enum FirkinError {
         expected: &'static str,
     },
 
-    /// An entry output path escapes its project directory.
-    #[error("entry `{entry}` path `{path}` escapes project root `{root}`")]
+    /// An entry output path escapes its project directory, lexically or through a symlinked directory.
+    #[error("{}", escape_message(entry, path, resolved.as_deref(), root))]
     #[cfg_attr(
         feature = "cli",
         diagnostic(code(firkin::config::entry_escape), help("keep every entry output path inside the project root"))
@@ -70,8 +70,10 @@ pub enum FirkinError {
     EntryPathEscapesRoot {
         /// Logical entry name.
         entry: String,
-        /// Offending output path.
+        /// Offending output path, as configured.
         path: Utf8PathBuf,
+        /// Where the path lands once symlinks resolve, when that and not the path itself is what escapes.
+        resolved: Option<Utf8PathBuf>,
         /// Project root boundary.
         root: Utf8PathBuf,
     },
@@ -281,6 +283,15 @@ impl FirkinError {
             | Self::NonUtf8Path { .. }
             | Self::PromptAborted { .. } => false,
         }
+    }
+}
+
+fn escape_message(entry: &str, path: &Utf8Path, resolved: Option<&Utf8Path>, root: &Utf8Path) -> String {
+    match resolved {
+        Some(resolved) => {
+            format!("entry `{entry}` path `{path}` resolves to `{resolved}` outside project root `{root}`")
+        }
+        None => format!("entry `{entry}` path `{path}` escapes project root `{root}`"),
     }
 }
 

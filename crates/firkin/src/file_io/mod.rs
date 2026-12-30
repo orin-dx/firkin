@@ -2,7 +2,8 @@
 
 mod write;
 
-pub use write::{atomic_write, ensure_output_contained, output_identity, write_if_changed};
+pub use write::{atomic_write, write_if_changed};
+pub(crate) use write::{ensure_output_contained, output_identity};
 
 use std::fmt;
 use std::fs::{self, File};

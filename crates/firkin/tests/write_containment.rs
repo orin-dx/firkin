@@ -59,6 +59,13 @@ fn symlinked_src_resolving_outside_the_project_is_entry_escape_and_writes_nothin
         assert_eq!(code, 2, "{command}: stdout={stdout} error={error}");
         assert_eq!(error["error"]["code"], "firkin::config::entry_escape", "{command}");
         assert_eq!(error["error"]["help"], "keep every entry output path inside the project root", "{command}");
+        assert_eq!(
+            error["error"]["message"],
+            format!(
+                "entry `index` path `{project}/src/index.ts` resolves to `{base}/outside/index.ts` outside project root `{project}`"
+            ),
+            "{command}"
+        );
     }
 
     // A nested entry whose parent does not exist yet is refused before the directory is created.
@@ -66,6 +73,12 @@ fn symlinked_src_resolving_outside_the_project_is_entry_escape_and_writes_nothin
     let (code, _, error) = run_json(&["generate", "--cwd", project.as_str()]);
     assert_eq!(code, 2);
     assert_eq!(error["error"]["code"], "firkin::config::entry_escape");
+    assert_eq!(
+        error["error"]["message"],
+        format!(
+            "entry `index` path `{project}/src/deep/index.ts` resolves to `{base}/outside/deep/index.ts` outside project root `{project}`"
+        )
+    );
 
     assert_eq!(dir_names(&base.join("outside")), vec!["a.ts".to_owned()]);
     assert_eq!(std::fs::read_to_string(base.join("outside/a.ts")).unwrap(), "export const A = 1;\n");
@@ -106,6 +119,12 @@ fn case_only_output_paths_across_workspace_projects_are_output_collision() {
     let (code, stdout, error) = run_json(&["generate", "--workspace", "--cwd", root.as_str()]);
     assert_eq!(code, 1, "stdout={stdout} error={error}");
     assert_eq!(error["error"]["code"], "firkin::workspace::output_collision");
+    assert_eq!(
+        error["error"]["message"],
+        format!(
+            "output collision at {root}/packages/a/nested/src/index.ts: claimed by entry `index` in {root}/packages/a and entry `index` in {root}/packages/a/nested"
+        )
+    );
     assert!(!root.join("packages/a/nested/src/index.ts").exists());
 }
 

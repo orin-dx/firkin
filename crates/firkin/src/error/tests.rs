@@ -61,6 +61,7 @@ fn every_error_variant_has_code_help_and_exit_classification() {
             FirkinError::EntryPathEscapesRoot {
                 entry: "index".to_owned(),
                 path: Utf8PathBuf::from("../x.ts"),
+                resolved: None,
                 root: Utf8PathBuf::from("/proj"),
             },
             "firkin::config::entry_escape",
@@ -142,5 +143,27 @@ fn write_containment_errors_render_entry_names_and_counts() {
     assert_eq!(
         collision.to_string(),
         "output collision at /ws/a/src/A/index.ts: claimed by entry `lower` in /ws/a and entry `upper` in /ws/a"
+    );
+}
+
+#[test]
+fn entry_escape_message_names_the_resolved_target_only_for_symlink_escapes() {
+    let lexical = FirkinError::EntryPathEscapesRoot {
+        entry: "index".to_owned(),
+        path: Utf8PathBuf::from("../x.ts"),
+        resolved: None,
+        root: Utf8PathBuf::from("/proj"),
+    };
+    assert_eq!(lexical.to_string(), "entry `index` path `../x.ts` escapes project root `/proj`");
+
+    let symlinked = FirkinError::EntryPathEscapesRoot {
+        entry: "index".to_owned(),
+        path: Utf8PathBuf::from("/proj/src/index.ts"),
+        resolved: Some(Utf8PathBuf::from("/outside/index.ts")),
+        root: Utf8PathBuf::from("/proj"),
+    };
+    assert_eq!(
+        symlinked.to_string(),
+        "entry `index` path `/proj/src/index.ts` resolves to `/outside/index.ts` outside project root `/proj`"
     );
 }

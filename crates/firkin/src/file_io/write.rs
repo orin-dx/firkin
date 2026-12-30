@@ -17,16 +17,7 @@ use crate::error::FirkinError;
 ///
 /// # Errors
 /// Returns [`FirkinError::EntryPathEscapesRoot`] when the resolved parent is outside the resolved root.
-///
-/// # Examples
-/// ```
-/// # use camino::Utf8Path;
-/// # use firkin::file_io::ensure_output_contained;
-/// let root = Utf8Path::new("/nonexistent/repo/pkg");
-/// assert!(ensure_output_contained(root, "index", &root.join("src/index.ts")).is_ok());
-/// assert!(ensure_output_contained(root, "index", Utf8Path::new("/nonexistent/other/index.ts")).is_err());
-/// ```
-pub fn ensure_output_contained(
+pub(crate) fn ensure_output_contained(
     project_root: &Utf8Path,
     entry: &str,
     output_path: &Utf8Path,
@@ -37,9 +28,14 @@ pub fn ensure_output_contained(
     if canonical_parent.starts_with(&canonical_root) {
         return Ok(());
     }
+    let mut resolved = canonical_parent;
+    if let Some(name) = output_path.file_name() {
+        resolved.push(name);
+    }
     Err(FirkinError::EntryPathEscapesRoot {
         entry: entry.to_owned(),
         path: output_path.to_owned(),
+        resolved: Some(resolved),
         root: project_root.to_owned(),
     })
 }
@@ -49,17 +45,8 @@ pub fn ensure_output_contained(
 /// The key is the canonical parent directory joined with the file name, case-folded as a whole. Folding the whole
 /// path, not only the file name, keeps the key independent of which directories already exist: a case-insensitive
 /// file system folds a missing `src/A` onto an existing `src/a`, and canonicalization cannot see that yet.
-///
-/// # Examples
-/// ```
-/// # use camino::Utf8Path;
-/// # use firkin::file_io::output_identity;
-/// let lower = output_identity(Utf8Path::new("/nonexistent/pkg/src/a/index.ts"));
-/// let upper = output_identity(Utf8Path::new("/nonexistent/pkg/src/A/Index.ts"));
-/// assert_eq!(lower, upper);
-/// ```
 #[must_use]
-pub fn output_identity(output_path: &Utf8Path) -> String {
+pub(crate) fn output_identity(output_path: &Utf8Path) -> String {
     let parent = output_path.parent().filter(|p| !p.as_str().is_empty()).unwrap_or(Utf8Path::new("."));
     let mut canonical = canonicalize_best_effort(parent);
     if let Some(name) = output_path.file_name() {

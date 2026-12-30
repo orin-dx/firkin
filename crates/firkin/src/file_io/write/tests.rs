@@ -25,12 +25,17 @@ fn ensure_output_contained_refuses_a_symlinked_parent_that_resolves_outside() {
     fs::create_dir_all(base.join("outside")).unwrap();
     std::os::unix::fs::symlink(base.join("outside"), root.join("src")).unwrap();
 
-    for output in [root.join("src/index.ts"), root.join("src/missing/index.ts")] {
+    let outside = canonicalize_best_effort(&base.join("outside"));
+    for (output, expected_resolved) in [
+        (root.join("src/index.ts"), outside.join("index.ts")),
+        (root.join("src/missing/index.ts"), outside.join("missing/index.ts")),
+    ] {
         let err = ensure_output_contained(&root, "index", &output).unwrap_err();
         match err {
-            FirkinError::EntryPathEscapesRoot { entry, path, root: reported_root } => {
+            FirkinError::EntryPathEscapesRoot { entry, path, resolved, root: reported_root } => {
                 assert_eq!(entry, "index");
                 assert_eq!(path, output);
+                assert_eq!(resolved, Some(expected_resolved));
                 assert_eq!(reported_root, root);
             }
             other => panic!("expected EntryPathEscapesRoot, got {other:?}"),

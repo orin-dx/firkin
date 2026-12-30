@@ -251,9 +251,10 @@ fn validate_entry_path_accepts_contained_paths_and_rejects_escapes() {
     ] {
         let err = validate_entry_path(root, "escape", bad).unwrap_err();
         match err {
-            FirkinError::EntryPathEscapesRoot { entry, path, root: err_root } => {
+            FirkinError::EntryPathEscapesRoot { entry, path, resolved, root: err_root } => {
                 assert_eq!(entry, "escape");
                 assert_eq!(path, Utf8Path::new(bad));
+                assert_eq!(resolved, None);
                 assert_eq!(err_root, root);
             }
             other => panic!("expected EntryPathEscapesRoot for {bad:?}, got {other:?}"),
