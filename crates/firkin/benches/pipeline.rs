@@ -237,5 +237,33 @@ fn bench_workspace_verify(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_scanner, bench_generator, bench_full_pipeline, bench_workspace_verify);
+/// A 500-file `export *` chain planned with a cold session, so every link is walked and parsed.
+fn bench_star_chain(c: &mut Criterion) {
+    const LINKS: usize = 500;
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("tsconfig.json"), r#"{ "include": ["src"] }"#).unwrap();
+    for i in 0..LINKS - 1 {
+        std::fs::write(root.join(format!("src/c{i:04}.ts")), format!("export * from \"./c{:04}\";\n", i + 1)).unwrap();
+    }
+    std::fs::write(root.join(format!("src/c{:04}.ts", LINKS - 1)), "export const last = 1;\n").unwrap();
+    let cli = CliOverrides::default();
+
+    c.bench_function("star_chain_500", |b| {
+        b.iter(|| {
+            let session = Session::new();
+            black_box(session.plan_project(&root, None, None, &cli).unwrap())
+        });
+    });
+}
+
+criterion_group!(
+    benches,
+    bench_scanner,
+    bench_generator,
+    bench_full_pipeline,
+    bench_workspace_verify,
+    bench_star_chain
+);
 criterion_main!(benches);
