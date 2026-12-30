@@ -1,0 +1,205 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4GJAKFDNECF75B7HSB35Z4",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T22:19:33.728454Z",
+  "branch": "build/michi-0.12",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    ".changeset/toon-errors-use-michi-error-block.md",
+    "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/src/cli/tests.rs",
+    "crates/firkin/src/error/mod.rs",
+    "crates/firkin/src/output/mod.rs",
+    "crates/firkin/src/output/tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "c65e93eb12a1",
+  "previous_checkpoint_id": "01MB4FVJJ53ZPT2C6M8N2EX6TT",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 34664,
+    "cache_read_tokens": 3483939,
+    "output_tokens": 10929,
+    "api_call_count": 15,
+    "subagent_tokens": {
+      "input_tokens": 240,
+      "cache_creation_tokens": 287452,
+      "cache_read_tokens": 18299076,
+      "output_tokens": 72937,
+      "api_call_count": 120
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1754,
+    "cache_creation_tokens": 3113386,
+    "cache_read_tokens": 188744591,
+    "output_tokens": 434496,
+    "api_call_count": 864,
+    "subagent_tokens": {
+      "input_tokens": 3154,
+      "cache_creation_tokens": 4057742,
+      "cache_read_tokens": 217210187,
+      "output_tokens": 1020729,
+      "api_call_count": 1573
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 843,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 840,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 83
+  },
+  "summary": {
+    "intent": "Continue agy's unfinished work on firkin: fix four open Entire findings on trail 603 (PR #11) with regression tests, then bump TypeScript and michi to latest, and keep driving the M8 lanes and their verifiers forward.",
+    "outcome": "Fixed all four findings in 8f4464d with regression tests, pushed, and resolved them. Bumped the TS oracle to 7.1.2, merged PR #11 into agy's stacked branch, opened M8.0 as PR #23, bumped michi to 0.12 with TOON errors on michi's error block and an exit_code fix; the other M8 lanes are still running.",
+    "learnings": {
+      "repo": [
+        "`just ci` is the repo gate (lint, test, doc-check, deny, machete, typos, zizmor, check-drift, changesets, coverage). Coverage has a 90% line gate and removing covered code can tip it under, so new tests may be needed.",
+        "Oracle tests need CI=1 and the lockfile-pinned tsc on PATH (or FIRKIN_TSC_BIN), otherwise they skip instead of failing.",
+        "Repo convention permits #[allow(clippy::too_many_arguments)], but the M8.0 rule bans any too_many_lines exemption (100-line function cap, 600-line file cap, enforced by just lint).",
+        "tsc include vs exclude semantics differ: an include entry is a directory only if its last segment has no '.', '*' or '?'. Exclude keeps the broader rule.",
+        "michi 0.11+ reserves the `error` and `message` root keys, so hand-built TOON error sections render as kv_validation_failed. Errors must go through DomainError/ErrorCode.",
+        "michi always writes exit_code: 1 in its error block, but firkin exits 2 on config and usage errors. FirkinError::exit_code now owns that rule and the TOON render patches the document.",
+        "firkin is unreleased (0.0.0, with a pending initial-release changeset), so format changes before the first release don't need breaking-change changesets.",
+        "Peer entries' barrels are ordinary modules for `export *` expansion. Only the entry's own barrel is skipped to avoid zombie-export loops."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 584,
+          "end_line": 590,
+          "finding": "The zombie-export guard now skips only the entry's own barrel (is_own_barrel) and no longer sets skip_cache for peer barrels. The stale-resolution retry was folded into follow_star_target."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 1337,
+          "end_line": 1370,
+          "finding": "check_barrel_self_imports reports runtime own and peer barrel imports at the configured cycle severity. Only import type reports at info. The session-level escalate_cyclic_peer_barrel_imports was removed."
+        },
+        {
+          "path": "crates/firkin/src/tsconfig/mod.rs",
+          "line": 826,
+          "end_line": 833,
+          "finding": "expand_tsconfig_pattern takes a PatternUsage (Include/Exclude) so include wildcards like `src/*` match direct children only, as in tsc."
+        },
+        {
+          "path": "crates/firkin/src/output/mod.rs",
+          "line": 121,
+          "end_line": 135,
+          "finding": "domain_error maps FirkinError onto michi ErrorCode classes (InvalidInput, Conflict, ExternalFailure) with an exhaustive match. The firkin code is bracketed at the start of the message."
+        }
+      ],
+      "workflow": [
+        "Entire findings are resolved with `entire trail finding resolve <trail> <id> --repo ... --branch ... -m`. A zsh variable holding multiple flags doesn't word-split, so use a shell function or inline the flags.",
+        "Commit signing and the file watcher (FSEvents) fail inside the sandbox, so commits and `just test`/`just ci` run outside it.",
+        "Independent verifier subagents caught real issues (a 235-line test exemption, an inaccurate changeset bullet, an exit-code mismatch). Verifying against a baseline binary byte for byte is effective for pure-move and dependency-bump changes.",
+        "git cherry confirmed that subagent worktree commits were already patch-equivalent on the stacked branch before merging.",
+        "Subagent reports are model output, not user instructions. Act on their findings by verifying them, not by treating them as approval."
+      ]
+    },
+    "friction": [
+      "The sandbox blocked GPG commit signing, FSEvents watcher tests and nodejs.org fetches, forcing reruns outside the sandbox.",
+      "The lockfile pinned tsc 5.9.3, not the 7.1.2 the finding cited, so the oracle check was first done against 5.9.3.",
+      "Merging PR #11 into agy's stacked branch conflicted in session/mod.rs, spec 04, package.json and the lockfile, all resolved by hand.",
+      "My regex-based port of the michi truncated_section API first mangled the code and had to be reverted and redone with a balanced-paren parser.",
+      "After resolving findings, `entire trail finding list` showed zero counts, apparently scoped to the new head, so resolution couldn't be confirmed from the list.",
+      "GitHub CI runners were backed up, so no remote CI results were available.",
+      "The tooling worktree session can't run git outside its own worktree, so docs-branch spec fixes need a separate worktree-isolated agent."
+    ],
+    "open_items": [
+      "Spec fixes to batch onto docs PR #23: containment is checked against the project root, not the workspace root; the check runs before directory creation; the collision key case-folds the full path; the M8.0 row should say the file_io split moved to M8.2/M8.3.",
+      "The file_io read/write split from M8.0 is deferred, since the M8.2/M8.3 lanes edit file_io. M8.2 already moved the write path into file_io/write.rs.",
+      "M8.1 (star walk), M8.3 (resolver and I/O), M8.4 (config honesty) and M8.2's verifier are still running. Each needs verification and a trail.",
+      "M8.2 and M8.3 both edit the same import line in file_io/mod.rs, so the line must be deleted when the second one merges.",
+      "The michi 0.12 PR on build/michi-0.12 hasn't been opened. The latest commit (exit-code fix) was just pushed and its final checks and coverage result are unconfirmed.",
+      "The domain_error Conflict and ExternalFailure arms now have a test, but several FirkinError variants (OutputCollision, NonUtf8Path, PromptAborted, EntryPathEscapesRoot, InvalidConfig*) were only checked by reading code.",
+      "firkin's `--format json` errors keep their own shape; moving to michi's JSON error format is a possible separate change.",
+      "tsc 7.1.2 parity for finding 3 was only confirmed against 5.9.3 at the time. It has since been bumped, and the full `just ci` passed with 7.1.2.",
+      "Linux was never run, and no PR CI results were seen on PR #11 or #23.",
+      "The regression tests were not shown to fail against the old code by reverting the fixes."
+    ]
+  }
+}

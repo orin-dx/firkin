@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4GJAKFDNECF75B7HSB35Z4",
+  "strategy": "manual-commit",
+  "branch": "build/michi-0.12",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".changeset/toon-errors-use-michi-error-block.md",
+    "crates/firkin/src/cli/mod.rs",
+    "crates/firkin/src/cli/tests.rs",
+    "crates/firkin/src/error/mod.rs",
+    "crates/firkin/src/output/mod.rs",
+    "crates/firkin/src/output/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 34664,
+    "cache_read_tokens": 3483939,
+    "output_tokens": 10929,
+    "api_call_count": 15,
+    "subagent_tokens": {
+      "input_tokens": 240,
+      "cache_creation_tokens": 287452,
+      "cache_read_tokens": 18299076,
+      "output_tokens": 72937,
+      "api_call_count": 120
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 843,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 840,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d0fc7389c1a19ec1224066eb88c030022e00ab52"
+  ]
+}

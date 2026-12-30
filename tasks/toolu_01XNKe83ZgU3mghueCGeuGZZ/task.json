@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XNKe83ZgU3mghueCGeuGZZ",
+  "agent_id": "a7057482abe62b4a5",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify michi 0.12 bump",
+  "token_usage": {
+    "input_tokens": 106,
+    "cache_creation_tokens": 120514,
+    "cache_read_tokens": 4882195,
+    "output_tokens": 26145,
+    "api_call_count": 53
+  },
+  "started_at": "2026-12-30T14:07:29.558199-08:00",
+  "completed_at": "2026-12-30T14:15:59.743053-08:00"
+}

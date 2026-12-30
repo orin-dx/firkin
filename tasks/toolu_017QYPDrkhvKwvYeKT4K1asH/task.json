@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_017QYPDrkhvKwvYeKT4K1asH",
+  "agent_id": "a0840db2baefa2256",
+  "task_description": "M8.2 write containment",
+  "token_usage": {
+    "input_tokens": 176,
+    "cache_creation_tokens": 190849,
+    "cache_read_tokens": 12182349,
+    "output_tokens": 52882,
+    "api_call_count": 86
+  },
+  "started_at": "2026-12-30T13:13:30.612405-08:00",
+  "completed_at": "2026-12-30T14:13:59.709301-08:00"
+}
