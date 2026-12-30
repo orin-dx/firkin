@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4CE1985G9KW427BXNMDY9G",
+  "strategy": "manual-commit",
+  "branch": "refactor/m8-module-split",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "justfile"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 4189,
+    "cache_read_tokens": 1428772,
+    "output_tokens": 2322,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 662,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 659,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5d2969b3a40ebbeb07f9c4dd603df2b198f9dfc2"
+  ]
+}
