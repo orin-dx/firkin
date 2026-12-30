@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4C4FASSKED17NWZRECJQKN",
+  "strategy": "manual-commit",
+  "branch": "refactor/m8-module-split",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/firkin/src/watch/cycle.rs",
+    "crates/firkin/src/watch/events.rs",
+    "crates/firkin/src/watch/mod.rs",
+    "crates/firkin/src/watch/targets.rs",
+    "crates/firkin/src/watch/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 81907,
+    "cache_read_tokens": 14765739,
+    "output_tokens": 28095,
+    "api_call_count": 51,
+    "subagent_tokens": {
+      "input_tokens": 4,
+      "cache_creation_tokens": 2176,
+      "cache_read_tokens": 334236,
+      "output_tokens": 258,
+      "api_call_count": 2
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 643,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 640,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "46eddf572537cba24f85329ef07cbcb8eac6c127"
+  ]
+}
