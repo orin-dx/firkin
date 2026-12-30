@@ -20,6 +20,5 @@ tag-template = "firkin@{version}"
 
 [release]
 product-package = "cargo/orin-firkin"
-forge-repository = "orin-dx/firkin"
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 asset-name = "firkin-{target}.tar.gz"

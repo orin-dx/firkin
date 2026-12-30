@@ -110,6 +110,7 @@ typos:
 changesets:
     callisto status --check --strict
     callisto release --dry-run --format text
+    callisto version --dry-run --diff --format text
 
 # Record a pending change for the next release, e.g. `just changeset minor "Add the search command"`
 changeset bump summary:

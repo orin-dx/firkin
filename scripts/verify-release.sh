@@ -7,11 +7,12 @@ version="${1:?usage: verify-release.sh <version>}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 config="$root/callisto.toml"
 
-repo="$(sed -n 's/^forge-repository = "\(.*\)"/\1/p' "$config")"
+# Releases go to origin's GitHub repository.
+repo="$(git -C "$root" remote get-url origin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')"
 template="$(sed -n 's/^tag-template = "\(.*\)"/\1/p' "$config")"
 expected_assets="$(sed -n 's/^targets = \[\(.*\)\]/\1/p' "$config" | tr ',' '\n' | grep -c .)"
 for value in "$repo" "$template"; do
-  [[ -n "$value" ]] || { echo "FAIL: could not read forge-repository or tag-template from callisto.toml"; exit 2; }
+  [[ -n "$value" ]] || { echo "FAIL: could not read the origin repository or the tag-template from callisto.toml"; exit 2; }
 done
 tag="${template//\{version\}/$version}"
 crate="${template%%@*}"
@@ -55,6 +56,9 @@ else
     echo "FAIL  could not download $asset"; failed=1
   fi
 fi
+
+product="$(sed -n 's/^product-package = "cargo\/\(.*\)"/\1/p' "$config")"
+check "crate ${product}@${version} is published on crates.io" cargo info --registry crates-io "${product}@${version}"
 
 for pkg in \
   "@orin-dx/firkin" \
