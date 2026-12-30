@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::Session;
+use super::threads::on_planning_threads;
 use crate::analyzer::inspect_barrel_source;
 use crate::error::{FirkinError, Result};
 use crate::file_io;
@@ -24,8 +25,13 @@ impl Session {
     /// Applies a [`ProjectPlan`] to disk using atomic write-on-change and the non-barrel overwrite guard.
     ///
     /// Pre-checks every changing entry for non-barrel hand-written content before writing any file so
-    /// a `NonBarrelTarget` error never leaves earlier entries partially written.
+    /// a `NonBarrelTarget` error never leaves earlier entries partially written. Existing barrels are parsed on the
+    /// planning thread pool.
     pub fn generate_project(&self, plan: &ProjectPlan, force: bool) -> Result<Vec<EntryGenerateResult>> {
+        on_planning_threads(|| Self::generate_project_here(plan, force))?
+    }
+
+    fn generate_project_here(plan: &ProjectPlan, force: bool) -> Result<Vec<EntryGenerateResult>> {
         let mut pending: Vec<(&EntryPlan, bool)> = Vec::with_capacity(plan.entries.len());
 
         for entry in &plan.entries {
@@ -72,8 +78,13 @@ impl Session {
         Ok(out)
     }
 
-    /// Verifies every entry in a [`ProjectPlan`] against the current file on disk using OXC.
+    /// Verifies every entry in a [`ProjectPlan`] against the current file on disk using OXC, on the planning thread
+    /// pool.
     pub fn verify_project(&self, plan: &ProjectPlan) -> Result<Vec<EntryVerifyResult>> {
+        on_planning_threads(|| Self::verify_project_here(plan))?
+    }
+
+    fn verify_project_here(plan: &ProjectPlan) -> Result<Vec<EntryVerifyResult>> {
         let mut out = Vec::with_capacity(plan.entries.len());
         for entry in &plan.entries {
             let existing_text = match std::fs::read_to_string(&entry.output_path) {

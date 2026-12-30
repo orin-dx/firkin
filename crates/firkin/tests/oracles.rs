@@ -1040,3 +1040,60 @@ fn oracle_string_literal_export_names_and_uninstantiated_namespaces_and_index_di
     let _written = session.generate_project(&plan, false).unwrap();
     assert_tsc_no_emit(&root);
 }
+
+#[test]
+fn star_chain_deep_fixture_exports_the_last_link_and_parses_each_file_once() {
+    const LINKS: usize = 2_000;
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "strict": true, "noEmit": true, "skipLibCheck": true }, "include": ["src"] }"#,
+    );
+    // Only the head is scanned; the 2,000 links live outside the entry and are reached through `export *` alone.
+    write(&root, "src/head.ts", "export * from \"../chain/c0000\";\n");
+    for i in 0..LINKS {
+        let body = if i + 1 < LINKS {
+            format!("export * from \"./c{:04}\";\n", i + 1)
+        } else {
+            "export const last = 1;\nexport type Last = number;\n".to_owned()
+        };
+        write(&root, &format!("chain/c{i:04}.ts"), &body);
+    }
+
+    let session = Session::new();
+    let baseline = session.stats();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let stats = session.stats_since(&baseline);
+    assert_eq!(plan.entries[0].diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(plan.entries[0].content, "export { last } from \"./head\";\nexport type { Last } from \"./head\";\n");
+    assert_eq!((stats.files_scanned, stats.files_parsed), (1, LINKS + 1));
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    assert_tsc_no_emit(&root);
+}
+
+#[test]
+fn tsconfig_extends_too_deep_fixture_is_an_extends_depth_error_not_an_abort() {
+    let (_dir, root) = temp_root();
+    // `tsconfig.json` plus 64 bases: 65 configs on one chain.
+    write(&root, "tsconfig.json", r#"{ "extends": "./configs/c00.json", "include": ["src"] }"#);
+    for i in 0..64 {
+        let body = if i + 1 < 64 { format!(r#"{{ "extends": "./c{:02}.json" }}"#, i + 1) } else { "{}".to_owned() };
+        write(&root, &format!("configs/c{i:02}.json"), &body);
+    }
+    write(&root, "src/a.ts", "export const a = 1;\n");
+
+    let err = Session::new().plan_project(&root, None, None, &no_header()).unwrap_err();
+    assert_eq!(err.code(), "firkin::tsconfig::extends_depth");
+    assert_eq!(
+        err.to_string(),
+        format!("tsconfig `extends` chain from {} is deeper than 64 configs", root.join("tsconfig.json"))
+    );
+
+    // One base fewer is 64 configs, which loads, and `tsc` agrees the chain is valid.
+    write(&root, "configs/c62.json", "{}");
+    let plan = Session::new().plan_project(&root, None, None, &no_header()).unwrap();
+    assert_eq!(plan.entries[0].content, "export { a } from \"./a\";\n");
+    assert_tsc_no_emit(&root);
+}
