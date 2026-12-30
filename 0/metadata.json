@@ -1,0 +1,88 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4ARJKQX2B27501EXBQSCAV",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T20:37:52.662614Z",
+  "branch": "docs/perf-arch-plan",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "docs/spec/09-testing.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "1b53f249d873",
+  "previous_checkpoint_id": "01MB495ZSAENBHKZV59MWRNJHJ",
+  "checkpoint_transcript_start": 12188,
+  "transcript_lines_at_start": 12188,
+  "compact_transcript_start": 871,
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 4974,
+    "cache_read_tokens": 1787729,
+    "output_tokens": 3485,
+    "api_call_count": 8
+  },
+  "session_token_usage": {
+    "input_tokens": 1430,
+    "cache_creation_tokens": 2751110,
+    "cache_read_tokens": 147840086,
+    "output_tokens": 342284,
+    "api_call_count": 702,
+    "subagent_tokens": {
+      "input_tokens": 1768,
+      "cache_creation_tokens": 2608765,
+      "cache_read_tokens": 118329878,
+      "output_tokens": 579698,
+      "api_call_count": 887
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 584,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 581,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 73
+  },
+  "summary": {
+    "intent": "Record the decision to drop the red-first test ritual from agent workflows into persistent memory, then update the project rule files (CLAUDE.md, AGENTS.md, spec 09) to match and begin M8.0.",
+    "outcome": "The insight was saved to Entire Brain and local memory (with a MEMORY.md index entry). CLAUDE.md, AGENTS.md and docs/spec/09-testing.md were edited to the regression-test-plus-mutation-testing rule, then committed and pushed. The transcript ends before any M8.0 work starts, and the typos and push results were not shown.",
+    "learnings": {
+      "repo": [
+        "Project process rules live in several places that must be kept in sync: CLAUDE.md (/wisp:fix guidance), AGENTS.md, docs/spec/09-testing.md and docs/spec/10-implementation-plan.md (How M8 to M10 run).",
+        "The new testing rule is: each fix lands with a regression test for its behavior, with no step showing the test failing first. `cargo mutants` on the changed modules checks that the tests catch faults.",
+        "The repo uses `just typos` as a lint check, and PATH needs ~/.proto/shims and ~/.cargo/bin for it to run.",
+        "Reproduction bugs for watch, NAPI and plugins are already written as 09 fixtures, so regression tests there are cheap to add."
+      ],
+      "code": [],
+      "workflow": [
+        "Durable guidance is stored in two places: Entire Brain (`entire brain remember --path workflow.testing.rules`) and the local Claude memory directory with a MEMORY.md index line.",
+        "Rule edits were applied with a Python script that asserts the old string occurs exactly once before replacing it, which guards against silent mismatches.",
+        "The assistant left user-owned rule files (CLAUDE.md, AGENTS.md) untouched until the user explicitly approved changing them."
+      ]
+    },
+    "friction": [
+      "CLAUDE.md, AGENTS.md and spec 09 still described the old red-first ritual after the plan was changed, so agents reading them would have kept following it until they were updated.",
+      "The research behind the decision is indirect: the assistant found no controlled study of test-first for agents."
+    ],
+    "open_items": [
+      "Start M8.0, which the user asked for but the transcript does not show beginning.",
+      "Confirm that `just typos` passed and the push succeeded, since the output was not shown.",
+      "Run `cargo mutants` on the changed modules as part of M8 to M10 fixes, per the new rule."
+    ]
+  }
+}
