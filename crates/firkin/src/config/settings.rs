@@ -1,0 +1,197 @@
+//! Precedence resolution of project settings across CLI, `firkin.toml`, workspace defaults and tsconfig.
+
+use camino::Utf8Path;
+
+use super::ProjectOverrides;
+use super::entries::resolve_entries;
+use super::firkin_toml::{DefaultsToml, FirkinToml};
+use super::package_json::{PackageJsonInfo, read_nearest_package_type};
+use crate::error::Result;
+use crate::tsconfig::LoadedTsconfig;
+use crate::types::{
+    CyclePolicy, ProjectSettings, Provenanced, ResolvedExtension, SpecifierExtension, TypeFormat, ValueSource,
+};
+
+/// Resolves effective [`ProjectSettings`] with full provenance across overrides, project config,
+/// workspace defaults, `tsconfig.json`, `package.json`, and built-in defaults.
+pub fn resolve_project_settings(
+    project_root: &Utf8Path,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    tsconfig: Option<&LoadedTsconfig>,
+    pkg_json: Option<&PackageJsonInfo>,
+    overrides: &ProjectOverrides,
+) -> Result<ProjectSettings> {
+    let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
+    let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults, tsconfig);
+    let specifier_extension =
+        resolve_specifier_extension(project_root, overrides, project_toml, workspace_defaults, tsconfig, pkg_json);
+    let cycles = resolve_cycles(overrides, project_toml, workspace_defaults);
+    let header = resolve_header(overrides, project_toml, workspace_defaults);
+    let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
+    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides)?;
+
+    Ok(ProjectSettings {
+        project_root: project_root.to_owned(),
+        tsconfig_path: tsconfig.map(|ts| ts.path.clone()),
+        tsconfig_extends: tsconfig.map_or_else(Vec::new, |ts| ts.extended_paths.clone()),
+        type_format,
+        strip_internal,
+        specifier_extension,
+        cycles,
+        header,
+        exclude,
+        entries,
+    })
+}
+
+fn resolve_type_format(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<TypeFormat> {
+    if let Some(value) = overrides.type_format {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.type_format
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.type_format
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(TypeFormat::Declaration, ValueSource::Default)
+}
+
+fn resolve_strip_internal(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    tsconfig: Option<&LoadedTsconfig>,
+) -> Provenanced<bool> {
+    if let Some(value) = overrides.strip_internal {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.strip_internal
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.strip_internal
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    if let Some(ts) = tsconfig
+        && let Some(value) = ts.strip_internal
+    {
+        return Provenanced::new(value, ValueSource::Tsconfig("compilerOptions.stripInternal".to_owned()));
+    }
+    Provenanced::new(false, ValueSource::Default)
+}
+
+fn resolve_specifier_extension(
+    project_root: &Utf8Path,
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    tsconfig: Option<&LoadedTsconfig>,
+    pkg_json: Option<&PackageJsonInfo>,
+) -> Provenanced<ResolvedExtension> {
+    let (configured, source) = if let Some(value) = overrides.specifier_extension {
+        (value, overrides.source.value_source())
+    } else if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.specifier_extension
+    {
+        (value, ValueSource::ProjectConfig(path.to_owned()))
+    } else if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.specifier_extension
+    {
+        (value, ValueSource::WorkspaceDefaults(path.to_owned()))
+    } else {
+        (SpecifierExtension::Auto, ValueSource::Default)
+    };
+
+    match configured {
+        SpecifierExtension::None => Provenanced::new(ResolvedExtension::None, source),
+        SpecifierExtension::Js => Provenanced::new(ResolvedExtension::Js, source),
+        SpecifierExtension::Ts => Provenanced::new(ResolvedExtension::Ts, source),
+        SpecifierExtension::Auto => {
+            let ancestor_pkg_type = if pkg_json.is_none() { read_nearest_package_type(project_root) } else { None };
+            let pkg_type = pkg_json.map_or(ancestor_pkg_type.as_deref(), |pkg| pkg.module_type.as_deref());
+            match tsconfig {
+                Some(ts) => {
+                    let (ext, detail) = ts.resolve_specifier_extension(pkg_type);
+                    Provenanced::new(ext, ValueSource::Tsconfig(detail))
+                }
+                None => Provenanced::new(ResolvedExtension::None, ValueSource::Default),
+            }
+        }
+    }
+}
+
+fn resolve_cycles(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<CyclePolicy> {
+    if let Some(value) = overrides.cycles {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.cycles
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.cycles
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(CyclePolicy::Warn, ValueSource::Default)
+}
+
+fn resolve_header(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<bool> {
+    if let Some(value) = overrides.header {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.header
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.header
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(true, ValueSource::Default)
+}
+
+fn resolve_exclude(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<Vec<String>> {
+    if let Some(list) = &overrides.exclude {
+        return Provenanced::new(list.clone(), overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(list) = &cfg.common.exclude
+    {
+        return Provenanced::new(list.clone(), ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(list) = &defaults.common.exclude
+    {
+        return Provenanced::new(list.clone(), ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(Vec::new(), ValueSource::Default)
+}
