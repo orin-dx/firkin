@@ -31,7 +31,8 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
         project_root: base.clone(),
         settings: ProjectSettings {
             project_root: base.clone(),
-            tsconfig_path: Some(base.join("tsconfig.json")),
+            tsconfig_path: Provenanced::new(Some(base.join("tsconfig.json")), ValueSource::Default),
+            enabled: Provenanced::new(true, ValueSource::Default),
             tsconfig_extends: Vec::new(),
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
             strip_internal: Provenanced::new(false, ValueSource::Default),
@@ -80,9 +81,21 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
     };
 
     let report = ExplainReport::from_plan(&plan, Some(Utf8Path::new("src/button.ts")), false);
-    assert_eq!(report.settings.len(), 6);
+    assert_eq!(report.settings.len(), 8);
     assert_eq!(
-        report.settings[5],
+        report.settings[0],
+        ExplainSetting {
+            setting: "tsconfig".to_owned(),
+            value: "tsconfig.json".to_owned(),
+            source: "default".to_owned(),
+        }
+    );
+    assert_eq!(
+        report.settings[7],
+        ExplainSetting { setting: "enabled".to_owned(), value: "true".to_owned(), source: "default".to_owned() }
+    );
+    assert_eq!(
+        report.settings[6],
         ExplainSetting {
             setting: "exclude".to_owned(),
             value: "**/*.stories.ts".to_owned(),

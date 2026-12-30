@@ -52,7 +52,7 @@ pub struct NapiOptions {
     pub verbose: Option<bool>,
     /// Project-relative glob patterns excluded from scanning.
     pub exclude: Option<Vec<String>>,
-    /// Entry names skipped during generation while preserving peer boundaries.
+    /// Entry names skipped during generation while preserving peer boundaries; replaces `skip` in `firkin.toml`.
     pub skip: Option<Vec<String>>,
     /// Mapping of logical entry names to project-relative barrel output paths.
     pub entries: Option<HashMap<String, String>>,

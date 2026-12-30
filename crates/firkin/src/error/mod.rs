@@ -4,6 +4,7 @@ use camino::Utf8PathBuf;
 use thiserror::Error;
 
 use crate::file_io::FileIoError;
+use crate::types::ValueSource;
 
 /// Unified error type for all firkin operations.
 #[derive(Debug, Error)]
@@ -74,6 +75,33 @@ pub enum FirkinError {
         path: Utf8PathBuf,
         /// Project root boundary.
         root: Utf8PathBuf,
+    },
+
+    /// A `skip` name or `[entry.<name>]` table names no resolved entry.
+    #[error(
+        "unknown entry `{name}` in `{}` ({origin}){}; entries are: {}",
+        key.location(name),
+        suggestion.as_ref().map_or(String::new(), |s| format!("; did you mean `{s}`?")),
+        known.join(", ")
+    )]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::config::unknown_entry),
+            help("name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries")
+        )
+    )]
+    UnknownEntry {
+        /// The config key holding the reference.
+        key: EntryRefKey,
+        /// The name that matched no entry.
+        name: String,
+        /// Where the reference was set.
+        origin: ValueSource,
+        /// Closest entry name, if one is close enough.
+        suggestion: Option<String>,
+        /// Every resolved entry name, sorted.
+        known: Vec<String>,
     },
 
     /// Invalid CLI flag combination or command usage.
@@ -165,6 +193,33 @@ pub enum FirkinError {
     },
 }
 
+/// The config key that referenced an entry name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryRefKey {
+    /// A name in the `skip` list.
+    Skip,
+    /// An `[entry.<name>]` table.
+    EntryTable,
+}
+
+impl EntryRefKey {
+    /// Renders the key as written in `firkin.toml`, for the entry `name`.
+    ///
+    /// # Examples
+    /// ```
+    /// # use firkin::error::EntryRefKey;
+    /// assert_eq!(EntryRefKey::Skip.location("icons"), "skip");
+    /// assert_eq!(EntryRefKey::EntryTable.location("icons"), "[entry.icons]");
+    /// ```
+    #[must_use]
+    pub fn location(self, name: &str) -> String {
+        match self {
+            Self::Skip => "skip".to_owned(),
+            Self::EntryTable => format!("[entry.{name}]"),
+        }
+    }
+}
+
 impl FirkinError {
     /// Returns the stable machine-readable diagnostic code for this error.
     ///
@@ -182,6 +237,7 @@ impl FirkinError {
             Self::UnknownConfigKey { .. } => "firkin::config::unknown_key",
             Self::InvalidConfigValue { .. } => "firkin::config::invalid_value",
             Self::EntryPathEscapesRoot { .. } => "firkin::config::entry_escape",
+            Self::UnknownEntry { .. } => "firkin::config::unknown_entry",
             Self::Usage { .. } => "firkin::usage",
             Self::TsconfigLoad { .. } => "firkin::tsconfig::load",
             Self::PackageJsonParse { .. } => "firkin::package_json::parse",
@@ -210,6 +266,9 @@ impl FirkinError {
                 "pass one of the accepted values, or run `firkin schema` to inspect valid options"
             }
             Self::EntryPathEscapesRoot { .. } => "keep every entry output path inside the project root",
+            Self::UnknownEntry { .. } => {
+                "name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries"
+            }
             Self::Usage { .. } => "run `firkin --help` to inspect command usage",
             Self::TsconfigLoad { .. } => "check the tsconfig path and JSONC syntax",
             Self::PackageJsonParse { .. } => "fix the JSON syntax in package.json",
@@ -239,6 +298,7 @@ impl FirkinError {
             | Self::UnknownConfigKey { .. }
             | Self::InvalidConfigValue { .. }
             | Self::EntryPathEscapesRoot { .. }
+            | Self::UnknownEntry { .. }
             | Self::Usage { .. } => true,
             Self::Io(_)
             | Self::TsconfigLoad { .. }

@@ -108,7 +108,7 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
         entries,
         fallback_entries,
         entry,
-        skip: options.skip.clone().unwrap_or_default(),
+        skip: options.skip.clone(),
     };
 
     Ok(ParsedOptions {

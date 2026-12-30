@@ -55,7 +55,7 @@ pub struct CommonSettingsToml {
     /// Whether generated barrels include the leading header comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<bool>,
-    /// Project-relative glob patterns excluded from scanning.
+    /// Project-relative glob patterns excluded from scanning. Replaces the inherited list; lists never merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Vec<String>>,
 }
@@ -85,7 +85,8 @@ pub struct FirkinToml {
     /// `cycles`, `header`, and `exclude`).
     #[serde(flatten)]
     pub common: CommonSettingsToml,
-    /// Entry names owned by another tool and skipped during generation.
+    /// Entry names owned by another tool and skipped during generation. Each must name an entry; a CLI or
+    /// plugin `skip` list replaces this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip: Option<Vec<String>>,
     /// Whether this project is enabled during workspace runs.
@@ -94,7 +95,7 @@ pub struct FirkinToml {
     /// Mapping of logical entry names to project-relative barrel output paths, or `"package-json"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries: Option<EntriesToml>,
-    /// Per-entry scanning overrides keyed by entry name.
+    /// Per-entry scanning overrides keyed by entry name. Each key must name an entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entry: BTreeMap<String, EntryOverrideToml>,
     /// Workspace-level behavior settings (`[workspace]`).

@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use serde_json::Value as JsonValue;
 
 use super::ProjectOverrides;
+use super::entry_refs::{check_entry_refs, effective_skip};
 use super::firkin_toml::{DefaultsToml, EntriesToml, FirkinToml};
 use super::package_json::PackageJsonInfo;
 use crate::error::{FirkinError, Result};
@@ -163,17 +164,9 @@ pub(super) fn resolve_entries(
         source = ValueSource::Default;
     }
 
-    let mut skip_set: FxHashSet<&str> = FxHashSet::default();
-    if let Some((_, cfg)) = project_toml
-        && let Some(skips) = &cfg.skip
-    {
-        for name in skips {
-            skip_set.insert(name.as_str());
-        }
-    }
-    for name in &overrides.skip {
-        skip_set.insert(name.as_str());
-    }
+    let skip = effective_skip(project_toml, overrides);
+    check_entry_refs(&raw_entries, &skip, project_toml, overrides)?;
+    let skip_set: FxHashSet<&str> = skip.value.iter().map(String::as_str).collect();
 
     let mut resolved = Vec::with_capacity(raw_entries.len());
     for (name, raw_path) in raw_entries {

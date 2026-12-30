@@ -46,7 +46,7 @@ For CI or coding agents, run `firkin init --yes` to accept detected defaults non
 
 ## Configuration (`firkin.toml`)
 
-All keys are optional. Unknown keys and invalid enum values are errors with suggestions rather than silent defaults.
+All keys are optional. Unknown keys, invalid enum values, and entry names in `skip` or `[entry.<name>]` that match no entry are errors with suggestions rather than silent defaults.
 
 ```toml
 tsconfig = "tsconfig.build.json"   # default: nearest tsconfig.json
@@ -77,7 +77,11 @@ cycles = "error"
 
 Precedence: CLI flags (or plugin options) > project `firkin.toml` > workspace root `[defaults]` > `tsconfig.json` > built-in default.
 
-`[defaults]` in a workspace root `firkin.toml` accepts eight keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, and `entries`. List keys such as `exclude` replace the inherited list rather than merging with it.
+`[defaults]` in a workspace root `firkin.toml` accepts eight keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, and `entries`.
+
+Lists replace, they never merge. `exclude` in a project `firkin.toml` replaces `[defaults]` `exclude`, and an `exclude` or `skip` passed as a CLI flag or plugin option replaces the file's list. With `skip = ["icons"]` in `firkin.toml`, `firkin generate --skip server` skips only `server`; to skip both, pass `--skip icons --skip server`.
+
+Every name in `skip` and every `[entry.<name>]` table must name an entry (from `[entries]`, `--entry`, `package.json` exports, or the default `index`). Otherwise firkin stops with `firkin::config::unknown_entry`, naming the closest entry.
 
 ### Editor completion (Taplo / VS Code)
 
@@ -189,7 +193,7 @@ Plugins inherit entry points from `build.lib.entry` (via `config` and `configRes
 | `verbose` | `boolean` | Include `derived.*` info diagnostics in returned `diagnostics` |
 | `enabled` | `boolean` | Set `false` to disable generation |
 | `exclude` | `string[]` | Project-relative exclude globs (replaces inherited list) |
-| `skip` | `string[]` | Entry names skipped while keeping peer boundaries |
+| `skip` | `string[]` | Entry names skipped while keeping peer boundaries (replaces `firkin.toml` `skip`) |
 | `entries` | `Record<string, string>` | Explicit entry map; overrides `firkin.toml` `[entries]` |
 | `entry` | `Record<string, { depth?, excludeDirs? }>` | Per-entry `depth` (`"recursive" \| "shallow" \| "directory-modules"`) and `excludeDirs` |
 | `workspace` | `{ entries?: "config" \| "package-json" }` | Maps to `entries = "package-json"` / `[workspace] entries = "package-json"` in `firkin.toml` |
@@ -215,17 +219,18 @@ GitHub Actions CI check:
   run: npx firkin verify --workspace
 ```
 
-`firkin explain` prints resolved settings (including `exclude` and per-entry `depth`), provenance, and any file diagnostics; `firkin explain <path>` answers why a single file is included or excluded:
+`firkin explain` prints resolved settings (including the tsconfig path, `exclude`, `enabled`, and per-entry `depth`), the source of each, and any file diagnostics; `firkin explain <path>` answers why a single file is included or excluded:
 
 ```text
 $ firkin explain
-tsconfig: tsconfig.json (extends tsconfig.base.json)
+tsconfig: tsconfig.json (extends tsconfig.base.json) (default)
 type_format: declaration (default)
 strip_internal: true (tsconfig (compilerOptions.stripInternal))
 specifier_extension: js (tsconfig (moduleResolution=nodenext with package.json type="module"))
 cycles: warn (default)
 header: true (default)
 exclude: **/__fixtures__/** (firkin.toml)
+enabled: true (default)
 entries: index=src/index.ts (default)
 files: 14 matched, 3 excluded (default floor (test/story/spec/.d.ts) 2, firkin.toml exclude 1)
 ```
@@ -275,7 +280,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | `--config <path>` | `generate`, `verify`, `explain`, `watch` | Explicit `firkin.toml` path |
 | `--tsconfig <path>` | `generate`, `verify`, `explain`, `watch` | Explicit `tsconfig.json` path |
 | `--entry <name=path>` | `generate`, `verify`, `explain`, `watch` | Add or override an entry (repeatable) |
-| `--skip <name>` | `generate`, `verify`, `explain`, `watch` | Skip an entry while keeping its peer boundary (repeatable) |
+| `--skip <name>` | `generate`, `verify`, `explain`, `watch` | Skip an entry while keeping its peer boundary (repeatable; replaces `firkin.toml` `skip`) |
 | `--type-format <declaration\|modifier>` | `generate`, `verify`, `explain`, `watch` | Type export syntax |
 | `--strip-internal` / `--no-strip-internal` | `generate`, `verify`, `explain`, `watch` | Override `tsconfig.json` `stripInternal` |
 | `--specifier-extension <auto\|none\|js\|ts>` | `generate`, `verify`, `explain`, `watch` | Specifier extension style |
@@ -295,6 +300,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | Code / Error | Why it happened | How to fix it |
 | --- | --- | --- |
 | `NonBarrelTarget` (`firkin::write::non_barrel_target`) | The target barrel file contains hand-written statements besides exports, comments, or `export {};`. | Move the hand-written code into a sibling module, add the entry name to `skip`, or pass `--force` once to replace it. |
+| `UnknownEntry` (`firkin::config::unknown_entry`) | A `skip` name or `[entry.<name>]` table names no entry. | Fix the name (the error suggests the closest entry), declare the entry under `[entries]`, or remove the reference. |
 | `cycle.export-star` | Two or more files form a recursive `export *` loop (`a.ts -> b.ts -> a.ts`). | Replace one of the `export *` statements with explicit named re-exports or break the shared dependency into a leaf module. |
 | `cycle.barrel-self-import` | A file inside an entry's territory imports its own barrel (`../index`). | Import the target sibling module directly (`./theme`) instead of going through the barrel, or use `import type` if only types are needed. |
 | `export.duplicate` | Two scanned files export the same symbol name outside a re-export chain; the first file in sorted path order wins. | Rename one export, exclude the unwanted file via `exclude` or `tsconfig.json`, or mark internal helpers with `/** @internal */`. |

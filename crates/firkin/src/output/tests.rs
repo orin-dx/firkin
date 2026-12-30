@@ -112,7 +112,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
         project_root: base.clone(),
         settings: ProjectSettings {
             project_root: base.clone(),
-            tsconfig_path,
+            tsconfig_path: Provenanced::new(tsconfig_path, ValueSource::Default),
             tsconfig_extends,
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
             strip_internal: Provenanced::new(true, ValueSource::Tsconfig("compilerOptions.stripInternal".to_owned())),
@@ -121,6 +121,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
             header: Provenanced::new(false, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             exclude: Provenanced::new(vec!["src/secret.ts".to_owned()], ValueSource::Default),
             entries: Provenanced::new(entries_cfg, ValueSource::ProjectConfig(base.join("firkin.toml"))),
+            enabled: Provenanced::new(true, ValueSource::Default),
         },
         entries: vec![entry_plan],
         diagnostics: Vec::new(),
@@ -575,7 +576,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let plan_extends = sample_plan(Some(("tsconfig.build.json", &["tsconfig.base.json"])), true);
 
     let text = render_explain(&plan_extends, None, RenderOptions::default()).unwrap();
-    assert!(text.contains("tsconfig: tsconfig.build.json (extends tsconfig.base.json)"));
+    assert!(text.contains("tsconfig: tsconfig.build.json (extends tsconfig.base.json) (default)\n"));
     assert!(text.contains("type_format: declaration (default)"));
     assert!(text.contains("strip_internal: true (tsconfig (compilerOptions.stripInternal))"));
     assert!(text.contains("specifier_extension: js (CLI flag)"));
@@ -586,6 +587,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
         text.contains("entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)")
     );
     assert!(text.contains("files: 1 matched, 3 excluded ("));
+    assert!(text.contains("enabled: true (default)\n"));
 
     let json =
         render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() })
@@ -594,8 +596,13 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     assert_eq!(parsed["projectRoot"], "/proj");
     assert_eq!(parsed["tsconfig"], "tsconfig.build.json");
     assert_eq!(parsed["tsconfigExtends"], serde_json::json!(["tsconfig.base.json"]));
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 6);
-    assert_eq!(parsed["settings"][5]["setting"], "exclude");
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        parsed["settings"][0],
+        serde_json::json!({"setting": "tsconfig", "value": "tsconfig.build.json", "source": "default"})
+    );
+    assert_eq!(parsed["settings"][6]["setting"], "exclude");
+    assert_eq!(parsed["settings"][7], serde_json::json!({"setting": "enabled", "value": "true", "source": "default"}));
     assert_eq!(parsed["entries"][1]["skipped"], true);
     assert_eq!(parsed["matchedFiles"], 1);
     assert!(parsed.get("fileQuery").is_none());
@@ -603,19 +610,21 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let toon =
         render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() })
             .unwrap();
-    assert!(toon.contains("settings[6]{setting,value,source}:"));
+    assert!(toon.contains("settings[8]{setting,value,source}:"));
+    assert!(toon.contains("tsconfig,tsconfig.build.json,default"));
+    assert!(toon.contains("enabled,\"true\",default"));
     assert!(toon.contains("type_format,declaration,default"));
     assert!(toon.contains("exclude,src/secret.ts,default"));
     assert!(!toon.contains("included:"));
 
     let plan_plain_ts = sample_plan(Some(("tsconfig.json", &[])), false);
     let plain_text = render_explain(&plan_plain_ts, None, RenderOptions::default()).unwrap();
-    assert!(plain_text.contains("tsconfig: tsconfig.json\n"));
+    assert!(plain_text.contains("tsconfig: tsconfig.json (default)\n"));
     assert!(plain_text.contains("files: 1 matched, 0 excluded\n"));
 
     let plan_no_ts = sample_plan(None, false);
     let no_ts_text = render_explain(&plan_no_ts, None, RenderOptions::default()).unwrap();
-    assert!(no_ts_text.contains("tsconfig: none\n"));
+    assert!(no_ts_text.contains("tsconfig: none (default)\n"));
     let no_ts_json =
         render_explain(&plan_no_ts, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() })
             .unwrap();

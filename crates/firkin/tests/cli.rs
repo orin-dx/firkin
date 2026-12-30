@@ -162,7 +162,7 @@ fn formats_json_and_toon_work_across_generate_verify_and_explain() {
 
     let (code, stdout, _) = run_exec(&["explain", "--format", "toon", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(stdout.contains("settings[6]{setting,value,source}:"));
+    assert!(stdout.contains("settings[8]{setting,value,source}:"));
 
     let (code, _, stderr) = run_bin(&["generate", "--format", "yaml", "--cwd", root.as_str()], None);
     assert_eq!(code, 2);
@@ -180,7 +180,8 @@ fn explain_reports_project_overview_and_single_file_decisions() {
     let (code, stdout, stderr) = run_exec(&["explain", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(stderr, "");
-    assert!(stdout.contains("tsconfig: tsconfig.json"));
+    assert!(stdout.starts_with("tsconfig: tsconfig.json (default)\n"), "stdout: {stdout}");
+    assert!(stdout.contains("\nenabled: true (default)\n"), "stdout: {stdout}");
     assert!(stdout.contains("entries: index=src/index.ts"));
     assert!(stdout.contains("files: 1 matched, 1 excluded"));
 
@@ -1171,5 +1172,60 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
         "watch should exit 0 on SIGINT; stdout={}, stderr={}",
         String::from_utf8_lossy(&stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn unknown_entry_reference_exits_2_with_structured_code() {
+    let (_dir, root) = temp_root();
+    write(&root, "firkin.toml", "skip = [\"index2\"]\n");
+    write(&root, "src/a.ts", "export const A = 1;\n");
+
+    let (code, stdout, stderr) = run_exec(&["generate", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(stdout, "");
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["code"], "firkin::config::unknown_entry");
+    assert_eq!(
+        parsed["error"]["message"],
+        format!("unknown entry `index2` in `skip` ({root}/firkin.toml); did you mean `index`?; entries are: index")
+    );
+    assert!(!root.join("src/index.ts").exists());
+
+    // `--skip` replaces the file's list, so the typo in the file is not applied; an unknown flag value is.
+    let (code, _, _) = run_exec(&["generate", "--skip", "index", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    write(&root, "firkin.toml", "");
+    let (code, _, stderr) = run_exec(&["verify", "--skip", "nope", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::from(2));
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["message"], "unknown entry `nope` in `skip` (CLI flag); entries are: index");
+}
+
+#[test]
+fn explain_reports_tsconfig_and_enabled_provenance() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "tsconfig.build.json", "{}\n");
+    write(&root, "firkin.toml", "tsconfig = \"tsconfig.build.json\"\nenabled = false\n");
+    write(&root, "src/a.ts", "export const A = 1;\n");
+    let toml_path = root.join("firkin.toml");
+
+    let (code, stdout, _) = run_exec(&["explain", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(stdout.starts_with(&format!("tsconfig: tsconfig.build.json ({toml_path})\n")), "stdout: {stdout}");
+    assert!(stdout.contains(&format!("\nenabled: false ({toml_path})\n")), "stdout: {stdout}");
+
+    let (code, stdout, _) =
+        run_exec(&["explain", "--tsconfig", "tsconfig.json", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        parsed["settings"][0],
+        serde_json::json!({"setting": "tsconfig", "value": "tsconfig.json", "source": "CLI flag"})
+    );
+    assert_eq!(
+        parsed["settings"][7],
+        serde_json::json!({"setting": "enabled", "value": "false", "source": toml_path.as_str()})
     );
 }

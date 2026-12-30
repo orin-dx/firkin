@@ -9,8 +9,9 @@ use super::Session;
 use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
-    DefaultsToml, FirkinToml, ProjectOverrides, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
-    resolve_project_settings, uses_package_json_entries,
+    DefaultsToml, FirkinToml, ProjectOverrides, configured_tsconfig, join_configured_tsconfig,
+    load_explicit_firkin_toml, load_firkin_toml, read_package_json, resolve_project_settings,
+    uses_package_json_entries,
 };
 use crate::error::Result;
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
@@ -18,7 +19,7 @@ use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
 use crate::types::{
-    Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry,
+    Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry, ValueSource,
 };
 use crate::workspace::check_output_collisions;
 
@@ -121,17 +122,13 @@ impl Session {
             (default_path, loaded)
         };
 
-        let configured_tsconfig = overrides
-            .tsconfig
-            .as_deref()
-            .or_else(|| project_toml.as_ref().and_then(|c| c.common.tsconfig.as_deref()))
-            .or_else(|| workspace_defaults.and_then(|(_, d)| d.common.tsconfig.as_deref()));
-
-        let tsconfig_path = match configured_tsconfig {
-            Some(rel) => {
-                let p = Utf8Path::new(rel);
-                Some(if p.is_absolute() { p.to_path_buf() } else { project_root.join(p) })
-            }
+        let configured = configured_tsconfig(
+            overrides,
+            project_toml.as_ref().map(|c| (config_path.as_path(), c)),
+            workspace_defaults,
+        );
+        let tsconfig_path = match configured {
+            Some(configured) => Some(join_configured_tsconfig(&project_root, configured.value)),
             None => find_nearest_tsconfig(&project_root),
         };
 
@@ -162,13 +159,15 @@ impl Session {
             overrides,
         );
 
-        let effective_enabled =
-            overrides.enabled.or_else(|| project_toml.as_ref().and_then(|c| c.enabled)).unwrap_or(true);
-        if !effective_enabled {
-            let file = if overrides.enabled == Some(false) {
-                None
-            } else {
-                project_toml.as_ref().map(|_| config_path.clone())
+        if !settings.enabled.value {
+            let file = match &settings.enabled.source {
+                ValueSource::ProjectConfig(path) => Some(path.clone()),
+                ValueSource::CliFlag
+                | ValueSource::ProgrammaticOverride
+                | ValueSource::WorkspaceDefaults(_)
+                | ValueSource::Tsconfig(_)
+                | ValueSource::PackageJson(_)
+                | ValueSource::Default => None,
             };
             project_diagnostics.push(Diagnostic::new(
                 DiagnosticLevel::Info,

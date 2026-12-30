@@ -5,8 +5,8 @@ use tempfile::TempDir;
 
 use super::firkin_toml::{TOP_LEVEL_KEYS, find_closest_key};
 use super::*;
-use crate::error::FirkinError;
-use crate::types::{RelativePath, ResolvedExtension, ValueSource};
+use crate::error::{EntryRefKey, FirkinError};
+use crate::types::{Provenanced, RelativePath, ResolvedExtension, ValueSource};
 
 fn temp_utf8_dir() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -569,7 +569,7 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
     let cli = ProjectOverrides {
         entries: cli_entries,
         entry: mem_entry_overrides,
-        skip: vec!["server".to_owned()],
+        skip: Some(vec!["server".to_owned()]),
         ..ProjectOverrides::default()
     };
 
@@ -581,7 +581,7 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
     let icons = settings.entries.value.iter().find(|e| e.name == "icons").unwrap();
     assert_eq!(icons.depth, DepthMode::DirectoryModules);
     assert_eq!(icons.exclude_dirs, vec!["raw".to_owned()]);
-    assert!(icons.skipped);
+    assert!(!icons.skipped, "the CLI skip list replaces the file's list");
 
     let server = settings.entries.value.iter().find(|e| e.name == "server").unwrap();
     assert!(server.skipped);
@@ -662,4 +662,219 @@ fn read_package_json_side_effects_and_root_out_dir_edge_cases() {
     assert_eq!(info.exports_entries.get("index"), Some(&root.join("lib/index.ts")));
     assert_eq!(info.exports_entries.get("direct"), Some(&root.join("lib/direct.ts")));
     assert_eq!(info.unmapped_exports, vec!["./abs".to_owned(), "./parent".to_owned()]);
+}
+
+fn two_entry_toml(skip: Option<Vec<&str>>, entry_tables: &[&str]) -> FirkinToml {
+    let mut entries = BTreeMap::new();
+    entries.insert("index".to_owned(), "src/index.ts".to_owned());
+    entries.insert("icons".to_owned(), "src/icons/index.ts".to_owned());
+    FirkinToml {
+        entries: Some(EntriesToml::Map(entries)),
+        skip: skip.map(|names| names.into_iter().map(str::to_owned).collect()),
+        entry: entry_tables.iter().map(|name| ((*name).to_owned(), EntryOverrideToml::default())).collect(),
+        ..FirkinToml::default()
+    }
+}
+
+fn skipped_names(settings: &crate::types::ProjectSettings) -> Vec<&str> {
+    settings.entries.value.iter().filter(|e| e.skipped).map(|e| e.name.as_str()).collect()
+}
+
+fn unknown_entry_fields(err: FirkinError) -> (EntryRefKey, String, ValueSource, Option<String>, Vec<String>) {
+    match err {
+        FirkinError::UnknownEntry { key, name, origin, suggestion, known } => (key, name, origin, suggestion, known),
+        other => panic!("expected UnknownEntry, got {other:?}"),
+    }
+}
+
+#[test]
+fn skip_list_from_overrides_replaces_the_project_list_instead_of_unioning() {
+    let root = Utf8Path::new("/repo/pkg");
+    let proj_path = Utf8Path::new("/repo/pkg/firkin.toml");
+    let toml = two_entry_toml(Some(vec!["icons"]), &[]);
+    let resolve = |overrides: &ProjectOverrides| {
+        resolve_project_settings(root, Some((proj_path, &toml)), None, None, None, overrides).unwrap()
+    };
+
+    assert_eq!(skipped_names(&resolve(&ProjectOverrides::default())), vec!["icons"]);
+
+    let cli = ProjectOverrides { skip: Some(vec!["index".to_owned()]), ..ProjectOverrides::default() };
+    assert_eq!(skipped_names(&resolve(&cli)), vec!["index"]);
+
+    let cleared = ProjectOverrides {
+        source: OverrideSource::Programmatic,
+        skip: Some(Vec::new()),
+        ..ProjectOverrides::default()
+    };
+    assert_eq!(skipped_names(&resolve(&cleared)), Vec::<&str>::new());
+}
+
+#[test]
+fn unknown_skip_name_in_project_file_is_an_error_naming_the_closest_entry() {
+    let root = Utf8Path::new("/repo/pkg");
+    let proj_path = Utf8Path::new("/repo/pkg/firkin.toml");
+    let toml = two_entry_toml(Some(vec!["icon"]), &[]);
+    let err = resolve_project_settings(root, Some((proj_path, &toml)), None, None, None, &ProjectOverrides::default())
+        .unwrap_err();
+    assert_eq!(err.code(), "firkin::config::unknown_entry");
+    assert!(err.is_config_or_usage_error());
+    assert_eq!(
+        err.to_string(),
+        "unknown entry `icon` in `skip` (/repo/pkg/firkin.toml); did you mean `icons`?; entries are: icons, index"
+    );
+    assert_eq!(
+        unknown_entry_fields(err),
+        (
+            EntryRefKey::Skip,
+            "icon".to_owned(),
+            ValueSource::ProjectConfig(proj_path.to_owned()),
+            Some("icons".to_owned()),
+            vec!["icons".to_owned(), "index".to_owned()],
+        )
+    );
+}
+
+#[test]
+fn unknown_entry_table_in_project_file_is_an_error() {
+    let root = Utf8Path::new("/repo/pkg");
+    let proj_path = Utf8Path::new("/repo/pkg/firkin.toml");
+    let toml = two_entry_toml(None, &["icons", "zzz"]);
+    let err = resolve_project_settings(root, Some((proj_path, &toml)), None, None, None, &ProjectOverrides::default())
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "unknown entry `zzz` in `[entry.zzz]` (/repo/pkg/firkin.toml); entries are: icons, index"
+    );
+    assert_eq!(
+        unknown_entry_fields(err),
+        (
+            EntryRefKey::EntryTable,
+            "zzz".to_owned(),
+            ValueSource::ProjectConfig(proj_path.to_owned()),
+            None,
+            vec!["icons".to_owned(), "index".to_owned()],
+        )
+    );
+}
+
+#[test]
+fn unknown_entry_names_from_overrides_are_errors_with_override_provenance() {
+    let root = Utf8Path::new("/repo/pkg");
+
+    let cli_skip = ProjectOverrides { skip: Some(vec!["nope".to_owned()]), ..ProjectOverrides::default() };
+    let err = resolve_project_settings(root, None, None, None, None, &cli_skip).unwrap_err();
+    assert_eq!(
+        unknown_entry_fields(err),
+        (EntryRefKey::Skip, "nope".to_owned(), ValueSource::CliFlag, None, vec!["index".to_owned()])
+    );
+
+    let mut entry = BTreeMap::new();
+    entry.insert("index2".to_owned(), EntryOverride::default());
+    let programmatic_entry =
+        ProjectOverrides { source: OverrideSource::Programmatic, entry, ..ProjectOverrides::default() };
+    let err = resolve_project_settings(root, None, None, None, None, &programmatic_entry).unwrap_err();
+    assert_eq!(
+        unknown_entry_fields(err),
+        (
+            EntryRefKey::EntryTable,
+            "index2".to_owned(),
+            ValueSource::ProgrammaticOverride,
+            Some("index".to_owned()),
+            vec!["index".to_owned()],
+        )
+    );
+}
+
+#[test]
+fn entry_references_accept_override_and_default_entries_and_skip_only_the_applied_list() {
+    let root = Utf8Path::new("/repo/pkg");
+    let proj_path = Utf8Path::new("/repo/pkg/firkin.toml");
+
+    // `[entry.index]` names the built-in default entry.
+    let default_entry = FirkinToml {
+        entry: std::iter::once(("index".to_owned(), EntryOverrideToml::default())).collect(),
+        ..FirkinToml::default()
+    };
+    let settings = resolve_project_settings(
+        root,
+        Some((proj_path, &default_entry)),
+        None,
+        None,
+        None,
+        &ProjectOverrides::default(),
+    )
+    .unwrap();
+    assert_eq!(settings.entries.value.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), vec!["index"]);
+
+    // A file `skip` naming an entry added by `--entry` is valid.
+    let toml = two_entry_toml(Some(vec!["server"]), &[]);
+    let with_cli_entry = ProjectOverrides {
+        entries: std::iter::once(("server".to_owned(), "src/server/index.ts".to_owned())).collect(),
+        ..ProjectOverrides::default()
+    };
+    let settings = resolve_project_settings(root, Some((proj_path, &toml)), None, None, None, &with_cli_entry).unwrap();
+    assert_eq!(skipped_names(&settings), vec!["server"]);
+
+    // A replaced file list is not applied, so its names are not checked.
+    let replaced = ProjectOverrides { skip: Some(vec!["index".to_owned()]), ..ProjectOverrides::default() };
+    let settings = resolve_project_settings(root, Some((proj_path, &toml)), None, None, None, &replaced).unwrap();
+    assert_eq!(skipped_names(&settings), vec!["index"]);
+}
+
+#[test]
+fn tsconfig_choice_and_enabled_carry_provenance_from_each_layer() {
+    let root = Utf8Path::new("/repo/pkg");
+    let ws_path = Utf8Path::new("/repo/firkin.toml");
+    let proj_path = Utf8Path::new("/repo/pkg/firkin.toml");
+    let ws = DefaultsToml {
+        common: CommonSettingsToml { tsconfig: Some("tsconfig.ws.json".to_owned()), ..CommonSettingsToml::default() },
+        entries: None,
+    };
+    let proj = FirkinToml {
+        common: CommonSettingsToml {
+            tsconfig: Some("tsconfig.build.json".to_owned()),
+            ..CommonSettingsToml::default()
+        },
+        enabled: Some(false),
+        ..FirkinToml::default()
+    };
+    let none = ProjectOverrides::default();
+    let cli = ProjectOverrides {
+        tsconfig: Some("/abs/tsconfig.json".to_owned()),
+        enabled: Some(true),
+        ..ProjectOverrides::default()
+    };
+
+    assert_eq!(configured_tsconfig(&none, None, None), None);
+    assert_eq!(
+        configured_tsconfig(&none, None, Some((ws_path, &ws))),
+        Some(Provenanced::new("tsconfig.ws.json", ValueSource::WorkspaceDefaults(ws_path.to_owned())))
+    );
+    assert_eq!(
+        configured_tsconfig(&none, Some((proj_path, &proj)), Some((ws_path, &ws))),
+        Some(Provenanced::new("tsconfig.build.json", ValueSource::ProjectConfig(proj_path.to_owned())))
+    );
+    assert_eq!(
+        configured_tsconfig(&cli, Some((proj_path, &proj)), Some((ws_path, &ws))),
+        Some(Provenanced::new("/abs/tsconfig.json", ValueSource::CliFlag))
+    );
+    assert_eq!(
+        join_configured_tsconfig(root, "tsconfig.build.json"),
+        Utf8PathBuf::from("/repo/pkg/tsconfig.build.json")
+    );
+    assert_eq!(join_configured_tsconfig(root, "/abs/tsconfig.json"), Utf8PathBuf::from("/abs/tsconfig.json"));
+
+    // Without a loaded tsconfig the path is `None`, labelled by the layer that would have chosen it.
+    let defaults = resolve_project_settings(root, None, None, None, None, &none).unwrap();
+    assert_eq!(defaults.tsconfig_path, Provenanced::new(None, ValueSource::Default));
+    assert_eq!(defaults.enabled, Provenanced::new(true, ValueSource::Default));
+
+    let from_file =
+        resolve_project_settings(root, Some((proj_path, &proj)), Some((ws_path, &ws)), None, None, &none).unwrap();
+    assert_eq!(from_file.tsconfig_path.source, ValueSource::ProjectConfig(proj_path.to_owned()));
+    assert_eq!(from_file.enabled, Provenanced::new(false, ValueSource::ProjectConfig(proj_path.to_owned())));
+
+    let from_cli = resolve_project_settings(root, Some((proj_path, &proj)), None, None, None, &cli).unwrap();
+    assert_eq!(from_cli.tsconfig_path.source, ValueSource::CliFlag);
+    assert_eq!(from_cli.enabled, Provenanced::new(true, ValueSource::CliFlag));
 }

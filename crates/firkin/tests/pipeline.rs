@@ -327,3 +327,26 @@ fn cli_entry_override_adds_entry_and_rejects_escape() {
     let err = session.plan_project(&root, None, None, &bad_cli).unwrap_err();
     assert!(matches!(err, FirkinError::EntryPathEscapesRoot { .. }));
 }
+
+#[test]
+fn unknown_entry_name_in_skip_or_entry_table_is_an_error() {
+    let entries = "[entries]\nindex = \"src/index.ts\"\nhooks = \"src/hooks/index.ts\"\n";
+    for (config, key, name) in [
+        (format!("skip = [\"nope\"]\n\n{entries}"), "skip", "nope"),
+        (format!("{entries}\n[entry.typo]\ndepth = \"shallow\"\n"), "[entry.typo]", "typo"),
+    ] {
+        let (_dir, root) = temp_root();
+        write(&root, "firkin.toml", &config);
+        write(&root, "src/a.ts", "export const A = 1;\n");
+
+        let err = Session::new().plan_project(&root, None, None, &CliOverrides::default()).unwrap_err();
+        assert_eq!(err.code(), "firkin::config::unknown_entry");
+        let toml_path = Utf8PathBuf::from_path_buf(std::fs::canonicalize(root.join("firkin.toml")).unwrap()).unwrap();
+        assert_eq!(
+            err.to_string(),
+            format!("unknown entry `{name}` in `{key}` ({toml_path}); entries are: hooks, index"),
+            "config: {config}"
+        );
+        assert!(!root.join("src/index.ts").exists(), "nothing is planned or written");
+    }
+}

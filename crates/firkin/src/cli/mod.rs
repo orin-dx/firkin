@@ -115,7 +115,7 @@ fn build_overrides(pipeline: &PipelineArgs) -> crate::error::Result<ProjectOverr
         entries,
         fallback_entries: BTreeMap::new(),
         entry: BTreeMap::new(),
-        skip: pipeline.skip.clone(),
+        skip: (!pipeline.skip.is_empty()).then(|| pipeline.skip.clone()),
     })
 }
 

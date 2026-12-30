@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::types::{CyclePolicy, DepthMode, EntriesMode, OverrideSource, SpecifierExtension, TypeFormat};
 
 mod entries;
+mod entry_refs;
 mod firkin_toml;
 mod package_json;
 mod settings;
@@ -17,6 +18,7 @@ pub use self::firkin_toml::{
 pub use self::package_json::{PackageJsonInfo, read_nearest_package_type, read_package_json};
 pub(crate) use self::package_json::{find_nearest_package_json_path, package_json_workspaces_globs};
 pub use self::settings::resolve_project_settings;
+pub(crate) use self::settings::{configured_tsconfig, join_configured_tsconfig};
 
 /// In-memory per-entry scanning override supplied via CLI or programmatic options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,8 +59,8 @@ pub struct ProjectOverrides {
     pub fallback_entries: BTreeMap<String, String>,
     /// Per-entry scanning overrides keyed by entry name.
     pub entry: BTreeMap<String, EntryOverride>,
-    /// Entry names skipped via `--skip` or programmatic `skip`.
-    pub skip: Vec<String>,
+    /// Entry names skipped via `--skip` or programmatic `skip`. When set, replaces the project file's `skip`.
+    pub skip: Option<Vec<String>>,
 }
 
 /// Backwards-compatible alias for [`ProjectOverrides`].

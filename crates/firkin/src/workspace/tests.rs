@@ -37,7 +37,8 @@ fn dummy_project_plan(project_root: &Utf8Path, output_paths: &[Utf8PathBuf]) -> 
         project_root: project_root.to_owned(),
         settings: ProjectSettings {
             project_root: project_root.to_owned(),
-            tsconfig_path: None,
+            tsconfig_path: Provenanced::new(None, ValueSource::Default),
+            enabled: Provenanced::new(true, ValueSource::Default),
             tsconfig_extends: Vec::new(),
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
             strip_internal: Provenanced::new(false, ValueSource::Default),

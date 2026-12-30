@@ -234,18 +234,13 @@ fn render_explain_text(report: &ExplainReport, limit: usize) -> String {
         return out;
     }
 
-    match &report.tsconfig {
-        Some(ts) => {
-            if report.tsconfig_extends.is_empty() {
-                push_line(&mut out, &format!("tsconfig: {ts}"));
-            } else {
-                push_line(&mut out, &format!("tsconfig: {ts} (extends {})", report.tsconfig_extends.join(", ")));
-            }
-        }
-        None => push_line(&mut out, "tsconfig: none"),
-    }
     for s in &report.settings {
-        push_line(&mut out, &format!("{}: {} ({})", s.setting, s.value, s.source));
+        if s.setting == "tsconfig" && !report.tsconfig_extends.is_empty() {
+            let extends = report.tsconfig_extends.join(", ");
+            push_line(&mut out, &format!("{}: {} (extends {extends}) ({})", s.setting, s.value, s.source));
+        } else {
+            push_line(&mut out, &format!("{}: {} ({})", s.setting, s.value, s.source));
+        }
     }
     let entry_desc: Vec<String> = report
         .entries

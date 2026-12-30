@@ -66,6 +66,17 @@ fn every_error_variant_has_code_help_and_exit_classification() {
             "firkin::config::entry_escape",
             true,
         ),
+        (
+            FirkinError::UnknownEntry {
+                key: EntryRefKey::Skip,
+                name: "nope".to_owned(),
+                origin: ValueSource::CliFlag,
+                suggestion: None,
+                known: vec!["index".to_owned()],
+            },
+            "firkin::config::unknown_entry",
+            true,
+        ),
         (FirkinError::Usage { message: "bad usage".to_owned() }, "firkin::usage", true),
         (
             FirkinError::TsconfigLoad { path: Utf8PathBuf::from("tsconfig.json"), reason: "bad".to_owned() },

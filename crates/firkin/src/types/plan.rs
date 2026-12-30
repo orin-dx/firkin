@@ -121,8 +121,8 @@ pub struct EntryPlan {
 pub struct ProjectSettings {
     /// Project root directory (absolute).
     pub project_root: Utf8PathBuf,
-    /// Resolved `tsconfig.json` path, if any.
-    pub tsconfig_path: Option<Utf8PathBuf>,
+    /// Resolved `tsconfig.json` path, if any, and the layer that chose it (`Default` for the nearest one).
+    pub tsconfig_path: Provenanced<Option<Utf8PathBuf>>,
     /// Transitive `extends` paths resolved from tsconfig.
     pub tsconfig_extends: Vec<Utf8PathBuf>,
     /// Output type syntax.
@@ -139,6 +139,8 @@ pub struct ProjectSettings {
     pub exclude: Provenanced<Vec<String>>,
     /// Resolved entries (including skipped entries for peer boundaries).
     pub entries: Provenanced<Vec<ResolvedEntry>>,
+    /// Whether the project generates barrels; `false` skips it with a `project.disabled` diagnostic.
+    pub enabled: Provenanced<bool>,
 }
 
 /// Complete dry plan for one project.
