@@ -117,6 +117,54 @@ Locked in with the owner before M1 implementation:
 - **Minimal-question `firkin init`.** Detect first, prompt only for judgment calls, support `--yes` for non-interactive/agent runs, and write minimal overrides only.
 - **Fast dev oracle.** TypeScript 7.1 (`tsgo`) adopted as the fast dev oracle alongside `tsc`.
 
+## Performance and model review (2026-12-30)
+
+An architecture, performance and security review of `main` at `d52c543`. Every defect below was reproduced with a release build; the fixtures in [09](09-testing.md#new-fixtures) are those repros.
+
+| # | Defect | Repro result | Planned fix |
+| --- | --- | --- | --- |
+| C2 | Cached exports keep entry policy | A shared `Session` gives `export { X, Y }` after `entries` changes; a fresh one gives `export { X }` | [M9.1](10-implementation-plan.md#m9-module-facts-with-binding-identity) |
+| C3 | Watch relevance is by directory | Editing an `export *` target outside the entry directory does not rebuild; `verify` then exits 1. `territory.ts` has the same rule | M9.3, M10.1 |
+| C4 | Peer barrels read from disk | After one `generate`, `verify` exits 1 on a barrel that re-exports a peer barrel; a second `generate` fixes it | M9.3 |
+| C1 | Duplicates judged by path shape | `b.ts` re-exports `a.ts`'s type alias without `type`; the barrel takes it from `b.ts` with a false `export.duplicate` warning. The barrel fails `tsc` only where `b.ts` itself already fails `isolatedModules` | M9.2 |
+| C5 | Unknown entry names ignored | `skip = ["nope"]` and `[entry.typo]` pass with no diagnostic | M8.4 |
+| C12 | Case-only output collision | `src/a/index.ts` and `src/A/index.ts` both report written to one file on APFS; with different settings they rewrite each other on every run | M8.2 |
+| S1 | Stack overflow from repo content | An `export *` chain aborts at 989 files (rayon worker, exit 134); an `extends` chain at 1,793 (main thread). `catch_unwind` cannot contain either, so a dev server dies too | M8.1 |
+| S2 | Writes follow symlinks | `ln -s ../outside p1/src`; `generate --cwd p1` writes `outside/index.ts` | M8.2 |
+| — | `files`-only tsconfig | `files: ["./src/index.ts"]` matches no scanned file (tsc's root set is the same; tsc adds imports, firkin does not follow imports); firkin then overwrites a hand-written re-export barrel with an empty one without `--force` | M8.2 empty-plan guard |
+
+Spec corrections made with this review, and why:
+
+- **Parse cache key (02).** The key included `strip_internal` and the value was policy-filtered, which made the cache a store of results, not facts. Adding fields per policy does not scale and misses the own barrel. The cache now holds facts; policy is a projection ([ADR 0005](../adr/0005-module-facts-with-binding-identity.md)).
+- **Duplicates (02, 04).** The re-export-chain exception compared path shapes, which both hid real duplicates and reported false ones. Binding identity answers the question exactly.
+- **Star semantics (02).** First-wins merging of star sources differed from ECMA-262, where a name from two star sources with different bindings is ambiguous and not exported. The spec now follows ECMA-262, as bundlers do.
+- **Writer (02, 05, 07).** Entry paths were checked lexically only, and collisions only across projects and case-sensitively. Containment and collisions are now checked on canonical paths. An empty plan no longer overwrites a barrel that has exports.
+- **List merging (06).** The spec said lists replace; the code unioned `skip`. The spec was right; it now names `skip` and `omit` so the rule is explicit.
+- **Watch and plugins (05, 07, 08).** Territories were an approximation of what a plan reads. Plans now carry their inputs, and every consumer uses them.
+
+Performance decisions:
+
+**Measured fixes.** A throwaway spike on `d52c543` (`generate --force`, `hyperfine` medians, outside the sandbox, which inflates `open` and `stat`) applied each candidate alone and combined. Barrels and JSON output were byte-identical in every variant.
+
+| Change | `single_10k` | `single_10k_builtins` | es-toolkit |
+| --- | --- | --- | --- |
+| Baseline | 112.8 ms | 415.8 ms | 34.9 ms |
+| No resolver-cache clear on a bare or builtin miss | 0% | −72% | 0% |
+| Lexical path normalization instead of `realpath` | −10% | −7% | −28% |
+| One read per file | −3% | −1% | −1% |
+| Batched cache inserts | +1% | 0% | +2% |
+| No FS-cache clear on a cached tsconfig hit | +5% | 0% | +0.5% |
+| First three combined | −15% | −76% | −28% |
+
+M8.3 takes the first three. Batched inserts are dropped: the cache takes one insert per file and lookups hold only a read lock, so there was no contention to remove. Skipping the FS-cache clear on a tsconfig hit is dropped: with the first change it breaks `persistent_session_invalidates_parse_cache_on_tsconfig_paths_edit_and_new_aliased_target`, because one of the two clears is what lets a new file behind a `paths` alias be found. Capping the thread pool at 4 or 8 never improved wall time on 10,000 files; es-toolkit spends 3x the CPU at the default count for the same wall time, so a cap is a CPU saving, not a speed one, and is not planned.
+
+- **The floor is the kernel.** After the combined fixes, `open` is 59% of CPU, `lstat` from the resolver 12%, `read` 9%; OXC parsing is about 1%, BLAKE3 0.2%. A custom export lexer in the style of `es-module-lexer` would save little and would have to re-implement type-only exports, namespaces and `@internal`. Rejected.
+- **No query engine.** Salsa-style incrementality targets deep dependency chains; firkin has two levels. The early cutoff from *Build Systems à la Carte* (Mokhov, Mitchell, Peyton Jones, 2018) gives the useful part: unchanged facts stop downstream work.
+- **No bounded cache.** A 4,096-entry bound forced 2,675 re-parses on an unchanged second pass over 5,000 files. Pruning entries the last plan did not read bounds growth without losing hits.
+- **No persisted index, for now.** It would let cold CLI runs skip reading unchanged files. `PRINCIPLES.md` rules it out; an opt-in index needs its own ADR and a measured repo that needs it.
+
+Not verified: the NAPI and Vite side of C3 was read in source, not run; the spike's workloads have no `paths` aliases or `node_modules` imports, so the resolver change is measured only for relative and builtin specifiers; syscall counts were not taken (`dtruss` needs root); the 20,000-parenthesis OXC overflow was reproduced once by the reviewer, not rerun; timings were taken on a shared, noisy machine.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

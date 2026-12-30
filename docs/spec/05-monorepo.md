@@ -19,7 +19,7 @@ Reasons carried over from that ADR: a WASM extension duplicates the command surf
 
 Per-project work runs in parallel inside one unified `Session`. All projects share:
 
-- `ParseCache` ([02](02-baseline-behavior.md#parse-cache)), so a shared `types` package parsed for one project is not parsed again for the next;
+- `ParseCache` of policy-free facts ([02](02-baseline-behavior.md#parse-cache)), so a shared `types` package parsed for one project is not parsed again for the next;
 - `ResolverCache`, holding one `oxc_resolver` instance per tsconfig path.
 
 Results are grouped per project and reported in sorted order. One failing project does not stop others. The exit code is 1 if any project is stale or has an error-level diagnostic.
@@ -72,11 +72,11 @@ Distribution for proto users: a TOML plugin pointing at GitHub release assets, a
 Peer-entry exclusion ([02](02-baseline-behavior.md#entries-and-peer-boundaries)) applies inside one project. Across projects:
 
 - A project's scan never enters a nested project's directory (a directory with its own `package.json` and `tsconfig.json`). Skipped with an info line naming it.
-- Two projects never write the same output path. Detected up front before any writes; raises fatal `FirkinError::OutputCollision` (`firkin::workspace::output_collision`) naming the colliding output path and both projects.
+- No two entries write the same file, within a project or across projects. Two outputs collide when their canonical parent directories and case-folded file names match, so `src/a/index.ts` and `src/A/index.ts` collide on case-insensitive file systems. Detected up front before any writes; raises fatal `FirkinError::OutputCollision` (`firkin::workspace::output_collision`) naming the output path and both entries.
 
 ## Watch
 
-`firkin watch` runs the pipeline on file changes under any entry territory, using the `notify` crate with a debounce. It keeps the parse cache for the process lifetime, which is the only stateful mode besides the NAPI addon. No daemon, no persisted index (suite principle: stateless runs).
+`firkin watch` runs the pipeline when a changed path is one of the last plan's inputs ([02](02-baseline-behavior.md#facts-and-policy)), or a new file appears in an input directory, using the `notify` crate with a debounce. It keeps the parse cache for the process lifetime, which is the only stateful mode besides the NAPI addon. No daemon, no persisted index (suite principle: stateless runs).
 
 ## Out of scope
 

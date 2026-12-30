@@ -42,7 +42,7 @@ Candidate files are `.ts`, `.tsx`, `.mts`, and `.cts` files under the entry's so
 
 ## Analyzer
 
-Input is one file path. Output is a list of exports, each `{ name, kind }` with `kind` either `type` or `value`.
+Input is one file path. Output is the file's export facts: for each exported name, its kind (`type` or `value`), whether an `@internal` comment precedes it, and its target (a local declaration, a named re-export, a namespace re-export, or a star re-export). Facts carry no per-entry policy. `@internal` stripping, `omit`, the entry's own barrel and peer barrels are applied afterwards, per entry ([Facts and policy](#facts-and-policy)).
 
 Source of truth is OXC's module record: local exports, indirect exports (`export { a } from`), and star exports. A parse error is an error for that file, with the parser messages joined.
 
@@ -58,13 +58,13 @@ Source of truth is OXC's module record: local exports, indirect exports (`export
 | `export * from "./x"` | Follow transitively when the specifier resolves to a file. Names merge as above |
 | `export type * from "./x"` | Same, and every resulting kind is forced to `type` |
 | `export * as ns from "./x"` | One `value` export named `ns`. Assumed from the module-record model; spike 0.2 confirms how OXC reports it |
-| Star re-export cycle | Cycle guard on the set of visited files. **Changed.** A revisit yields a diagnostic with the cycle path ([04](04-cycles-and-diagnostics.md)) |
+| Star re-export chain or cycle | Walked iteratively with an explicit stack and one memo per run, so each file's star exports are computed once and chain depth is limited only by memory, never by the thread stack. A file met again on the current path is a cycle: diagnostic with the cycle path ([04](04-cycles-and-diagnostics.md)) |
 | Missing target file | Empty export list for that target, plus a diagnostic. **Changed.** The predecessor returned empty without saying why |
 | Bare specifier star re-export (`export * from "pkg"`) | Names cannot be enumerated without a resolver. **Changed.** Warn diagnostic naming the specifier ([04](04-cycles-and-diagnostics.md#silent-drops-to-fix)) |
 
 ### `@internal` stripping
 
-When enabled, an export preceded by a block comment containing `@internal` is omitted.
+The analyzer records, per export, whether a block comment containing `@internal` precedes it. When stripping is enabled for the entry, the policy filter omits those exports and counts them.
 
 - Comments are positional in OXC, not attached to nodes. Find the closest preceding block comment whose end is at or before the statement start.
 - Inspect the source slice between that comment's end and the statement's start. It must contain only whitespace and at most one blank line (newline-safe for LF, CRLF, and indentation). Any non-whitespace token or more than one blank line means the comment is unrelated and the export is kept.
@@ -77,20 +77,35 @@ When enabled, an export preceded by a block comment containing `@internal` is om
 
 A process-lifetime cache (part of the unified `Session`) avoids re-parsing across entries, workspace projects, watch rebuilds and plugin invocations.
 
-- Key: 3-tuple of `(canonical_path, strip_internal, Option<tsconfig_path>)` (both `@internal` stripping and tsconfig `paths` resolution affect the output).
-- Value: the export list and every transitively visited file with its `(mtime, len)` and BLAKE3 content hash computed from the bytes read.
+- Key: `(canonical_path, Option<tsconfig_path>)`. tsconfig `paths` changes how specifiers resolve; nothing else does. Per-entry policy is not part of the key or the value, so one entry's own barrel or `strip_internal` setting can never leak into another entry's result.
+- Value: the file's facts, its resolved export edges, and its `(mtime, len)` and BLAKE3 content hash computed from the bytes read.
+- After each plan, entries for files the plan did not read are dropped, so renames and deletes in a long-lived session do not grow the cache. There is no size bound: an earlier bounded cache forced re-parses of unchanged files ([11](11-research-and-decisions.md#performance-and-model-review-2026-12-30)).
+- When a re-parsed file yields the same facts as before, work downstream of it is skipped (early cutoff).
 - Lookup validates each dependency: if `(mtime, len)` matches, take the fast path; otherwise re-read the file and compare the BLAKE3 hash. Any hash mismatch is a miss, so editing `helpers.ts` invalidates a facade that does `export * from "./helpers"`, while touch-only mtime bumps avoid re-parsing.
 - Recording the BLAKE3 hash from the read buffer closes the predecessor's read-then-stat race (resolves [open question 5](11-research-and-decisions.md#open-questions)).
 - Validation clones a reference-counted entry under a read lock and releases the lock before touching the file system.
 
+### Facts and policy
+
+Each entry's export list is a projection of the facts of the files it scans:
+
+1. Resolve each scanned file's exports to bindings: a local export is bound to its own declaration; a named re-export to the binding it names in the target; a star re-export to every binding the target exports except `default`, with a local export shadowing a star export of the same name (ECMA-262).
+2. A name exported by star from two files with different bindings is ambiguous and is not exported through that star, as in ECMA-262; a `export.duplicate` diagnostic names both files.
+3. Apply the entry's policy, in this order, counting what each step removes: the entry's own barrel, `@internal` when stripping is enabled, `omit`, and the convention excludes.
+4. A re-export of a peer entry's barrel takes that barrel's exports from the peer's plan in the same run, not from the file on disk, so mutually re-exporting barrels converge in one run. Entries are planned in dependency order; a cycle between barrels is `cycle.export-star`.
+
+A binding is identified by the file that declares it and its local name. Two files that export the same binding are not duplicates: the barrel re-exports it once, from the file that declares it when that file is scanned, otherwise from the first file in sorted order. The binding's kind (`type` or `value`) comes from its declaration, so an unannotated `export { T } from "./a"` of a type alias never turns `T` into a value.
+
+The plan records every file, directory and config it read (its inputs). Watch mode, the NAPI addon and the plugins use those inputs to decide whether a change is relevant; none of them keeps its own relevance rule.
+
 ## Generator
 
-Input is the per-file export lists for one entry plus the type format. Output is the barrel text and diagnostics.
+Input is the per-entry export list from [Facts and policy](#facts-and-policy) plus the type format. Output is the barrel text and diagnostics.
 
 1. Sort files by relative path, ascending.
 2. For each file with exports, compute the specifier from the relative path: strip `.ts`, `.tsx`, `.mts`, or `.cts` (or rewrite to `.js`/`.mjs`/`.cjs` under `nodenext`), then strip a trailing `/index` when extensionless (unless the whole path is just `index`). The strip applies in every depth mode.
-3. Dedupe export names across files. The first file in sorted order wins. A later file exporting the same name is dropped.
-4. A duplicate raises a warn diagnostic (`Duplicate export "X" from "<losing>", already exported from "<winning>"`) unless the two paths look like a re-export chain: one path is a prefix directory of the other, or they share a parent and one basename is `index`.
+3. Dedupe by binding: a binding exported by several files is emitted once ([Facts and policy](#facts-and-policy)).
+4. Two different bindings with the same name are a duplicate. The first file in sorted order wins, and a warn diagnostic names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
 5. Emit per type format:
    - `declaration` (default): `export { v1, v2 } from "<path>";` then, when there are types, `export type { t1, t2 } from "<path>";`.
    - `modifier`: one line, `export { v1, type t1 } from "<path>";`.
@@ -104,7 +119,9 @@ Input is the per-file export lists for one entry plus the type format. Output is
 
 - **Safe overwrite guard (Changed).** Before overwriting an existing target file, parse it with OXC. If it contains hand-written non-export statements (anything other than comments, `export` declarations, empty `export {};` markers, and the generated header), refuse to overwrite and return `FirkinError::NonBarrelTarget` unless `--force` is set.
 - Compare LF-normalized existing and new content. Equal means no write and `changed: false`. CRLF versus LF differences must not trigger a rewrite, since a spurious rewrite re-triggers watchers.
-- Create parent directories as needed.
+- **Empty-plan guard.** If the plan for an entry has no exports and the existing target has exports, refuse with `FirkinError::EmptyBarrel` (`firkin::write::empty_barrel`) unless `--force` is set. This usually means the tsconfig file set matched nothing, as with a `files`-only tsconfig, and the error says so.
+- Create missing parent directories, then canonicalize the parent and require it to be inside the canonical project root (the workspace root in workspace mode). A parent that resolves outside, for example through a symlinked `src`, is refused with `firkin::config::entry_escape` before anything is written. This extends the lexical check on entry paths to symlinks.
+- Flush the temp file to disk (`sync_all`) before the rename. New files get mode `0o666` minus the process umask, as `touch` would.
 - **Changed.** Write atomically (temp file in the same directory, then rename), matching `callisto`'s file-write invariant.
 
 ## Verify
@@ -113,7 +130,7 @@ Generates the content without writing, then compares with the file on disk.
 
 Result: `in_sync`, a `diff`, `missing_exports` (expected but absent) and `extra_exports` (present but not expected), plus diagnostics. Diagnostics from the scanner and generator must be included, or a stale result has no stated cause.
 
-**Changed.** The predecessor found existing names by regex over `export { }` blocks. Parse the existing barrel with OXC instead, so aliases, comments and multi-line blocks do not confuse the diff.
+**Changed.** The predecessor found existing names by regex over `export { }` blocks. Parse the existing barrel with OXC instead, so aliases, comments and multi-line blocks do not confuse the diff. The expected names come from the plan's export list, not from parsing the generated text.
 
 ## Entries and peer boundaries
 
@@ -124,7 +141,7 @@ For every other entry (a peer), compare directories by path component, never by 
 | Peer's source dir relative to this entry's | Effect on this entry |
 | --- | --- |
 | Strictly inside it (`src/` versus `src/icons/`) | Add the peer's first path segment to this entry's excluded directories |
-| The same directory (`src/index.ts` and `src/server.ts`) | Add the peer's output path to a list of files dropped during analysis |
+| The same directory (`src/index.ts` and `src/server.ts`) | The peer's output file is not scanned as a module of this entry; a file that re-exports it gets the peer's exports from the peer's plan ([Facts and policy](#facts-and-policy)) |
 | Disjoint, or the peer contains this entry | No effect (the containing peer applies the rule to itself) |
 
 Both lists are sorted and deduped so serialized output is deterministic. A scan also drops the entry's own output file.

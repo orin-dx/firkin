@@ -6,7 +6,7 @@ firkin reports cycles that a barrel creates or takes part in. General import cyc
 
 | Level | Detects | Cost | Status |
 | --- | --- | --- | --- |
-| 1 | `export *` cycle met while following star re-exports | None beyond the existing visited-set | Shipped |
+| 1 | `export *` cycle met while following star re-exports | None beyond the iterative star walk | Shipped |
 | 1b | A file inside a barrel's territory that imports its own barrel or a peer barrel | One resolved import list per file; the module record already holds the imports | Shipped |
 | 2 | Any import cycle in the package | A full module graph over every scanned file | Not built. Point users to `import/no-cycle`. Revisit only on demand |
 
@@ -14,7 +14,7 @@ Level 1b is the barrel cycle people hit in practice: `components/Button.tsx` imp
 
 ## Level 1: export-star cycle
 
-The analyzer guards recursion with a visited set and a call stack (`Vec<Utf8PathBuf>`) threaded through transitive `export *` resolution. On revisit, emit:
+The star walk is iterative: an explicit stack holds the current path and a per-run memo holds each finished file's star exports. A file met again while it is still on the stack is a cycle. Emit:
 
 ```
 [warn] src/hooks/index.ts: export * cycle: src/hooks/index.ts -> src/utils/index.ts -> src/hooks/index.ts
@@ -47,7 +47,8 @@ The predecessor lost information in places the source spec shows. Each is surfac
 | `export * from "pkg"` (bare specifier) | Names omitted; no diagnostic | warn `star.unresolved`: names from `pkg` cannot be listed. Lists the specifier |
 | `export * from "./missing"` | Empty list | warn `star.missing-target` with the specifier and the resolved path tried |
 | Star re-export cycle | Empty list | `cycle.export-star` (above) |
-| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields |
+| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields when the two files export different bindings. The same binding reached through two files is not a duplicate |
+| `skip` name or `[entry.<name>]` table that names no entry | Ignored | error `firkin::config::unknown_entry` naming the name and the closest entry |
 | Skipped files (defaults, patterns, tsconfig) | Not counted | `explain` reports counts per reason; `generate` prints the total skipped count |
 | Invalid exclude pattern | Warn | warn `scan.invalid-pattern` |
 
@@ -58,7 +59,7 @@ Diagnostic { level, code, message, file?, fields? }
 ```
 
 - `level`: `error`, `warn`, `info`.
-- `code`: stable, dotted, lowercase (`cycle.export-star`, `star.unresolved`, `scan.invalid-pattern`, `derived.specifier-extension`). Codes are permanent after 1.0, so add few and broad ones.
+- `code`: stable, dotted, lowercase (`cycle.export-star`, `star.unresolved`, `scan.invalid-pattern`, `derived.specifier-extension`). Codes are permanent after 1.0, so add few and broad ones. In Rust the code is a `DiagnosticCode` enum, so a typo does not compile; the wire form is the dotted string.
 - `message`: one sentence naming the cause and the fix.
 - `fields`: a small ordered map (`BTreeMap`) of structured values, for agents and JSON output.
 
@@ -78,7 +79,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
 | `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
 | `entries.unmapped` | `warn` | A `package.json` `exports` key could not be mapped unambiguously to a source file under `entries = "package-json"` |
-| `export.duplicate` | `warn` | Two scanned files export the same symbol name outside a re-export chain |
+| `export.duplicate` | `warn` | Two scanned files export different bindings under the same name |
 | `export.specifier-collision` | `warn` | Two source files resolve to the same generated module specifier |
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |

@@ -11,7 +11,7 @@ Design rule from the suite: commands are workflows, not library calls. An agent 
 | `firkin generate [--check]` (default) | Regenerate barrels, write what changed, report diagnostics (`--check` aliases `verify`) |
 | `firkin verify` | Same pipeline, writes nothing, exits 1 if any barrel is stale |
 | `firkin explain [PATH]` | Why a file is in or out of a barrel, which tsconfig and settings applied (`depth`, `exclude`, provenance), and any file diagnostics |
-| `firkin watch [--debounce-ms <ms>]` | Regenerate on change under entry territories (default debounce `75` ms) |
+| `firkin watch [--debounce-ms <ms>]` | Regenerate when a changed path is an input of the last plan (default debounce `75` ms) |
 | `firkin init [--yes]` | Detect project layout first, confirm only judgment calls interactively (`--yes` skips prompts), and write minimal `firkin.toml` overrides only |
 | `firkin schema` | Print the JSON Schema for `firkin.toml` |
 
@@ -44,7 +44,7 @@ Every command takes the common flags below. `frk` is the same binary under a sho
 
 Unknown flags are errors. A typo such as `--tyype-format` must not be accepted.
 
-`--entries <json>` from the predecessor's npm CLI is dropped in favor of repeatable `--entry`. Entry paths must stay inside `--cwd`; a path that escapes it is a usage error.
+`--entries <json>` from the predecessor's npm CLI is dropped in favor of repeatable `--entry`. Entry paths must stay inside `--cwd`; a path that escapes it, lexically or through a symlinked directory, is a usage error.
 
 ## Exit codes
 

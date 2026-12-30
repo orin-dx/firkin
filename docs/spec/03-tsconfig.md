@@ -36,6 +36,7 @@ TypeScript's rules, which firkin must match:
 - `include` and `exclude` in an extending config replace the base's. They do not merge.
 - Relative paths in an inherited `include`, `exclude` or `files` resolve against the config file that declares them, not the extending config.
 - `extends` may be an array (TypeScript 5.0). Later entries override earlier ones.
+- An `extends` chain deeper than 64 configs is an error (`firkin::tsconfig::extends_depth`) naming the chain's first config. Real chains are a handful deep; the limit stops a crafted chain from exhausting the stack (a 1,793-deep chain aborted the process before the limit existed).
 - `${configDir}` in paths resolves to the directory of the extending config (TypeScript 5.5).
 - A path with no wildcard that names a directory includes every supported file under it.
 - `exclude` filters only what `include` matched. A file named in `files` stays.

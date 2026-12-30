@@ -1,6 +1,6 @@
 # 10. Implementation plan
 
-Order of work, milestone status, and acceptance criteria. Milestones M0 through M7 are implemented for v0.1; items explicitly deferred past v0.1 (`follow = "workspace"` and `firkin.toml` `extends`) are marked below.
+Order of work, milestone status, and acceptance criteria. Milestones M0 through M7 are implemented for v0.1; items explicitly deferred past v0.1 (`follow = "workspace"` and `firkin.toml` `extends`) are marked below. M8 through M10 come from the performance and model review of 2026-12-30 ([11](11-research-and-decisions.md#performance-and-model-review-2026-12-30)).
 
 ## Milestone summary
 
@@ -14,6 +14,9 @@ Order of work, milestone status, and acceptance criteria. Milestones M0 through 
 | M5 | Callisto release wiring, 4-target native archives + platform npm packages (`packages/firkin/npm/*`), proto plugin, release verification | Done |
 | M6 | Monorepo discovery (`.moon/workspace.yml`, `pnpm-workspace.yaml`, `package.json#workspaces`), shared `Session`, `--workspace`, collision check, `entries = "package-json"` | Done (`follow = "workspace"` deferred past v0.1) |
 | M7 | `firkin watch`, `firkin init`, mutation testing pass, real bundler E2E, tarball install verification | Done (`firkin.toml` `extends` deferred past v0.1) |
+| M8 | Module split; crash, write containment and config fixes; I/O and resolver speed | Planned |
+| M9 | Module facts with binding identity ([ADR 0005](../adr/0005-module-facts-with-binding-identity.md), Proposed) | Planned |
+| M10 | Async NAPI and input-driven plugins; typed diagnostic codes and a narrow public API; supply chain | Planned |
 
 ## Rules for every lane
 
@@ -21,7 +24,7 @@ Order of work, milestone status, and acceptance criteria. Milestones M0 through 
 - Edit only the files your lane owns. If another file must change, stop and say which and why.
 - One `cargo` command at a time per checkout; parallel cargo processes serialize on the `target/` lock. Use your own `CARGO_TARGET_DIR` when lanes share a machine.
 - A milestone is done when its acceptance list passes and `just ci` passes. Report what was not verified.
-- Modules are declared in `lib.rs` when implemented, and a dependency is added to a crate only when code uses it.
+- Modules are declared in `lib.rs` when implemented, and a dependency is added to a crate only when code uses it. A module is `pub` only when it is part of the consumer API.
 
 ## Milestone 0: scaffold and spikes (Done)
 
@@ -129,6 +132,53 @@ Acceptance: a 3-project fixture runs in one process with a shared cache (observa
 
 `firkin watch`, `firkin init`, `exclude_regex` dropped in favor of globs, `tsc` CI oracle, real Vite/Rolldown E2E and clean tarball install tests, and mutation testing pass. SemVer API check activates after the first published release.
 
+## How M8 to M10 run
+
+Agents run every item; no step waits on a person except the ones listed under "Owner actions". Each item is one pull request from one agent, briefed with the template below.
+
+- **Bugs start with a failing test** (`/wisp:fix`): the repro from [11](11-research-and-decisions.md#performance-and-model-review-2026-12-30) becomes a test that fails on `main`, then the fix.
+- **Gates are mechanical:** `just ci` green locally by exit code before the push, CI green on the PR, Entire findings fixed or dismissed with a reason. A changeset when users see the change.
+- **Speed claims need numbers:** `hyperfine` medians before and after on the workloads in [09](09-testing.md#benchmarks), recorded in `docs/benchmarks.md`. Barrels stay byte-identical on those workloads unless the item says otherwise.
+- **Model work also runs** `cargo mutants` on the changed modules and the corpus (`just corpus`); a corpus barrel that changes is explained in the PR.
+- **Docs move with the code.** The spec already describes the target. Each item updates the docs that describe today's code (listed per item), so `README.md`, `ARCHITECTURE.md` and rustdoc never run ahead of the code or lag behind it.
+- **Parallel lanes own disjoint files.** After M8.0 each module is split, so lanes rarely touch the same file. A lane that must edit another lane's file says so in its PR.
+
+Owner actions: confirm ADR 0005 (building to it does not wait; the PRs say it is Proposed), approve PR gates, add the npm trusted publisher (M10.3).
+
+## M8: correctness, containment and speed
+
+M8.0 lands first; M8.1 to M8.4 then run in parallel.
+
+| Item | Owns | Build | Done when |
+| --- | --- | --- | --- |
+| M8.0 Module split | `crates/firkin/src/{analyzer,config,tsconfig,output,file_io}/`, `.clippy.toml`, `justfile`, `AGENTS.md` | Move code into submodules by responsibility, for example `analyzer/{parse,facts,classify,resolve,graph,cache}.rs`, `config/{toml,package_json,settings,entries}.rs`, `tsconfig/{load,file_set,specifier}.rs`, `output/{text,json,toon}.rs`, `file_io/{read,write}.rs`, each with its own `tests.rs`. Pure move: no behavior change, `pub(crate)` everywhere but `lib.rs`'s existing exports. `too-many-lines-threshold` 150 to 100; a `just lint` check fails on a non-test `.rs` file over 600 lines | All tests and snapshots pass unchanged; no non-test file over 600 lines; `AGENTS.md` states both limits |
+| M8.1 Star walk and `extends` depth | `analyzer/graph.rs`, `tsconfig/load.rs`, `session/` (thread stack only) | Iterative star walk with an explicit stack and a per-run memo; child parses go through the cache. `extends` deeper than 64 is `firkin::tsconfig::extends_depth`. Planning runs on threads with an 8 MiB stack, so a pathological OXC parse (about 20,000 nested parentheses) also cannot abort | Fixtures `star-chain-deep`, `tsconfig-extends-too-deep`; invariant 20; `star_chain_500` bench before and after. Docs: `ARCHITECTURE.md` analyzer and tsconfig rows |
+| M8.2 Write containment | `file_io/write.rs`, `workspace/`, `config/entries.rs` | Canonical parent under the canonical root, else `firkin::config::entry_escape`; collisions by canonical parent and case-folded name, within and across projects; empty-plan guard `firkin::write::empty_barrel`; `sync_all` before rename; umask-respecting mode | Fixtures `symlinked-src`, `case-collision`, `files-only-tsconfig`. Docs: `ARCHITECTURE.md` write and collision lines, `workspace/mod.rs` rustdoc |
+| M8.3 Resolver and I/O | `analyzer/resolve.rs`, `file_io/read.rs` | Do not clear the resolver cache when a bare or builtin specifier misses; keep the clear on a relative or alias miss, and on a cached tsconfig hit, because together they are what makes a new file behind a `paths` alias visible. Normalize resolved paths lexically (the resolver already returns symlink-resolved paths) instead of calling `realpath`. Read each file with one read into a buffer sized from the metadata already taken. Spike on `d52c543`: `single_10k` 112.8 to 95.2 ms, `single_10k_builtins` 415.8 to 99.1 ms, es-toolkit 34.9 to 24.5 ms, output byte-identical | The same three medians recorded before and after; barrels byte-identical on those workloads and the corpus; `persistent_session_invalidates_parse_cache_on_tsconfig_paths_edit_and_new_aliased_target` still passes. Docs: `docs/benchmarks.md`, `README.md` performance table, `ARCHITECTURE.md` resolver row |
+| M8.4 Config honesty | `config/` (except `entries.rs` validation of output paths) | `firkin::config::unknown_entry` for a `skip` name or `[entry.<name>]` table that names no entry; lists replace (`skip` stops unioning); provenance for the tsconfig path and `enabled` in `explain` | Fixture `unknown-entry-name`; config unit tests for list replacement and provenance. Docs: `ARCHITECTURE.md` list rule, `docs/guide.md` config section |
+
+## M9: module facts with binding identity
+
+Builds [ADR 0005](../adr/0005-module-facts-with-binding-identity.md). Items run in order; each leaves `main` releasable.
+
+| Item | Build | Done when |
+| --- | --- | --- |
+| M9.1 Facts and policy | Cache policy-free facts keyed by `(path, tsconfig)`; apply own barrel, `@internal`, `omit` and convention excludes as a counted filter; prune entries the last plan did not read; early cutoff when re-parsed facts are unchanged | Invariant 17 (session equivalence) as a `proptest`; the C2 repro as a pipeline test and a NAPI test; churn test shows no growth after renames |
+| M9.2 Bindings | Resolve exports to `(declaring file, local name)` with ECMA-262 star semantics; dedupe by binding; drop the path-shape duplicate heuristic | Fixture `type-reexport-identity` with the `tsc` oracle under `isolatedModules`; corpus duplicates explained; `#21` rebased to use binding equality instead of its origin pass |
+| M9.3 Inputs, peers, verify | `EntryPlan.inputs`; watch decides relevance from inputs; peer barrels from their plans, entries planned in dependency order; verify compares planned names instead of parsing generated text | Invariants 18 and 19; fixture `peer-barrels-converge`; the C3 repro as a watch test. Docs: `ARCHITECTURE.md` pipeline diagram, cache, plan and watch sections; spec 02 needs no change |
+
+## M10: integrations and hygiene
+
+Runs in parallel after M9.3.
+
+| Item | Owns | Build | Done when |
+| --- | --- | --- | --- |
+| M10.1 NAPI and plugins | `crates/firkin-napi/`, `packages/firkin/src/` | `generateAsync` on the libuv pool with panic containment; results carry `inputs`; targets through the CLI's resolution function; plugins use inputs and coalesce runs; delete `territory.ts` | Plugin tests for input relevance and coalescing (a burst of 500 events runs at most two generates); `just test-napi` and the Vite and Rolldown E2E green. Docs: `packages/firkin/README.md`, `ARCHITECTURE.md` plugin section |
+| M10.2 API hygiene | `types/`, `report/`, `lib.rs`, every diagnostic call site | `DiagnosticCode` enum with the dotted wire form; `lib.rs` exports only the consumer API, the rest `pub(crate)` | Wire output unchanged (snapshot); a test that every code in [04](04-cycles-and-diagnostics.md#implemented-diagnostic-catalog) round-trips; minor-bump changeset naming the narrowed API |
+| M10.3 Supply chain | `.github/workflows/` | Build attestations for the `.node` addons as well as the CLI archives; npm trusted publishing instead of `NPM_TOKEN`; a dependency audit job for the JS lockfile | Release dry run passes; `NPM_TOKEN` removed from the workflow after the owner adds the trusted publisher |
+
+Not planned, revisit on evidence: a test-time import rewrite for Vitest (unblocked by M9.2), a `sideEffects: false` hint, bulk directory stats (`getattrlistbulk`, `statx`) if the M8.3 profile shows `stat` on top, bounding concurrent `open` calls (kernel `open` is 59% of CPU after M8.3, which looks like name-cache contention at 18 threads), and an opt-in persisted index (own ADR; `PRINCIPLES.md` rules it out today).
+
 ## Brief template for a sister agent
 
 ```
@@ -147,4 +197,5 @@ Report: branch, head SHA, what passed (exit codes), "Not verified:" list. At mos
 M0 -> M1 -> M2 -> M3
         \-> M4 -> M5
 M2 + M4 -> M6 -> M7
+M7 -> M8.0 -> {M8.1, M8.2, M8.3, M8.4} -> M9.1 -> M9.2 -> M9.3 -> {M10.1, M10.2, M10.3}
 ```
