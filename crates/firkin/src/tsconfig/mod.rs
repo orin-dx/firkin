@@ -20,9 +20,6 @@ use crate::types::{Diagnostic, DiagnosticLevel, ResolvedExtension};
 
 const CONFIG_DIR_VAR: &str = "${configDir}";
 
-const KNOWN_TS_JS_EXTENSIONS: &[&str] =
-    &[".d.ts", ".d.mts", ".d.cts", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
-
 /// Resolved TypeScript configuration and compiled file-set matchers for a project.
 #[derive(Debug, Clone)]
 pub struct LoadedTsconfig {
@@ -858,11 +855,11 @@ fn expand_tsconfig_pattern(entry: &Utf8Path, usage: PatternUsage, base_dir: &Utf
     let mut patterns = vec![escaped.clone()];
 
     // tsc reads an include entry as a directory only when its final segment has no `.`, `*` or `?`, so `src/*`
-    // matches direct children only. An exclude entry also excludes everything beneath whatever it matches,
-    // covering literal directories, `packages/*` and `**/.generated`.
+    // matches direct children only. An exclude entry also excludes everything beneath whatever it matches, even a
+    // directory named like a file (`src/foo.ts/`), covering literal directories, `packages/*` and `**/.generated`.
     let implies_directory = match usage {
         PatternUsage::Include => !last_segment.contains(['.', '*', '?']),
-        PatternUsage::Exclude => last_segment != "**" && !has_known_ts_js_extension(last_segment),
+        PatternUsage::Exclude => last_segment != "**",
     };
     if !last_segment.is_empty() && implies_directory {
         patterns.push(format!("{escaped}/**"));
@@ -888,11 +885,6 @@ fn escape_tsconfig_entry(trimmed: &str, base_dir: &Utf8Path) -> String {
         };
     }
     escape_non_ts_glob_meta(trimmed)
-}
-
-fn has_known_ts_js_extension(segment: &str) -> bool {
-    let lower = segment.to_ascii_lowercase();
-    KNOWN_TS_JS_EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
 }
 
 /// Escapes all `globset` metacharacters (`\`, `*`, `?`, `[`, `]`, `{`, `}`) so a literal path prefix matches verbatim.

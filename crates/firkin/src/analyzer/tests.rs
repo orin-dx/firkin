@@ -1174,3 +1174,204 @@ fn parse_cache_keeps_every_file_across_unchanged_passes() {
     drop(analyze_files(&files, &ctx));
     assert_eq!(cache.stats(), (FILES, FILES));
 }
+
+#[test]
+fn strip_internal_applies_to_every_local_declaration_kind_reexported_by_name() {
+    let dir = FixtureDir::new();
+    let file = dir.write(
+        "src/locals.ts",
+        r"
+/** @internal */
+function secretFn() {}
+function publicFn() {}
+
+/** @internal */
+function secretOverload(x: string): string;
+/** @internal */
+function secretOverload(x: number): number;
+function secretOverload(x: unknown) { return x; }
+
+/** @internal */
+function mixedOverload(x: string): string;
+function mixedOverload(x: number): number;
+function mixedOverload(x: unknown) { return x; }
+
+/** @internal */
+class SecretClass {}
+class PublicClass {}
+/** @internal */
+enum SecretEnum { A }
+enum PublicEnum { A }
+/** @internal */
+interface SecretIface {}
+interface PublicIface {}
+/** @internal */
+namespace SecretNs { export const v = 1; }
+namespace PublicNs { export const v = 1; }
+
+/** @internal */
+interface Merged {}
+const Merged = 1;
+
+export {
+    secretFn, publicFn, secretOverload, mixedOverload, SecretClass, PublicClass, SecretEnum, PublicEnum, SecretNs,
+    PublicNs, Merged,
+};
+export type { SecretIface, PublicIface };
+export function plainExported() {}
+",
+    );
+
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext { strip_internal: true, ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(&[file], &ctx);
+
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(
+        out.files[0].exports,
+        vec![
+            export("Merged", ExportKind::Value),
+            export("PublicClass", ExportKind::Value),
+            export("PublicEnum", ExportKind::Value),
+            export("PublicIface", ExportKind::Type),
+            export("PublicNs", ExportKind::Value),
+            export("mixedOverload", ExportKind::Value),
+            export("plainExported", ExportKind::Value),
+            export("publicFn", ExportKind::Value),
+        ]
+    );
+}
+
+#[test]
+fn strip_internal_ignores_empty_block_comment_before_export() {
+    let dir = FixtureDir::new();
+    let file = dir.write("src/empty_comment.ts", "/**/\nexport const kept = 1;\n");
+
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext { strip_internal: true, ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(&[file], &ctx);
+
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(out.files[0].exports, vec![export("kept", ExportKind::Value)]);
+}
+
+#[test]
+fn classifies_locally_declared_namespaces_exported_by_name() {
+    let dir = FixtureDir::new();
+    let file = dir.write(
+        "src/local_ns.ts",
+        r"
+namespace AliasOnly { type A = string; interface B {} }
+namespace StraySemicolon { type F = string; ; }
+namespace NestedOnly { namespace Inner { type C = number; } }
+namespace TypeReexport { type D = string; export type { D }; }
+namespace EmptyExport { export {}; }
+namespace Runtime { export const x = 1; }
+namespace MergedLocal { type E = string; }
+const MergedLocal = 1;
+const plainValue = 2;
+export { AliasOnly, NestedOnly, TypeReexport, EmptyExport, Runtime, MergedLocal, StraySemicolon, plainValue };
+",
+    );
+
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    let out = analyze_files(&[file], &ctx);
+
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(
+        out.files[0].exports,
+        vec![
+            export("AliasOnly", ExportKind::Type),
+            export("EmptyExport", ExportKind::Type),
+            export("MergedLocal", ExportKind::Value),
+            export("NestedOnly", ExportKind::Type),
+            export("Runtime", ExportKind::Value),
+            export("StraySemicolon", ExportKind::Value),
+            export("TypeReexport", ExportKind::Type),
+            export("plainValue", ExportKind::Value),
+        ]
+    );
+}
+
+#[test]
+fn reports_export_star_cycle_when_only_one_member_is_analyzed() {
+    let dir = FixtureDir::new();
+    let hooks = dir.write("src/hooks/index.ts", "export * from \"../utils\";\nexport const useHook = 1;\n");
+    drop(dir.write("src/utils/index.ts", "export * from \"../hooks\";\nexport const utilFn = 2;\n"));
+
+    let cache = ParseCache::new();
+    let out = analyze_files(&[hooks], &default_ctx(&cache, &dir.root));
+
+    let cycles: Vec<_> = out.diagnostics.iter().map(|d| (d.code.as_str(), d.fields["chain"].as_str())).collect();
+    assert_eq!(cycles, vec![("cycle.export-star", "src/hooks/index.ts -> src/utils/index.ts -> src/hooks/index.ts")]);
+}
+
+#[test]
+fn star_reexports_without_resolver_map_js_family_extensions_and_dot_specifier() {
+    let dir = FixtureDir::new();
+    drop(dir.write("src/view.tsx", "export const View = 1;\n"));
+    drop(dir.write("src/esm.mts", "export const Esm = 1;\n"));
+    drop(dir.write("src/cjs.cts", "export const Cjs = 1;\n"));
+    drop(dir.write("src/sub/index.ts", "export const SubIndex = 1;\n"));
+    let facade = dir.write(
+        "src/facade.ts",
+        "export * from \"./view.jsx\";\nexport * from \"./esm.mjs\";\nexport * from \"./cjs.cjs\";\n",
+    );
+    let sub_facade = dir.write("src/sub/facade.ts", "export * from \".\";\n");
+
+    let cache = ParseCache::new();
+    let out = analyze_files(&[facade, sub_facade], &default_ctx(&cache, &dir.root));
+
+    assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
+    assert_eq!(
+        out.files.iter().map(|f| f.exports.clone()).collect::<Vec<_>>(),
+        vec![
+            vec![export("Cjs", ExportKind::Value), export("Esm", ExportKind::Value), export("View", ExportKind::Value)],
+            vec![export("SubIndex", ExportKind::Value)],
+        ]
+    );
+}
+
+#[test]
+fn inline_type_reexport_of_own_barrel_reports_info() {
+    let dir = FixtureDir::new();
+    let own = dir.root.join("src/index.ts");
+    drop(dir.write("src/index.ts", "export type Theme = string;\n"));
+    let user = dir.write("src/theme.ts", "export { type Theme } from \"./index\";\n");
+
+    let barrel_targets = vec![own.clone()];
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext {
+        cycle_policy: CyclePolicy::Error,
+        own_barrel: Some(&own),
+        barrel_targets: &barrel_targets,
+        ..default_ctx(&cache, &dir.root)
+    };
+
+    let out = analyze_files(&[user], &ctx);
+    let levels: Vec<_> = out.diagnostics.iter().map(|d| (d.code.as_str(), d.level)).collect();
+    assert_eq!(levels, vec![("cycle.barrel-self-import", DiagnosticLevel::Info)]);
+}
+
+#[test]
+fn parse_cache_invalidates_when_shadowing_file_is_created_beside_a_directory_index_in_another_dir() {
+    let dir = FixtureDir::new();
+    drop(dir.write("src/helpers/index.ts", "export const FromDir = 1;\n"));
+    let facade = dir.write("src/features/facade.ts", "export * from \"../helpers\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+    let first = analyze_files(std::slice::from_ref(&facade), &ctx);
+    assert_eq!(first.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+
+    // `src/helpers.ts` lands in `src/`, which is neither the facade's directory nor the target's directory.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    drop(dir.write("src/helpers.ts", "export const FromShadowFile = 2;\n"));
+    resolver.clear_cache();
+
+    let second = analyze_files(&[facade], &ctx);
+    assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+}

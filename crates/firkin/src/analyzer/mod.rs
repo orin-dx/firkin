@@ -1126,8 +1126,8 @@ fn is_uninstantiated_namespace(ns: &TSNamespaceDeclaration<'_>) -> bool {
 
 fn is_non_instantiated_namespace_stmt(stmt: &Statement<'_>) -> bool {
     match stmt {
-        Statement::EmptyStatement(_)
-        | Statement::TSTypeAliasDeclaration(_)
+        // tsc instantiates a namespace for any statement it does not list, a stray `;` included.
+        Statement::TSTypeAliasDeclaration(_)
         | Statement::TSInterfaceDeclaration(_)
         | Statement::TSExternalModuleDeclaration(_)
         | Statement::TSGlobalDeclaration(_) => true,
