@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": patch
+"cargo/orin-firkin": patch
 ---
 
 **Deep `export *` chains, deep `extends` chains and deeply nested sources no longer crash `firkin`:** repository content can no longer abort the CLI, `watch`, the Node addon or a dev server with a stack overflow.
