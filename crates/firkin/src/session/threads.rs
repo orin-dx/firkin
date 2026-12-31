@@ -14,8 +14,12 @@ const PLANNING_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 static PLANNING_POOL: OnceLock<ThreadPool> = OnceLock::new();
 
-/// Runs `op` on a planning thread. Nested calls, and the parallel iterators `op` starts, stay on the same pool.
+/// Runs `op` on a planning thread, unless the caller already runs on a `rayon` pool: then `op` runs in place, so a
+/// caller that sized its own pool keeps that thread count, and owns that pool's stack size.
 pub(super) fn on_planning_threads<R: Send>(op: impl FnOnce() -> R + Send) -> Result<R> {
+    if rayon::current_thread_index().is_some() {
+        return Ok(op());
+    }
     Ok(planning_pool()?.install(op))
 }
 
@@ -31,3 +35,6 @@ fn planning_pool() -> Result<&'static ThreadPool> {
     // Another thread may have built one first; its pool is kept and this one is dropped.
     Ok(PLANNING_POOL.get_or_init(|| built))
 }
+
+#[cfg(test)]
+mod tests;
