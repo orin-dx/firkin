@@ -84,7 +84,7 @@ pub(super) fn resolve_barrel_target(
     None
 }
 
-fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
+pub(super) fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
     for candidate in relative_candidate_paths(from_file, specifier) {
         if candidate.is_file() {
             return Some(normalize_path(&candidate));
@@ -146,7 +146,7 @@ fn relative_candidate_paths(from_file: &Utf8Path, specifier: &str) -> Vec<Utf8Pa
     candidates
 }
 
-fn is_relative_specifier(specifier: &str) -> bool {
+pub(super) fn is_relative_specifier(specifier: &str) -> bool {
     specifier == "."
         || specifier == ".."
         || specifier.starts_with("./")
@@ -159,7 +159,7 @@ fn strip_query_fragment(specifier: &str) -> &str {
     without_query.split_once('#').map_or(without_query, |(head, _)| head)
 }
 
-fn is_in_node_modules(path: &Utf8Path, norm_root: &Utf8Path) -> bool {
+pub(super) fn is_in_node_modules(path: &Utf8Path, norm_root: &Utf8Path) -> bool {
     let inspect = path.strip_prefix(norm_root).unwrap_or(path);
     inspect.components().any(|comp| matches!(comp, Utf8Component::Normal("node_modules")))
 }

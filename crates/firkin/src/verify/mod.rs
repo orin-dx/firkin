@@ -27,7 +27,7 @@ const MAX_LCS_CELLS: usize = 250_000;
 ///     expected,
 ///     &["Button".to_owned()],
 ///     Some("export { Button } from \"./button\";\r\n"),
-///     Some(&[ExportItem { name: "Button".to_owned(), kind: ExportKind::Value }]),
+///     Some(&[ExportItem { name: "Button".to_owned(), kind: ExportKind::Value, origin: None }]),
 ///     Vec::new(),
 /// );
 /// assert!(result.in_sync);

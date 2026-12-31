@@ -6,7 +6,9 @@ use super::Session;
 use crate::analyzer::inspect_barrel_source;
 use crate::error::{FirkinError, Result};
 use crate::file_io;
-use crate::types::{Diagnostic, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, ProjectPlan};
+use crate::types::{
+    Diagnostic, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, OmitReason, ProjectPlan,
+};
 use crate::verify::verify_entry;
 
 /// Aggregates excluded file counts across all entries in a [`ProjectPlan`].
@@ -15,6 +17,17 @@ pub fn aggregate_excluded_counts(plan: &ProjectPlan) -> BTreeMap<ExcludeReason, 
     for entry in &plan.entries {
         for (reason, count) in &entry.excluded_counts {
             *totals.entry(reason.clone()).or_insert(0) += *count;
+        }
+    }
+    totals
+}
+
+/// Aggregates counts of exports left out of barrels across all entries in a [`ProjectPlan`].
+pub fn aggregate_omitted_exports(plan: &ProjectPlan) -> BTreeMap<OmitReason, usize> {
+    let mut totals = BTreeMap::new();
+    for entry in &plan.entries {
+        for (reason, count) in &entry.omitted_exports {
+            *totals.entry(*reason).or_insert(0) += *count;
         }
     }
     totals
@@ -65,6 +78,7 @@ impl Session {
                 content: entry.content.clone(),
                 changed: needs_write,
                 export_count: entry.export_count,
+                omitted_exports: entry.omitted_exports.clone(),
                 excluded_counts: entry.excluded_counts.clone(),
                 diagnostics: entry.diagnostics.clone(),
             });

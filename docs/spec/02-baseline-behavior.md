@@ -24,6 +24,7 @@ Candidate files are `.ts`, `.tsx`, `.mts`, and `.cts` files under the entry's so
 | --- | --- |
 | Default exclude patterns | File names matching `\.test\.`, `\.stories\.`, `\.spec\.`, `\.d\.ts$`, `\.d\.mts$`, or `\.d\.cts$` are excluded. Matching is on the file name, not the path |
 | User exclude patterns | Added to the defaults. An invalid pattern is reported as a warn diagnostic and ignored. Never dropped silently |
+| Convention-internal paths | **Changed.** The built-in `exclude` default is `["**/internal/**", "**/_*", "**/_*/**"]`: files under an `internal/` directory and `_`-prefixed files or directories. Counted under `internal/ or _-prefixed path`. Any `exclude` setting replaces it; `exclude = []` keeps those files ([ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)) |
 | Default deny directories | `node_modules`, `.git`, `.svn`, `.hg`, `dist`, `build`, `out`, `target`, `.cache`, `.turbo`, `.moon`, `.next`, `.nuxt`, `.vite`, `coverage`. Not configurable. The scan root itself is exempt, so an entry can point inside `node_modules` on purpose |
 | Entry-level `exclude_dirs` | A directory-name component match at any depth. See [known gap](11-research-and-decisions.md#carried-over-known-gaps) 5 |
 | Non-UTF-8 paths | Skipped with a warn diagnostic |
@@ -42,7 +43,7 @@ Candidate files are `.ts`, `.tsx`, `.mts`, and `.cts` files under the entry's so
 
 ## Analyzer
 
-Input is one file path. Output is the file's export facts: for each exported name, its kind (`type` or `value`), whether an `@internal` comment precedes it, and its target (a local declaration, a named re-export, a namespace re-export, or a star re-export). Facts carry no per-entry policy. `@internal` stripping, `omit`, the entry's own barrel and peer barrels are applied afterwards, per entry ([Facts and policy](#facts-and-policy)).
+Input is one file path. Output is the file's export facts: for each exported name, its kind (`type` or `value`), whether an `@internal` comment precedes it, and its target (a local declaration, a named re-export, a namespace re-export, or a star re-export). Each export's `origin` is the declaring file and local name, followed through named re-exports, `import`-then-`export`, and `export *` within the analyzed files; it is absent when the binding comes from a bare package specifier or a file outside the entry. Facts carry no per-entry policy. `@internal` stripping, `omit`, the entry's own barrel and peer barrels are applied afterwards, per entry ([Facts and policy](#facts-and-policy)).
 
 Source of truth is OXC's module record: local exports, indirect exports (`export { a } from`), and star exports. A parse error is an error for that file, with the parser messages joined.
 
@@ -54,7 +55,7 @@ Source of truth is OXC's module record: local exports, indirect exports (`export
 | Function overloads | One `value` export |
 | Destructured exports (`export const { a, b: c } = obj`) | One export per bound name |
 | `export { A as B } from "./x"` | Exported name is `B` |
-| Default export | Name `default`. Star re-exports never pass `default` through (ECMA-262) |
+| Default export | Name `default`. Star re-exports never pass `default` through (ECMA-262). **Changed.** The generator never lifts a member file's `default` into a barrel; it is counted as left out |
 | `export * from "./x"` | Follow transitively when the specifier resolves to a file. Names merge as above |
 | `export type * from "./x"` | Same, and every resulting kind is forced to `type` |
 | `export * as ns from "./x"` | One `value` export named `ns`. Assumed from the module-record model; spike 0.2 confirms how OXC reports it |
@@ -64,14 +65,14 @@ Source of truth is OXC's module record: local exports, indirect exports (`export
 
 ### `@internal` stripping
 
-The analyzer records, per export, whether a block comment containing `@internal` precedes it. When stripping is enabled for the entry, the policy filter omits those exports and counts them.
+The analyzer records, per export, whether a block comment containing `@internal` precedes it. Stripping is on by default: the policy filter omits those exports and counts them.
 
 - Comments are positional in OXC, not attached to nodes. Find the closest preceding block comment whose end is at or before the statement start.
 - Inspect the source slice between that comment's end and the statement's start. It must contain only whitespace and at most one blank line (newline-safe for LF, CRLF, and indentation). Any non-whitespace token or more than one blank line means the comment is unrelated and the export is kept.
 - A statement such as `export { A, B, C } from "..."` is one statement. Cache the result per statement start offset.
 - Star re-export statements honor the tag too.
 
-**Changed.** Default for `strip_internal` is the tsconfig `compilerOptions.stripInternal` value ([03](03-tsconfig.md#stripinternal)).
+**Changed.** `strip_internal` defaults to `true`, independent of tsconfig `stripInternal` ([03](03-tsconfig.md#stripinternal), [ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)). `strip_internal = false` keeps tagged exports. An `@internal` `export *` statement counts as one omitted export.
 
 ### Parse cache
 
@@ -104,14 +105,15 @@ Input is the per-entry export list from [Facts and policy](#facts-and-policy) pl
 
 1. Sort files by relative path, ascending.
 2. For each file with exports, compute the specifier from the relative path: strip `.ts`, `.tsx`, `.mts`, or `.cts` (or rewrite to `.js`/`.mjs`/`.cjs` under `nodenext`), then strip a trailing `/index` when extensionless (unless the whole path is just `index`). The strip applies in every depth mode.
-3. Dedupe by binding: a binding exported by several files is emitted once ([Facts and policy](#facts-and-policy)).
-4. Two different bindings with the same name are a duplicate. The first file in sorted order wins, and a warn diagnostic names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
-5. Emit per type format:
+3. Leave out every `default` export and every name in `omit`, counting each per reason (`export default`, `omit`, `@internal`). A name in the project's own `omit` that no file exports is a `config.unmatched-omit` warning.
+4. Dedupe by binding: a binding exported by several files is emitted once ([Facts and policy](#facts-and-policy)).
+5. Two different bindings with the same name are a duplicate. The first file in sorted order wins, and a warn diagnostic names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
+6. Emit per type format:
    - `declaration` (default): `export { v1, v2 } from "<path>";` then, when there are types, `export type { t1, t2 } from "<path>";`.
    - `modifier`: one line, `export { v1, type t1 } from "<path>";`.
-6. Names sort case-insensitively, with a case-sensitive tie-break (matches eslint-plugin-import's default).
-7. By default (`header = true`), prepend the 1-line deterministic header `// Generated by firkin. Do not edit.` to non-empty output so humans and agents recognize generated files. Set `header = false` in `firkin.toml` to omit it.
-8. The text ends with a single newline. No exports at all gives an empty string.
+7. Names sort case-insensitively, with a case-sensitive tie-break (matches eslint-plugin-import's default).
+8. By default (`header = true`), prepend the 1-line deterministic header `// Generated by firkin. Do not edit.` to non-empty output so humans and agents recognize generated files. Set `header = false` in `firkin.toml` to omit it.
+9. The text ends with a single newline. No exports at all gives an empty string.
 
 **Changed.** Specifier extension depends on `moduleResolution` ([03](03-tsconfig.md#specifier-extensions)), and the 1-line generated header is on by default (`header = false` reproduces headerless predecessor goldens). The rules above describe the extensionless form.
 
@@ -134,7 +136,7 @@ Result: `in_sync`, a `diff`, `missing_exports` (expected but absent) and `extra_
 
 ## Entries and peer boundaries
 
-A package can have several entries (`index`, `server`, `icons/brands`). Each is a name and an output path. The default is `{ index: "src/index.ts" }`. A name in `skip` is generated by another tool and not written, but its territory still blocks live entries.
+A package can have several entries (`index`, `server`, `icons/brands`). Each is a name and an output path. **Changed.** When `package.json` has an `exports` field and no `entries` setting exists, its subpaths are the entries ([05](05-monorepo.md#entries-from-packagejson)). Otherwise the default is `{ index: "src/index.ts" }`. A name in `skip` is generated by another tool and not written, but its territory still blocks live entries.
 
 For every other entry (a peer), compare directories by path component, never by string prefix (`src/foo` must not match `src/foobar`):
 

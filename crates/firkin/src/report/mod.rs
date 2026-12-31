@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use camino::Utf8Path;
 
 use crate::file_io::{canonicalize_best_effort, rel_display};
-use crate::session::{aggregate_excluded_counts, explain_file_decision};
+use crate::session::{aggregate_excluded_counts, aggregate_omitted_exports, explain_file_decision};
 use crate::types::{
     DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ProjectPlan, RunStats,
 };
@@ -68,6 +68,8 @@ pub struct GenerateReport {
     pub unchanged: usize,
     /// Total excluded files keyed by human-readable exclusion reason.
     pub skipped_files: BTreeMap<String, usize>,
+    /// Total exports left out of barrels keyed by human-readable reason.
+    pub omitted_exports: BTreeMap<String, usize>,
     /// Deterministically sorted visible project and entry diagnostics.
     pub diagnostics: Vec<ReportDiagnostic>,
     /// Whether any diagnostic (including entry diagnostics) has [`DiagnosticLevel::Error`].
@@ -97,6 +99,14 @@ impl GenerateReport {
             }
         }
 
+        let mut omitted_exports = BTreeMap::new();
+        for entry in entries {
+            for (reason, count) in &entry.omitted_exports {
+                let total = omitted_exports.entry(reason.to_string()).or_insert(0usize);
+                *total = total.saturating_add(*count);
+            }
+        }
+
         let mut all_diagnostics: Vec<Diagnostic> = project_diagnostics.to_vec();
         for entry in entries {
             all_diagnostics.extend(entry.diagnostics.iter().cloned());
@@ -120,6 +130,7 @@ impl GenerateReport {
             written,
             unchanged,
             skipped_files,
+            omitted_exports,
             diagnostics: project_diagnostics_list(&all_diagnostics, base_dir, include_derived),
             has_error,
             stats: stats.clone(),
@@ -268,6 +279,8 @@ pub struct ExplainReport {
     pub matched_files: usize,
     /// Excluded file counts keyed by human-readable exclusion reason.
     pub excluded_files: BTreeMap<String, usize>,
+    /// Exports left out of barrels keyed by human-readable reason.
+    pub omitted_exports: BTreeMap<String, usize>,
     /// Single-file explanation when a query path was supplied.
     pub file_query: Option<FileExplanation>,
 }
@@ -277,11 +290,7 @@ impl ExplainReport {
     #[must_use]
     pub fn from_plan(plan: &ProjectPlan, query_path: Option<&Utf8Path>, include_derived: bool) -> Self {
         let base = &plan.project_root;
-        let exclude_value = if plan.settings.exclude.value.is_empty() {
-            "none".to_owned()
-        } else {
-            plan.settings.exclude.value.join(", ")
-        };
+        let list_value = |list: &[String]| if list.is_empty() { "none".to_owned() } else { list.join(", ") };
 
         let settings = vec![
             ExplainSetting {
@@ -311,14 +320,21 @@ impl ExplainReport {
             },
             ExplainSetting {
                 setting: "exclude".to_owned(),
-                value: exclude_value,
+                value: list_value(&plan.settings.exclude.value),
                 source: plan.settings.exclude.source.to_string(),
+            },
+            ExplainSetting {
+                setting: "omit".to_owned(),
+                value: list_value(&plan.settings.omit.value),
+                source: plan.settings.omit.source.to_string(),
             },
         ];
 
         let matched_files: usize = plan.entries.iter().map(|entry| entry.matched_files.len()).sum();
         let excluded_files: BTreeMap<String, usize> =
             aggregate_excluded_counts(plan).into_iter().map(|(reason, count)| (reason.to_string(), count)).collect();
+        let omitted_exports: BTreeMap<String, usize> =
+            aggregate_omitted_exports(plan).into_iter().map(|(reason, count)| (reason.to_string(), count)).collect();
 
         let file_query = query_path.map(|query| build_file_explanation(plan, query, include_derived));
 
@@ -342,6 +358,7 @@ impl ExplainReport {
             entries_source: plan.settings.entries.source.to_string(),
             matched_files,
             excluded_files,
+            omitted_exports,
             file_query,
         }
     }

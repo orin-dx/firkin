@@ -1,17 +1,18 @@
 //! `package.json` discovery and reading: module type, workspaces globs and `exports` metadata.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value as JsonValue;
 
 use super::entries::{collect_exports_entries, map_target_to_source, relative_dir};
+use crate::analyzer::declares_own_exports;
 use crate::error::{FirkinError, Result};
 use crate::file_io::FileIoError;
 
 /// Extracted metadata and reverse-mapped entry points from a `package.json` manifest.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackageJsonInfo {
     /// Path to the `package.json` file.
     pub path: Utf8PathBuf,
@@ -19,12 +20,18 @@ pub struct PackageJsonInfo {
     pub name: Option<String>,
     /// Package `type` field (`"module"` or `"commonjs"`), if present.
     pub module_type: Option<String>,
+    /// Whether the manifest declares a non-null `exports` field.
+    pub has_exports: bool,
     /// Whether the manifest declares a non-empty `workspaces` definition.
     pub has_workspaces: bool,
     /// Entry paths reverse-mapped back to source `.ts`/`.tsx` files.
     pub exports_entries: BTreeMap<String, Utf8PathBuf>,
+    /// Mapped entry names whose source file declares its own exports, so it is a module rather than a barrel.
+    pub module_entries: BTreeSet<String>,
     /// Export keys that could not be mapped unambiguously to a source file.
     pub unmapped_exports: Vec<String>,
+    /// Wildcard subpath export keys (`./utils/*`), which expose files directly and have no barrel.
+    pub wildcard_exports: Vec<String>,
     /// Whether `sideEffects` is explicitly set to `false`.
     pub side_effects_false: bool,
 }
@@ -119,8 +126,9 @@ pub fn read_package_json(
 
     let mut exports_entries = BTreeMap::new();
     let mut unmapped_exports = Vec::new();
+    let exports = obj.get("exports").filter(|v| !v.is_null());
 
-    if let Some(exports) = obj.get("exports").filter(|v| !v.is_null()) {
+    if let Some(exports) = exports {
         collect_exports_entries(
             project_root,
             exports,
@@ -146,16 +154,37 @@ pub fn read_package_json(
         }
     }
 
+    // A wildcard subpath exposes files directly, so it is reported apart from targets that failed to map.
+    let (mut wildcard_exports, mut unmapped_exports): (Vec<String>, Vec<String>) =
+        unmapped_exports.into_iter().partition(|key| key.contains('*'));
     unmapped_exports.sort();
     unmapped_exports.dedup();
+    wildcard_exports.sort();
+    wildcard_exports.dedup();
+
+    let mut module_entries = BTreeSet::new();
+    for (name, source) in &exports_entries {
+        match fs::read_to_string(source) {
+            Ok(content) => {
+                if declares_own_exports(&content, source) {
+                    module_entries.insert(name.clone());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(FileIoError::read(source, err).into()),
+        }
+    }
 
     Ok(Some(PackageJsonInfo {
         path,
         name,
         module_type,
+        has_exports: exports.is_some(),
         has_workspaces,
         exports_entries,
+        module_entries,
         unmapped_exports,
+        wildcard_exports,
         side_effects_false,
     }))
 }
