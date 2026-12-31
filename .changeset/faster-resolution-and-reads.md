@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": patch
+"cargo/orin-firkin": patch
 ---
 
 **Faster `generate` on large packages, most of all when files import Node builtins:** a 10,000-file package whose files import `node:fs` and `path` now costs about a quarter of the CPU it did, the same as one without those imports.
