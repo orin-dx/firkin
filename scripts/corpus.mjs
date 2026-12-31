@@ -189,7 +189,7 @@ function main() {
   }
   const unknown = names.filter((name) => !CORPUS.some((lib) => lib.name === name));
   if (unknown.length > 0) throw new Error(`unknown corpus library: ${unknown.join(", ")}`);
-  if (!existsSync(bin)) throw new Error(`no firkin binary at ${bin}; run cargo build --release -p firkin`);
+  if (!existsSync(bin)) throw new Error(`no firkin binary at ${bin}; run cargo build --release -p orin-firkin --bin firkin`);
 
   const results = CORPUS.filter((lib) => names.length === 0 || names.includes(lib.name)).map((lib) => {
     process.stderr.write(`corpus: ${lib.name}\n`);
