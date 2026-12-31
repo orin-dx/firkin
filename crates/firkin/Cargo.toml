@@ -1,5 +1,5 @@
 [package]
-name = "firkin"
+name = "orin-firkin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,8 @@ authors.workspace = true
 categories.workspace = true
 keywords = ["firkin", "barrel", "typescript", "tsconfig", "oxc"]
 description = "tsconfig-aware TypeScript barrel file generator."
-# The crates.io name `firkin` belongs to another project. Distribution is GitHub Release binaries plus npm. See docs/spec/11-research-and-decisions.md.
-publish = false
+# crates.io has no scopes and `firkin` belongs to another project, so the package carries the org prefix; the library and binaries keep the name `firkin`.
+readme = "../../README.md"
 
 [features]
 default = ["cli"]

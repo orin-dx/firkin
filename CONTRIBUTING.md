@@ -27,8 +27,9 @@ just install-tools  # nextest, llvm-cov, machete, mutants, deny, typos, zizmor
 | `just deny` | Licenses, advisories, bans and sources |
 | `just machete` | Unused dependencies |
 | `just mutants` | Mutation testing, on demand only |
+| `just corpus [library...]` | Barrels and `tsc --noEmit` on pinned public libraries, on demand only (needs network) |
 | `just changeset <bump> "<summary>"` | Record a pending change for the next release (Callisto) |
-| `just changesets` | Check Callisto config and pending changesets |
+| `just changesets` | Check Callisto config and pending changesets, and print the file edits the next release would make |
 | `just verify-release <version>` | Check a published release: tag, assets, npm packages, attestation, binary |
 
 ## Where things stand
@@ -53,10 +54,10 @@ Conventions are in [AGENTS.md](AGENTS.md). Highlights: no `unwrap()`/`expect()`/
 
 Each changeset becomes one bullet in the changelog. Each version lists its bullets under `Major Changes`, `Minor Changes` and `Patch Changes` headings, below the release date and a compare link. The release PR titles each change by its first line and collapses the rest.
 
-- **One topic per file** in `.changeset/`, with `"cargo/firkin": minor` for a new capability or `"cargo/firkin": patch` for a fix (or run `just changeset minor "..."`).
+- **One topic per file** in `.changeset/`, with `"cargo/orin-firkin": minor` for a new capability or `"cargo/orin-firkin": patch` for a fix (or run `just changeset minor "..."`).
 - **Entries appear in filename order within their bump heading.** Prefix a filename with `0-` (then `1-`) to make an entry lead its heading.
 - **Put identifiers, flags and syntax in backticks.**
-- `just changesets` validates them. The rendered text only shows in the release PR, so read it there before merging.
+- `just changesets` validates them and prints the changelog and manifest edits the next release would make, so read the rendered text there before merging.
 
 Changesets become the project's changelog, so write them for the people who use it, not for the implementer.
 
