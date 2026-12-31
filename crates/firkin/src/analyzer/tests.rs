@@ -1427,12 +1427,12 @@ fn paths_alias_miss_finds_the_aliased_file_once_it_is_created_with_the_same_reso
     let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
 
     let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(missing.files[0].exports, vec![]);
+    assert_eq!(kinds(&missing.files[0].exports), vec![]);
 
     drop(dir.write("src/lib/late.ts", "export const Late = 1;\n"));
 
     let found = analyze_files(&[facade], &ctx);
-    assert_eq!(found.files[0].exports, vec![export("Late", ExportKind::Value)]);
+    assert_eq!(kinds(&found.files[0].exports), vec![export("Late", ExportKind::Value)]);
 }
 
 #[test]
@@ -1445,12 +1445,12 @@ fn relative_miss_finds_the_target_once_it_is_created_with_the_same_resolver() {
     let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
 
     let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(missing.files[0].exports, vec![]);
+    assert_eq!(kinds(&missing.files[0].exports), vec![]);
 
     drop(dir.write("src/late.ts", "export const Late = 1;\n"));
 
     let found = analyze_files(&[facade], &ctx);
-    assert_eq!(found.files[0].exports, vec![export("Late", ExportKind::Value)]);
+    assert_eq!(kinds(&found.files[0].exports), vec![export("Late", ExportKind::Value)]);
 }
 
 /// A builtin or package specifier cannot start resolving because a project file appeared, so its miss keeps the
@@ -1472,7 +1472,7 @@ fn builtin_and_package_misses_keep_cached_resolutions_with_and_without_a_tsconfi
         let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
 
         let primed = analyze_files(&[first], &ctx);
-        assert_eq!(primed.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+        assert_eq!(kinds(&primed.files[0].exports), vec![export("FromDir", ExportKind::Value)]);
 
         drop(dir.write("src/helpers.ts", "export const FromShadowFile = 2;\n"));
 
@@ -1481,7 +1481,11 @@ fn builtin_and_package_misses_keep_cached_resolutions_with_and_without_a_tsconfi
         assert_eq!(codes, vec!["star.unresolved", "star.unresolved"], "tsconfig: {with_tsconfig}");
 
         let after = analyze_files(&[second], &ctx);
-        assert_eq!(after.files[0].exports, vec![export("FromDir", ExportKind::Value)], "tsconfig: {with_tsconfig}");
+        assert_eq!(
+            kinds(&after.files[0].exports),
+            vec![export("FromDir", ExportKind::Value)],
+            "tsconfig: {with_tsconfig}"
+        );
     }
 }
 
@@ -1520,12 +1524,12 @@ fn base_url_miss_finds_the_file_once_it_is_created_with_the_same_resolver() {
     let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
 
     let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(missing.files[0].exports, vec![]);
+    assert_eq!(kinds(&missing.files[0].exports), vec![]);
 
     drop(dir.write("src/lib/late.ts", "export const Late = 1;\n"));
 
     let found = analyze_files(&[facade], &ctx);
-    assert_eq!(found.files[0].exports, vec![export("Late", ExportKind::Value)]);
+    assert_eq!(kinds(&found.files[0].exports), vec![export("Late", ExportKind::Value)]);
 }
 
 /// A tsconfig that cannot be parsed leaves open whether a bare specifier is an alias, so its miss still clears the
@@ -1544,13 +1548,13 @@ fn bare_miss_with_an_unloadable_tsconfig_clears_cached_resolutions() {
     let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
 
     let primed = analyze_files(&[first], &ctx);
-    assert_eq!(primed.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+    assert_eq!(kinds(&primed.files[0].exports), vec![export("FromDir", ExportKind::Value)]);
 
     drop(dir.write("src/helpers.ts", "export const FromShadowFile = 2;\n"));
     drop(analyze_files(&[bare], &ctx));
 
     let after = analyze_files(&[second], &ctx);
-    assert_eq!(after.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+    assert_eq!(kinds(&after.files[0].exports), vec![export("FromShadowFile", ExportKind::Value)]);
 }
 
 /// Creates `src/lib/late.ts` after a first miss on `specifier` from `src/facade.ts` and returns the exports seen by a
@@ -1570,7 +1574,7 @@ fn exports_after_late_target_is_created(specifier: &str) -> (Vec<ExportItem>, Ve
     let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
     drop(dir.write("src/lib/late.ts", "export const Late = 1;\n"));
     let found = analyze_files(&[facade], &ctx);
-    (missing.files[0].exports.clone(), found.files[0].exports.clone())
+    (kinds(&missing.files[0].exports), kinds(&found.files[0].exports))
 }
 
 #[test]
