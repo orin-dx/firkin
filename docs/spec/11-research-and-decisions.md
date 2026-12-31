@@ -79,6 +79,7 @@ Conflicts found for Firkin, all from web searches:
   - npm `@orin-dx/firkin` and the platform packages returned 404 (unpublished). A 404 does not prove the `@orin-dx` npm scope is owned; the owner must confirm.
   - GitHub `orin-dx/firkin` could not be checked (the unauthenticated API call returned 403).
   - Consequence: the crate is not published to crates.io (`publish = false`, `publish-to = ["github-release"]`). To publish later, rename the package and keep the binary name.
+- **crates.io name, 2026-12-29.** The containerization project now publishes about 20 `firkin-*` crates, so `firkin-cli` would read as one of theirs. crates.io has no scopes (namespaces, RFC 3243, are still unimplemented), so the package is published as `orin-firkin` with the org prefix. The library and the `firkin`/`frk` binaries keep their names, and tags stay `firkin@<version>`. Supersedes the consequence above.
 - `michi-core` is published on crates.io (0.10.0, FSL-1.1-MIT), so the workspace dependency resolves.
 - USPTO and the pub/hospitality marks above are still **not verified**.
 

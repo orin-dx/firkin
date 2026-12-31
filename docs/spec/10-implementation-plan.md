@@ -42,7 +42,7 @@ Acceptance: ADRs 0001 to 0003 reviewed; spikes written up; `just lint` and `just
 
 Scaffold items that must land in M0, found in the 2026-12-25 review:
 
-- `crates/firkin/Cargo.toml` gets `[features] default = ["cli"]`, `cli = []`, and two `[[bin]]` targets, `firkin` and `frk`, both with `required-features = ["cli"]`. The release workflow builds `--package firkin` and archives every binary target, so without a bin target the release job fails with "builds no binary target".
+- `crates/firkin/Cargo.toml` gets `[features] default = ["cli"]`, `cli = []`, and two `[[bin]]` targets, `firkin` and `frk`, both with `required-features = ["cli"]`. The release workflow builds `--package orin-firkin` and archives every binary target, so without a bin target the release job fails with "builds no binary target".
 - `Cargo.lock` is committed (CI uses `--locked`). Regenerate it whenever a crate adds a dependency.
 - Brand assets: the Orin DX brand library (`orin-dx-site/brand`) has the firkin marks in `tools/` but no hero image, social card or repo description. Add firkin to `REPOS` in `source/scripts/github/readme_hero.py` and `github_assets.py` and to `github/about/plan.py`, run them, copy `hero-dark.png` and `hero-light.png` into `assets/brand/` here, and put the hero block from the sibling READMEs at the top of `README.md`. Upload the social card by hand (repo Settings, General, Social preview).
 - Update the stale "planned, no code" page for firkin in the `pages` repo (`docs/research/tools/firkin.md`) once the repo exists.

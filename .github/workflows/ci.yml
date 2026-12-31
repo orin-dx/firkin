@@ -135,7 +135,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/callisto-validate@6e77bc1723be7a5e8769d651a8e2a88d7bc40915 # callisto@0.23.0
+      - uses: orin-dx/callisto/.github/actions/callisto-validate@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
 
   node:
     name: Node

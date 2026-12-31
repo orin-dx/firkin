@@ -126,7 +126,7 @@ Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pu
 
 ## Real-world corpus
 
-A pinned list of public TypeScript libraries (commit SHAs, not branches). For each: generate barrels into a temp copy, run `tsc --noEmit`, record file count, wall time and diagnostics. Report-only on demand (`just corpus`), not part of `just ci`. Used to catch parser and tsconfig edge cases that fixtures miss, following `caliper`'s practice of validating against real libraries.
+A pinned list of public TypeScript libraries (commit SHAs, not branches). For each: generate barrels into a temp copy, run `tsc --noEmit`, record file count, wall time and diagnostics. Report-only on demand (`just corpus`), not part of `just ci`. Used to catch parser and tsconfig edge cases that fixtures miss, following `caliper`'s practice of validating against real libraries. The list, and how each library is configured and type-checked, live in `scripts/corpus.mjs`.
 
 ## Not in `just ci`
 
