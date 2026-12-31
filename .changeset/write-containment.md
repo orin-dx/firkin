@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": minor
+"cargo/orin-firkin": minor
 ---
 
 **`generate` no longer writes through symlinks, onto another entry's file, or over a barrel with an empty one:** three ways a run could silently damage files outside its job now stop with an error before anything is written.
