@@ -3,17 +3,18 @@
 use std::fs::{self, File};
 use std::io::Write;
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::NamedTempFile;
 
-use super::{FileIoError, FileIoOp, canonicalize_best_effort, normalize_lf};
+use super::{FileIoError, FileIoOp, canonicalize_best_effort, normalize_lexical, normalize_lf};
 use crate::error::FirkinError;
 
 /// Requires the canonical parent directory of `output_path` to lie inside the canonical `project_root`.
 ///
 /// Symlinks are resolved on both sides, so a symlinked `src` that points outside the project is refused even
 /// though the lexical path stays inside. Missing trailing directories are resolved through their deepest existing
-/// ancestor, so the check runs before anything (including a parent directory) is created.
+/// ancestor, so the check runs before anything (including a parent directory) is created. A dangling symlink on
+/// the way is followed to its target, so `src -> /outside/missing` is refused too.
 ///
 /// # Errors
 /// Returns [`FirkinError::EntryPathEscapesRoot`] when the resolved parent is outside the resolved root.
@@ -23,7 +24,7 @@ pub(crate) fn ensure_output_contained(
     output_path: &Utf8Path,
 ) -> Result<(), FirkinError> {
     let parent = output_path.parent().filter(|p| !p.as_str().is_empty()).unwrap_or(Utf8Path::new("."));
-    let canonical_parent = canonicalize_best_effort(parent);
+    let canonical_parent = resolve_directory(parent);
     let canonical_root = canonicalize_best_effort(project_root);
     if canonical_parent.starts_with(&canonical_root) {
         return Ok(());
@@ -48,11 +49,52 @@ pub(crate) fn ensure_output_contained(
 #[must_use]
 pub(crate) fn output_identity(output_path: &Utf8Path) -> String {
     let parent = output_path.parent().filter(|p| !p.as_str().is_empty()).unwrap_or(Utf8Path::new("."));
-    let mut canonical = canonicalize_best_effort(parent);
+    let mut canonical = resolve_directory(parent);
     if let Some(name) = output_path.file_name() {
         canonical.push(name);
     }
     canonical.as_str().to_lowercase()
+}
+
+/// Most symlinks one path may pass through before resolution gives up, matching the usual kernel `ELOOP` limit.
+const MAX_DANGLING_LINKS: usize = 40;
+
+/// Resolves `dir` to where a write into it would land, following dangling symlinks as well as live ones.
+///
+/// `canonicalize_best_effort` stops at the deepest ancestor that exists and appends the rest verbatim, so a dangling
+/// `src -> /outside/missing` would come back as `<root>/src`. Here the deepest ancestor that exists as a link is
+/// read with `read_link` and the walk restarts from its target.
+fn resolve_directory(dir: &Utf8Path) -> Utf8PathBuf {
+    let mut current = dir.to_owned();
+    for _ in 0..MAX_DANGLING_LINKS {
+        match follow_dangling_ancestor(&current) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    canonicalize_best_effort(&current)
+}
+
+/// Returns `path` rewritten through its deepest dangling-symlink ancestor, or `None` when it has none.
+fn follow_dangling_ancestor(path: &Utf8Path) -> Option<Utf8PathBuf> {
+    for ancestor in path.ancestors() {
+        let Ok(meta) = fs::symlink_metadata(ancestor) else {
+            continue;
+        };
+        if !meta.file_type().is_symlink() || fs::metadata(ancestor).is_ok() {
+            return None;
+        }
+        let target = Utf8PathBuf::from_path_buf(fs::read_link(ancestor).ok()?).ok()?;
+        let base = ancestor.parent().unwrap_or(Utf8Path::new(""));
+        let mut rewritten = normalize_lexical(&base.join(target));
+        if let Ok(rest) = path.strip_prefix(ancestor)
+            && !rest.as_str().is_empty()
+        {
+            rewritten.push(rest);
+        }
+        return Some(rewritten);
+    }
+    None
 }
 
 /// Atomically writes `content` to `path` only if the existing LF-normalized content differs.

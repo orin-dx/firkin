@@ -114,3 +114,53 @@ fn atomic_write_gives_new_files_the_umask_mode_and_keeps_existing_modes() {
     assert_eq!(fs::metadata(&existing).unwrap().permissions().mode() & 0o777, 0o640);
     assert_eq!(fs::read(&existing).unwrap(), b"new");
 }
+
+#[cfg(unix)]
+#[test]
+fn ensure_output_contained_refuses_a_dangling_symlinked_parent_that_points_outside() {
+    let (_dir, base) = temp_root();
+    let root = base.join("p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(base.join("outside")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside/missing"), root.join("src")).unwrap();
+
+    let outside = canonicalize_best_effort(&base.join("outside"));
+    for (output, expected_resolved) in [
+        (root.join("src/index.ts"), outside.join("missing/index.ts")),
+        (root.join("src/deep/index.ts"), outside.join("missing/deep/index.ts")),
+    ] {
+        let err = ensure_output_contained(&root, "index", &output).unwrap_err();
+        match err {
+            FirkinError::EntryPathEscapesRoot { entry, path, resolved, root: reported_root } => {
+                assert_eq!(entry, "index");
+                assert_eq!(path, output);
+                assert_eq!(resolved, Some(expected_resolved));
+                assert_eq!(reported_root, root);
+            }
+            other => panic!("expected EntryPathEscapesRoot, got {other:?}"),
+        }
+    }
+    assert_eq!(fs::read_dir(base.join("outside")).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_relative_symlinks_are_followed_through_chains_and_stay_contained_inside_the_root() {
+    let (_dir, root) = temp_root();
+    // src -> link2 -> real/missing, all inside the root: contained, and keyed by the final target.
+    fs::create_dir_all(root.join("real")).unwrap();
+    std::os::unix::fs::symlink("real/missing", root.join("link2")).unwrap();
+    std::os::unix::fs::symlink("link2", root.join("src")).unwrap();
+
+    assert!(ensure_output_contained(&root, "index", &root.join("src/index.ts")).is_ok());
+    assert_eq!(output_identity(&root.join("src/index.ts")), output_identity(&root.join("real/missing/index.ts")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_cycle_stops_after_the_link_limit() {
+    let (_dir, root) = temp_root();
+    std::os::unix::fs::symlink("b", root.join("a")).unwrap();
+    std::os::unix::fs::symlink("a", root.join("b")).unwrap();
+    assert!(ensure_output_contained(&root, "index", &root.join("a/index.ts")).is_ok());
+}

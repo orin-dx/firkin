@@ -84,6 +84,31 @@ fn symlinked_src_resolving_outside_the_project_is_entry_escape_and_writes_nothin
     assert_eq!(std::fs::read_to_string(base.join("outside/a.ts")).unwrap(), "export const A = 1;\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn dangling_symlinked_src_pointing_outside_is_entry_escape_and_creates_nothing_outside() {
+    let (_dir, base) = temp_root();
+    let project = base.join("p1");
+    write(&project, "package.json", r#"{ "name": "p1" }"#);
+    write(&project, "tsconfig.json", "{}\n");
+    std::fs::create_dir_all(base.join("outside")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside/missing"), project.join("src")).unwrap();
+
+    for command in ["generate", "verify", "explain"] {
+        let (code, stdout, error) = run_json(&[command, "--cwd", project.as_str()]);
+        assert_eq!(code, 2, "{command}: stdout={stdout} error={error}");
+        assert_eq!(error["error"]["code"], "firkin::config::entry_escape", "{command}");
+        assert_eq!(
+            error["error"]["message"],
+            format!(
+                "entry `index` path `{project}/src/index.ts` resolves to `{base}/outside/missing/index.ts` outside project root `{project}`"
+            ),
+            "{command}"
+        );
+    }
+    assert_eq!(dir_names(&base.join("outside")), Vec::<String>::new());
+}
+
 #[test]
 fn case_only_output_paths_in_one_project_are_output_collision() {
     let (_dir, root) = temp_root();
