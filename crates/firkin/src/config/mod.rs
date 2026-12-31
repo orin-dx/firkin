@@ -11,6 +11,7 @@ mod package_json;
 mod settings;
 
 pub use self::entries::{uses_package_json_entries, validate_entry_path};
+pub(crate) use self::entry_refs::check_workspace_skip;
 pub use self::firkin_toml::{
     CommonSettingsToml, DefaultsToml, EntriesToml, EntryOverrideToml, FirkinToml, WorkspaceToml, json_schema_string,
     load_explicit_firkin_toml, load_firkin_toml, load_workspace_defaults, parse_firkin_toml,
@@ -61,6 +62,20 @@ pub struct ProjectOverrides {
     pub entry: BTreeMap<String, EntryOverride>,
     /// Entry names skipped via `--skip` or programmatic `skip`. When set, replaces the project file's `skip`.
     pub skip: Option<Vec<String>>,
+    /// Where each name in [`skip`](Self::skip) must exist as an entry.
+    pub skip_scope: SkipScope,
+}
+
+/// Where an override `skip` name must name an entry. File `skip` lists and `[entry.<name>]` tables are always
+/// checked against their own project.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SkipScope {
+    /// Every name must be an entry of the planned project.
+    #[default]
+    Project,
+    /// A name only has to be an entry of some project in the run; a project without it skips nothing. Workspace
+    /// planning sets this and checks the names against the union of entry names.
+    Workspace,
 }
 
 /// Backwards-compatible alias for [`ProjectOverrides`].

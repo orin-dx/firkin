@@ -1,12 +1,12 @@
 //! Entry-name references: which `skip` list applies, and the check that every `skip` name and
 //! `[entry.<name>]` table names a resolved entry.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
 
-use super::ProjectOverrides;
 use super::firkin_toml::{FirkinToml, find_closest_key};
+use super::{ProjectOverrides, SkipScope};
 use crate::error::{EntryRefKey, FirkinError, Result};
 use crate::types::{Provenanced, ValueSource};
 
@@ -35,8 +35,13 @@ pub(super) fn check_entry_refs<V>(
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     overrides: &ProjectOverrides,
 ) -> Result<()> {
-    for name in skip.value {
-        ensure_known(entries, EntryRefKey::Skip, name, &skip.source)?;
+    let entries: Vec<&str> = entries.keys().map(String::as_str).collect();
+    let entries = entries.as_slice();
+    let checked_by_workspace = overrides.skip.is_some() && overrides.skip_scope == SkipScope::Workspace;
+    if !checked_by_workspace {
+        for name in skip.value {
+            ensure_known(entries, EntryRefKey::Skip, name, &skip.source)?;
+        }
     }
     if let Some((path, cfg)) = project_toml {
         let origin = ValueSource::ProjectConfig(path.to_owned());
@@ -51,16 +56,34 @@ pub(super) fn check_entry_refs<V>(
     Ok(())
 }
 
-fn ensure_known<V>(entries: &BTreeMap<String, V>, key: EntryRefKey, name: &str, origin: &ValueSource) -> Result<()> {
-    if entries.contains_key(name) {
+/// Fails on the first override `skip` name that is an entry of none of the planned projects. The suggestion and
+/// the listed entries come from the union of every project's entry names.
+pub(crate) fn check_workspace_skip<'a>(
+    overrides: &ProjectOverrides,
+    entry_names: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let Some(skip) = &overrides.skip else {
+        return Ok(());
+    };
+    let union: BTreeSet<&str> = entry_names.into_iter().collect();
+    let union: Vec<&str> = union.into_iter().collect();
+    let origin = overrides.source.value_source();
+    for name in skip {
+        ensure_known(&union, EntryRefKey::Skip, name, &origin)?;
+    }
+    Ok(())
+}
+
+/// `known` is sorted and deduplicated, so the error lists entries in name order.
+fn ensure_known(known: &[&str], key: EntryRefKey, name: &str, origin: &ValueSource) -> Result<()> {
+    if known.binary_search(&name).is_ok() {
         return Ok(());
     }
-    let known: Vec<&str> = entries.keys().map(String::as_str).collect();
     Err(FirkinError::UnknownEntry {
         key,
         name: name.to_owned(),
         origin: origin.clone(),
-        suggestion: find_closest_key(name, &known).map(str::to_owned),
-        known: known.into_iter().map(str::to_owned).collect(),
+        suggestion: find_closest_key(name, known).map(str::to_owned),
+        known: known.iter().map(|k| (*k).to_owned()).collect(),
     })
 }

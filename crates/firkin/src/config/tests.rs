@@ -878,3 +878,36 @@ fn tsconfig_choice_and_enabled_carry_provenance_from_each_layer() {
     assert_eq!(from_cli.tsconfig_path.source, ValueSource::CliFlag);
     assert_eq!(from_cli.enabled, Provenanced::new(true, ValueSource::CliFlag));
 }
+
+#[test]
+fn workspace_skip_scope_defers_override_names_but_not_file_names() {
+    let root = Utf8Path::new("/repo/pkg");
+    let proj_path = Utf8Path::new("/repo/pkg/firkin.toml");
+    let workspace_skip = |names: &[&str]| ProjectOverrides {
+        skip: Some(names.iter().map(|n| (*n).to_owned()).collect()),
+        skip_scope: SkipScope::Workspace,
+        ..ProjectOverrides::default()
+    };
+
+    let settings = resolve_project_settings(root, None, None, None, None, &workspace_skip(&["other"])).unwrap();
+    assert_eq!(skipped_names(&settings), Vec::<&str>::new());
+
+    let toml = two_entry_toml(Some(vec!["nope"]), &[]);
+    let file_only = ProjectOverrides { skip_scope: SkipScope::Workspace, ..ProjectOverrides::default() };
+    let err = resolve_project_settings(root, Some((proj_path, &toml)), None, None, None, &file_only).unwrap_err();
+    assert_eq!(err.code(), "firkin::config::unknown_entry");
+
+    assert!(check_workspace_skip(&ProjectOverrides::default(), ["index"]).is_ok());
+    assert!(check_workspace_skip(&workspace_skip(&["index"]), ["icons", "index"]).is_ok());
+    let err = check_workspace_skip(&workspace_skip(&["index", "icon"]), ["icons", "index"]).unwrap_err();
+    assert_eq!(
+        unknown_entry_fields(err),
+        (
+            EntryRefKey::Skip,
+            "icon".to_owned(),
+            ValueSource::CliFlag,
+            Some("icons".to_owned()),
+            vec!["icons".to_owned(), "index".to_owned()],
+        )
+    );
+}

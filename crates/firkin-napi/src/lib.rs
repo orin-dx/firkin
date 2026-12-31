@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::Session;
-use firkin::config::{EntryOverride, ProjectOverrides, load_workspace_defaults};
+use firkin::config::{EntryOverride, ProjectOverrides, SkipScope, load_workspace_defaults};
 use firkin::error::FirkinError;
 use firkin::file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, resolve_path};
 use firkin::report::{ExplainReport, GenerateReport, ReportDiagnostic, VerifyReport};
@@ -109,6 +109,7 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
         fallback_entries,
         entry,
         skip: options.skip.clone(),
+        skip_scope: SkipScope::Project,
     };
 
     Ok(ParsedOptions {

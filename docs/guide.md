@@ -81,7 +81,9 @@ Precedence: CLI flags (or plugin options) > project `firkin.toml` > workspace ro
 
 Lists replace, they never merge. `exclude` in a project `firkin.toml` replaces `[defaults]` `exclude`, and an `exclude` or `skip` passed as a CLI flag or plugin option replaces the file's list. With `skip = ["icons"]` in `firkin.toml`, `firkin generate --skip server` skips only `server`; to skip both, pass `--skip icons --skip server`.
 
-Every name in `skip` and every `[entry.<name>]` table must name an entry (from `[entries]`, `--entry`, `package.json` exports, or the default `index`). Otherwise firkin stops with `firkin::config::unknown_entry`, naming the closest entry.
+Every name in `skip` and every `[entry.<name>]` table must name an entry of its project. Entries come from `[entries]`, `--entry`, plugin `entries`, `package.json` exports, bundler-derived entries (Vite `build.lib.entry`, Rolldown `input`), or the default `index`. Otherwise firkin stops with `firkin::config::unknown_entry`, naming the closest entry.
+
+In a workspace run (`--workspace`), a `--skip` name only has to be an entry of one project: `firkin generate --workspace --skip icons` skips `icons` where it exists and skips nothing elsewhere. A `--skip` name that no project has is still `firkin::config::unknown_entry`, with suggestions from every project's entry names. `skip` lists and `[entry.<name>]` tables in `firkin.toml` are still checked per project.
 
 ### Editor completion (Taplo / VS Code)
 

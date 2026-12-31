@@ -9,8 +9,8 @@ use super::Session;
 use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
-    DefaultsToml, FirkinToml, ProjectOverrides, configured_tsconfig, join_configured_tsconfig,
-    load_explicit_firkin_toml, load_firkin_toml, read_package_json, resolve_project_settings,
+    DefaultsToml, FirkinToml, ProjectOverrides, SkipScope, check_workspace_skip, configured_tsconfig,
+    join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json, resolve_project_settings,
     uses_package_json_entries,
 };
 use crate::error::Result;
@@ -296,11 +296,13 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<Vec<ProjectPlan>> {
+        let overrides = &workspace_overrides(overrides);
         let mut plans = projects
             .par_iter()
             .map(|root| self.plan_project(root, workspace_defaults, None, overrides))
             .collect::<Result<Vec<_>>>()?;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        check_workspace_skip(overrides, plan_entry_names(&plans))?;
         check_output_collisions(&plans)?;
         Ok(plans)
     }
@@ -313,6 +315,7 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<WorkspacePlanResult> {
+        let overrides = &workspace_overrides(overrides);
         let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = projects
             .par_iter()
             .map(|root| (root, self.plan_project(root, workspace_defaults, None, overrides)))
@@ -341,9 +344,19 @@ impl Session {
             }
         }
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        check_workspace_skip(overrides, plan_entry_names(&plans))?;
         check_output_collisions(&plans)?;
         Diagnostic::sort_deterministic(&mut diagnostics);
         diagnostics.dedup();
         Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
     }
+}
+
+/// Copies `overrides` so that override `skip` names are checked across the workspace, not per project.
+fn workspace_overrides(overrides: &ProjectOverrides) -> ProjectOverrides {
+    ProjectOverrides { skip_scope: SkipScope::Workspace, ..overrides.clone() }
+}
+
+fn plan_entry_names(plans: &[ProjectPlan]) -> impl Iterator<Item = &str> {
+    plans.iter().flat_map(|plan| plan.settings.entries.value.iter().map(|entry| entry.name.as_str()))
 }

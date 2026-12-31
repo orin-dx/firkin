@@ -1229,3 +1229,39 @@ fn explain_reports_tsconfig_and_enabled_provenance() {
         serde_json::json!({"setting": "enabled", "value": "false", "source": toml_path.as_str()})
     );
 }
+
+#[test]
+fn workspace_skip_name_needs_to_exist_in_one_project_only() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["core", "ui"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}\n");
+        write(&root, &format!("packages/{pkg}/src/a.ts"), "export const A = 1;\n");
+    }
+    write(&root, "packages/ui/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "packages/ui/src/icons/star.ts", "export const Star = 1;\n");
+
+    // `icons` exists only in `ui`; `core` has no such entry and skips nothing.
+    let (code, _, stderr) = run_exec(&["generate", "--workspace", "--skip", "icons", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert!(root.join("packages/core/src/index.ts").is_file());
+    assert!(root.join("packages/ui/src/index.ts").is_file());
+    assert!(!root.join("packages/ui/src/icons/index.ts").exists());
+
+    // A name no project has is still an error, with suggestions from every project's entries.
+    let (code, stdout, stderr) =
+        run_exec(&["verify", "--workspace", "--skip", "iconz", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(stdout, "");
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["code"], "firkin::config::unknown_entry");
+    assert_eq!(
+        parsed["error"]["message"],
+        "unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index"
+    );
+}
