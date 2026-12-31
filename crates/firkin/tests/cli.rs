@@ -1346,6 +1346,57 @@ fn explain_workspace_file_accepts_skip_name_from_another_project() {
 }
 
 #[test]
+fn explain_workspace_file_with_skip_reports_a_failed_sibling_project() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["a", "b"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/src/x.ts"), "export const X = 1;\n");
+    }
+    write(&root, "packages/a/tsconfig.json", "{ broken json");
+    write(&root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "packages/b/tsconfig.json", "{}\n");
+
+    let file = root.join("packages/b/src/x.ts");
+    let (code, stdout, stderr) = run_exec(&[
+        "explain",
+        "--workspace",
+        "--skip",
+        "icns",
+        file.as_str(),
+        "--format",
+        "json",
+        "--cwd",
+        root.as_str(),
+    ]);
+    assert_eq!((code, stderr.as_str()), (ExitCode::from(1), ""));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let errors: Vec<(String, String, String)> = parsed["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_owned(),
+                d["file"].as_str().unwrap().to_owned(),
+                d["fields"]["errorCode"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        vec![("workspace.project-error".to_owned(), "packages/a".to_owned(), "firkin::tsconfig::load".to_owned())]
+    );
+    let planned: Vec<&str> =
+        parsed["projects"].as_array().unwrap().iter().map(|p| p["projectRoot"].as_str().unwrap()).collect();
+    assert_eq!(planned, vec![root.join("packages/b").as_str()]);
+}
+
+#[test]
 fn workspace_with_no_projects_treats_skip_like_no_skip() {
     let (_dir, root) = temp_root();
     write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");

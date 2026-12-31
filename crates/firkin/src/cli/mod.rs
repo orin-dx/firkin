@@ -14,7 +14,9 @@ use crate::file_io::{canonicalize_best_effort, rel_display, resolve_path};
 use crate::output::{
     RenderFormat, RenderOptions, render_error, render_explain, render_explain_workspace, render_generate, render_verify,
 };
-use crate::session::{ExecutionTarget, Session, TargetRequest, resolve_execution_target};
+use crate::session::{
+    ExecutionTarget, MemberPlan, Session, TargetRequest, WorkspacePlanResult, resolve_execution_target,
+};
 use crate::types::{Diagnostic, DiagnosticLevel, OverrideSource};
 use crate::watch::WatchOptions;
 
@@ -225,21 +227,20 @@ fn run_explain<W: std::io::Write>(
                         ),
                     });
                 };
-                let plan = session.plan_workspace_member(projects, ws_defaults, overrides, &project_root)?;
-                let rendered = render_explain(&plan, Some(&query_abs), render_opts)?;
-                write_block(stdout, &rendered)?;
-                return Ok(ExitCode::SUCCESS);
+                match session.plan_workspace_member(projects, ws_defaults, overrides, &project_root)? {
+                    MemberPlan::Planned(plan) => {
+                        let rendered = render_explain(&plan, Some(&query_abs), render_opts)?;
+                        write_block(stdout, &rendered)?;
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    MemberPlan::ProjectsFailed(planned) => {
+                        return explain_workspace_projects(&target, workspace_root, planned, render_opts, stdout);
+                    }
+                }
             }
 
             let planned = session.plan_workspace_isolated(projects, ws_defaults, overrides)?;
-            let mut plan_diags = target.discovery_diagnostics().to_vec();
-            plan_diags.extend(planned.diagnostics);
-            if let Some(skipped_diag) = target.skipped_projects_diagnostic() {
-                plan_diags.push(skipped_diag);
-            }
-            let rendered = render_explain_workspace(workspace_root, &planned.plans, &plan_diags, render_opts)?;
-            write_block(stdout, &rendered)?;
-            Ok(workspace_exit_code(false, has_error_diagnostic(&plan_diags), planned.has_config_error))
+            explain_workspace_projects(&target, workspace_root, planned, render_opts, stdout)
         }
         ExecutionTarget::Single { project_root, explicit_config, .. } => {
             let plan = session.plan_project(project_root, ws_defaults, explicit_config.as_deref(), overrides)?;
@@ -248,6 +249,24 @@ fn run_explain<W: std::io::Write>(
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Renders `explain` for every planned workspace project with discovery and per-project diagnostics.
+fn explain_workspace_projects<W: std::io::Write>(
+    target: &ExecutionTarget,
+    workspace_root: &Utf8Path,
+    planned: WorkspacePlanResult,
+    render_opts: RenderOptions,
+    stdout: &mut W,
+) -> crate::error::Result<ExitCode> {
+    let mut plan_diags = target.discovery_diagnostics().to_vec();
+    plan_diags.extend(planned.diagnostics);
+    if let Some(skipped_diag) = target.skipped_projects_diagnostic() {
+        plan_diags.push(skipped_diag);
+    }
+    let rendered = render_explain_workspace(workspace_root, &planned.plans, &plan_diags, render_opts)?;
+    write_block(stdout, &rendered)?;
+    Ok(workspace_exit_code(false, has_error_diagnostic(&plan_diags), planned.has_config_error))
 }
 
 #[derive(Debug, Clone, Copy)]

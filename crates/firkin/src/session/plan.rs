@@ -340,16 +340,24 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
         member: &Utf8Path,
-    ) -> Result<ProjectPlan> {
+    ) -> Result<MemberPlan> {
         if overrides.skip.is_some() {
             let planned = self.plan_members(projects, workspace_defaults, overrides)?;
-            if let Some(plan) = planned.plans.into_iter().find(|plan| plan.project_root == member) {
-                return Ok(plan);
+            if planned.plans.iter().any(|plan| plan.project_root == member) {
+                if !planned.diagnostics.is_empty() {
+                    // The skip names were not checked against the failed projects, so the member's plan alone
+                    // would hide their errors.
+                    return Ok(MemberPlan::ProjectsFailed(planned));
+                }
+                if let Some(plan) = planned.plans.into_iter().find(|plan| plan.project_root == member) {
+                    return Ok(MemberPlan::Planned(Box::new(plan)));
+                }
             }
         }
         // Without override `skip` names there is nothing to check across projects; a member that failed above is
         // planned again here so its own error is returned.
         self.plan_project_scoped(member, workspace_defaults, None, overrides, SkipScope::Workspace)
+            .map(|plan| MemberPlan::Planned(Box::new(plan)))
     }
 
     /// Plans every project in parallel with workspace scope, isolating per-project failures as diagnostics.
@@ -394,6 +402,16 @@ impl Session {
         diagnostics.dedup();
         Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
     }
+}
+
+/// Outcome of planning one workspace member.
+#[cfg(feature = "cli")]
+#[derive(Debug)]
+pub(crate) enum MemberPlan {
+    /// The member planned and every other project did too, or there were no override `skip` names to check.
+    Planned(Box<ProjectPlan>),
+    /// The member planned but another project failed; the result carries every project's plan and diagnostics.
+    ProjectsFailed(WorkspacePlanResult),
 }
 
 /// Checks override `skip` names against the union of the planned projects' entry names. Skipped when a project
