@@ -1,5 +1,5 @@
 too-many-arguments-threshold = 6
-too-many-lines-threshold = 150
+too-many-lines-threshold = 100
 # Tests fail by panicking; the workspace's denials target library code. Integration tests in tests/ rely on these.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true

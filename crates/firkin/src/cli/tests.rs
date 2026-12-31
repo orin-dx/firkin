@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use camino::Utf8PathBuf;
 use tempfile::TempDir;
 
 use super::init::{InitPrompter, render_init_toml, run_init_with_prompter};
+use super::watch::run_watch_with_stop;
 use super::*;
-use crate::types::{DepthMode, ResolvedExtension};
+use crate::types::{CyclePolicy, DepthMode, ResolvedExtension};
 
 struct MockPrompter {
     selects: VecDeque<std::result::Result<usize, String>>,

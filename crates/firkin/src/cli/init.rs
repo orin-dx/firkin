@@ -9,13 +9,16 @@ use dialoguer::{Confirm, MultiSelect, Select};
 use ignore::WalkBuilder;
 
 use super::{write_block, write_line};
-use crate::config::{ProjectOverrides, load_workspace_defaults, read_package_json, uses_package_json_entries};
+use crate::config::{
+    DefaultsToml, PackageJsonInfo, ProjectOverrides, load_workspace_defaults, read_package_json,
+    uses_package_json_entries,
+};
 use crate::error::{FirkinError, Result};
 use crate::file_io::{atomic_write, is_tsconfig_filename, rel_display};
 use crate::output::{RenderOptions, render_generate};
 use crate::scanner::{DEFAULT_DENY_DIRS, compute_peer_boundaries};
 use crate::session::Session;
-use crate::tsconfig::{find_nearest_tsconfig, load_tsconfig};
+use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig, load_tsconfig};
 use crate::types::{CyclePolicy, DepthMode, ResolvedEntry, SpecifierExtension};
 use crate::workspace::{find_workspace_root, should_auto_workspace};
 
@@ -68,6 +71,79 @@ pub(super) fn run_init<W1: std::io::Write, W2: std::io::Write>(
     run_init_with_prompter(cwd, interactive, force, &mut prompter, stdout, stderr)
 }
 
+fn choose_tsconfig<P: InitPrompter>(
+    cwd: &Utf8Path,
+    ws_defaults: Option<&DefaultsToml>,
+    interactive: bool,
+    prompter: &mut P,
+) -> Result<Option<Utf8PathBuf>> {
+    let tsconfigs = find_candidate_tsconfigs(cwd);
+    let default_tsconfig = ws_defaults
+        .and_then(|d| d.common.tsconfig.as_deref())
+        .map(|rel| if Utf8Path::new(rel).is_absolute() { Utf8PathBuf::from(rel) } else { cwd.join(rel) })
+        .filter(|p| p.is_file())
+        .or_else(|| tsconfigs.iter().find(|p| p.file_name() == Some("tsconfig.build.json")).cloned())
+        .or_else(|| tsconfigs.iter().find(|p| p.file_name() == Some("tsconfig.json")).cloned())
+        .or_else(|| tsconfigs.first().cloned())
+        .or_else(|| find_nearest_tsconfig(cwd));
+
+    Ok(if interactive && tsconfigs.len() > 1 {
+        let labels: Vec<String> = tsconfigs.iter().map(|p| rel_display(p, cwd)).collect();
+        let default_idx = default_tsconfig.as_ref().and_then(|d| tsconfigs.iter().position(|p| p == d)).unwrap_or(0);
+        let idx = prompter
+            .select("Which tsconfig defines your published files?", &labels, default_idx)
+            .map_err(|detail| FirkinError::PromptAborted { detail })?;
+        tsconfigs.get(idx).cloned()
+    } else {
+        default_tsconfig
+    })
+}
+
+fn init_specifier_extension(
+    ws_defaults: Option<&DefaultsToml>,
+    loaded_ts: Option<&LoadedTsconfig>,
+    pkg: Option<&PackageJsonInfo>,
+) -> (crate::types::ResolvedExtension, String) {
+    match ws_defaults.and_then(|d| d.common.specifier_extension) {
+        Some(SpecifierExtension::None) => (crate::types::ResolvedExtension::None, "workspace defaults".to_owned()),
+        Some(SpecifierExtension::Js) => (crate::types::ResolvedExtension::Js, "workspace defaults".to_owned()),
+        Some(SpecifierExtension::Ts) => (crate::types::ResolvedExtension::Ts, "workspace defaults".to_owned()),
+        Some(SpecifierExtension::Auto) | None => loaded_ts.map_or_else(
+            || (crate::types::ResolvedExtension::None, "default".to_owned()),
+            |t| t.resolve_specifier_extension(pkg.and_then(|p| p.module_type.as_deref())),
+        ),
+    }
+}
+
+fn confirm_entries<P: InitPrompter>(
+    cwd: &Utf8Path,
+    discovered_entries: BTreeMap<String, Utf8PathBuf>,
+    module_entries: &[String],
+    interactive: bool,
+    prompter: &mut P,
+) -> Result<(BTreeMap<String, Utf8PathBuf>, Vec<String>)> {
+    let entry_list: Vec<(String, Utf8PathBuf)> =
+        discovered_entries.into_iter().filter(|(name, _)| !module_entries.contains(name)).collect();
+    Ok(if interactive && entry_list.len() > 1 {
+        let labels: Vec<String> = entry_list.iter().map(|(n, p)| format!("{n} -> {}", rel_display(p, cwd))).collect();
+        let defaults = vec![true; labels.len()];
+        let chosen = prompter
+            .multi_select("Confirm barrel entries (uncheck entries managed by another tool)", &labels, &defaults)
+            .map_err(|detail| FirkinError::PromptAborted { detail })?;
+        let mut active = BTreeMap::new();
+        let mut skipped = Vec::new();
+        for (idx, (name, path)) in entry_list.into_iter().enumerate() {
+            active.insert(name.clone(), path);
+            if !chosen.contains(&idx) {
+                skipped.push(name);
+            }
+        }
+        (active, skipped)
+    } else {
+        (entry_list.into_iter().collect(), Vec::new())
+    })
+}
+
 pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: std::io::Write>(
     cwd: &Utf8Path,
     interactive: bool,
@@ -99,26 +175,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
     let ws_defaults_owned = find_workspace_root(cwd).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
     let ws_defaults = ws_defaults_owned.as_ref().map(|(_, d)| d);
 
-    let tsconfigs = find_candidate_tsconfigs(cwd);
-    let default_tsconfig = ws_defaults
-        .and_then(|d| d.common.tsconfig.as_deref())
-        .map(|rel| if Utf8Path::new(rel).is_absolute() { Utf8PathBuf::from(rel) } else { cwd.join(rel) })
-        .filter(|p| p.is_file())
-        .or_else(|| tsconfigs.iter().find(|p| p.file_name() == Some("tsconfig.build.json")).cloned())
-        .or_else(|| tsconfigs.iter().find(|p| p.file_name() == Some("tsconfig.json")).cloned())
-        .or_else(|| tsconfigs.first().cloned())
-        .or_else(|| find_nearest_tsconfig(cwd));
-
-    let chosen_tsconfig = if interactive && tsconfigs.len() > 1 {
-        let labels: Vec<String> = tsconfigs.iter().map(|p| rel_display(p, cwd)).collect();
-        let default_idx = default_tsconfig.as_ref().and_then(|d| tsconfigs.iter().position(|p| p == d)).unwrap_or(0);
-        let idx = prompter
-            .select("Which tsconfig defines your published files?", &labels, default_idx)
-            .map_err(|detail| FirkinError::PromptAborted { detail })?;
-        tsconfigs.get(idx).cloned()
-    } else {
-        default_tsconfig
-    };
+    let chosen_tsconfig = choose_tsconfig(cwd, ws_defaults, interactive, prompter)?;
 
     let loaded_ts = match chosen_tsconfig.as_deref() {
         Some(p) => Some(load_tsconfig(p)?.0),
@@ -131,15 +188,7 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
         loaded_ts.as_ref().and_then(|t| t.root_dir.as_deref()),
     )?;
 
-    let (spec_ext, spec_reason) = match ws_defaults.and_then(|d| d.common.specifier_extension) {
-        Some(SpecifierExtension::None) => (crate::types::ResolvedExtension::None, "workspace defaults".to_owned()),
-        Some(SpecifierExtension::Js) => (crate::types::ResolvedExtension::Js, "workspace defaults".to_owned()),
-        Some(SpecifierExtension::Ts) => (crate::types::ResolvedExtension::Ts, "workspace defaults".to_owned()),
-        Some(SpecifierExtension::Auto) | None => loaded_ts.as_ref().map_or_else(
-            || (crate::types::ResolvedExtension::None, "default".to_owned()),
-            |t| t.resolve_specifier_extension(pkg.as_ref().and_then(|p| p.module_type.as_deref())),
-        ),
-    };
+    let (spec_ext, spec_reason) = init_specifier_extension(ws_defaults, loaded_ts.as_ref(), pkg.as_ref());
     let strip_internal = ws_defaults.and_then(|d| d.common.strip_internal).unwrap_or(true);
     let inherited_cycles = ws_defaults.and_then(|d| d.common.cycles).unwrap_or(CyclePolicy::Warn);
 
@@ -172,26 +221,8 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
         nested_indices,
     )?;
 
-    let entry_list: Vec<(String, Utf8PathBuf)> =
-        discovered_entries.into_iter().filter(|(name, _)| !module_entries.contains(name)).collect();
-    let (active_entries, skipped_entries) = if interactive && entry_list.len() > 1 {
-        let labels: Vec<String> = entry_list.iter().map(|(n, p)| format!("{n} -> {}", rel_display(p, cwd))).collect();
-        let defaults = vec![true; labels.len()];
-        let chosen = prompter
-            .multi_select("Confirm barrel entries (uncheck entries managed by another tool)", &labels, &defaults)
-            .map_err(|detail| FirkinError::PromptAborted { detail })?;
-        let mut active = BTreeMap::new();
-        let mut skipped = Vec::new();
-        for (idx, (name, path)) in entry_list.into_iter().enumerate() {
-            active.insert(name.clone(), path);
-            if !chosen.contains(&idx) {
-                skipped.push(name);
-            }
-        }
-        (active, skipped)
-    } else {
-        (entry_list.into_iter().collect::<BTreeMap<_, _>>(), Vec::new())
-    };
+    let (active_entries, skipped_entries) =
+        confirm_entries(cwd, discovered_entries, &module_entries, interactive, prompter)?;
 
     let directory_module_entries = entries_with_nested_indices(cwd, &active_entries, &skipped_entries);
 

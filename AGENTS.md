@@ -54,6 +54,7 @@ Skills in [`.agents/skills/`](.agents/skills/) hold the detail: `rust-style`, `r
 - No wildcard `_` arm on enums this crate owns; a compile error on a new variant is the point. `[convention]`
 - Code never cites spec, criterion or plan IDs. Specs change; the code says what it guarantees in its own words, and tests name the behavior they prove. `[convention]`
 - Unit tests live in `<module>/tests.rs` behind `#[cfg(test)] mod tests;`, never inline. Binary and public-API tests go in `crates/*/tests/`. `[convention]`
+- Split modules by responsibility, one reason to change per file. Functions stay at or under 100 lines (clippy `too_many_lines`) and non-test source files at or under 600 (`just file-size`, part of `just lint`). `[lint]`
 
 ## Testing
 
@@ -81,7 +82,7 @@ A change is done when:
 
 - CI has passed on the PR. Until it has run, say it is pending.
 - Docs, comments, tests and dead code that described the old behavior are updated or removed.
-- A test guards the change and fails without it.
+- A regression test guards the change. Don't spend a step showing it fail first; `cargo mutants` on the changed modules shows the tests catch faults.
 - Nothing is skipped, dropped or defaulted without a count or a message.
 - Claims in the PR, docs and comments hold for the current code. Anything taken from another agent or an earlier run is rechecked or marked unverified.
 

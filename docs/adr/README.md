@@ -12,6 +12,7 @@ One line per ADR, with what it guards. Add a line when you add an ADR.
 - [2. TOML config, and no script config](0002-toml-config-and-no-script-config.md) (Accepted): `firkin.toml` only; no `package.json` field, no `firkin.config.ts`; plugins take the same options as an object.
 - [3. Cycle detection covers barrel-induced cycles only](0003-cycle-scope-is-barrel-induced-cycles.md) (Accepted): `export *` cycles and barrel self-imports; no whole-package graph; `michi-graph` if one is ever built.
 - [4. Barrels follow the package's declared export intent](0004-barrels-follow-declared-export-intent.md) (Proposed): `package.json` `exports` entries, `@internal`, `internal/` and `_` paths, no lifted `export default`, origin-aware duplicates, `omit`.
+- [5. Module facts with binding identity](0005-module-facts-with-binding-identity.md) (Proposed): the cache holds policy-free facts; exports are identified by declaration; entry policy is a filter with counts; plans carry their inputs. Export edges only, never an import graph.
 
 Changing any of these needs a new ADR. Proposed ADRs become Accepted when the owner confirms them.
 

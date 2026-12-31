@@ -48,10 +48,17 @@ coverage-html:
     cargo llvm-cov nextest --workspace --all-features --locked --html --open
 
 # Format check, clippy with and without default features, and typos, the same as CI's lint job
-lint: typos
+lint: typos file-size
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+
+# Fail when a non-test Rust source file passes 600 lines; split it by responsibility
+file-size:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    over=$(find crates/*/src -name '*.rs' ! -name tests.rs -exec wc -l {} + | awk '$2 != "total" && $1 > 600')
+    if [ -n "$over" ]; then echo "non-test source files over 600 lines:"; echo "$over"; exit 1; fi
 
 # Clippy on the crates moon reports as affected, in one cargo invocation
 lint-affected:
@@ -135,7 +142,7 @@ mutants:
 # Generate barrels for pinned public libraries and type-check them; report only. Needs network. On demand only, not
 # part of `just ci`. Pass library names to run a subset, e.g. `just corpus remeda`.
 corpus *libraries:
-    cargo build --release --locked -p firkin
+    cargo build --release --locked -p orin-firkin --bin firkin
     node scripts/corpus.mjs {{ libraries }}
 
 # Criterion benchmarks across the workspace.

@@ -35,6 +35,8 @@ TypeScript's rules, which firkin must match:
 - `include` and `exclude` in an extending config replace the base's. They do not merge.
 - Relative paths in an inherited `include`, `exclude` or `files` resolve against the config file that declares them, not the extending config.
 - `extends` may be an array (TypeScript 5.0). Later entries override earlier ones.
+- An `extends` chain deeper than 64 configs is an error (`firkin::tsconfig::extends_depth`) naming the chain's first config. Real chains are a handful deep; the limit stops a crafted chain from exhausting the stack (a 1,793-deep chain aborted the process before the limit existed). `oxc_resolver` recurses into `extends` with no depth hook, so a pre-walk reads the `extends` configs a second time, outside `resolve_tsconfig`, to count depth. This departs from one read through one function ([ADR 0001](../adr/0001-rust-core-reads-tsconfig-through-oxc-resolver.md)) until the resolver offers a depth limit.
+- **Known gap.** `references` chain depth is unbounded inside `oxc_resolver`; a crafted deep `references` chain can still exhaust the stack.
 - `${configDir}` in paths resolves to the directory of the extending config (TypeScript 5.5).
 - A path with no wildcard that names a directory includes every supported file under it.
 - `exclude` filters only what `include` matched. A file named in `files` stays.

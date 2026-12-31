@@ -13,7 +13,7 @@ Canonical format: `firkin.toml`. Decision and trade-offs in [ADR 0002](../adr/00
 | tsconfig-derived values | See [03](03-tsconfig.md) |
 | Built-in defaults | Lowest |
 
-Project keys replace workspace defaults per key. Lists (such as `exclude`) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
+Project keys replace workspace defaults per key. Lists (`exclude`, `skip`, and `omit`) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. A CLI or plugin list replaces the file's list the same way. In a `--workspace` run, a CLI or programmatic `skip` name only has to exist in at least one project; a project without it skips nothing. A name in no project is `firkin::config::unknown_entry`, with a suggestion from the union of entry names. File `skip` lists and `[entry.<name>]` tables are checked per project. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
 
 Allowed keys under `[defaults]` (workspace root `firkin.toml` only): `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, `omit`, and `entries`. Allowed keys under `[workspace]`: `entries` (`"config"` or `"package-json"`). Setting `enabled = false` is per-project only.
 
@@ -59,7 +59,7 @@ cycles = "error"
 - **Globs only.** tsconfig uses globs, so `exclude` takes project-relative globs. The predecessor's `exclude_regex` is dropped in v0.1 (resolves [open question 4](11-research-and-decisions.md#open-questions)).
 - **No `extends` in v0.1.** Workspace root `[defaults]` covers shared settings. Per-file `firkin.toml` `extends` chains are deferred past v0.1.
 - **No `follow = "workspace"` in v0.1.** Cross-package star re-exports always behave as `follow = "never"` with a `star.unresolved` diagnostic ([05](05-monorepo.md#cross-package-star-re-exports)); `follow = "workspace"` is deferred past v0.1.
-- **Entry names.** A name is the barrel's identity (`index`, `server`, `icons/brands`). It maps to an output path, and `skip` and `[entry.<name>]` refer to it.
+- **Entry names.** A name is the barrel's identity (`index`, `server`, `icons/brands`). It maps to an output path, and `skip` and `[entry.<name>]` refer to it. A `skip` name or `[entry.<name>]` table that names no entry is an error (`firkin::config::unknown_entry`).
 - **No `include`.** The predecessor declared `include` but never wired it to the scanner. tsconfig `include` is the include list. If a project needs a narrower set, narrow the entry's source directory.
 - **Convention-internal default.** `exclude` defaults to `["**/internal/**", "**/_*", "**/_*/**"]`, counted as `internal/ or _-prefixed path`, and matched below each entry's source directory so an entry rooted inside such a directory keeps its files. Setting `exclude` replaces the default like any list, so `exclude = []` brings those files back and `exclude = ["**/*.gen.ts"]` brings them back too unless the patterns are repeated ([ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)).
 - **`omit`.** Export names left out of every barrel in the project, counted under `omit`. A name that matches no export in any entry is a `config.unmatched-omit` warning, never silent. Names from workspace `[defaults]` are shared by every member and are not checked per project. It replaces per key like `exclude`.

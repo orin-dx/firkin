@@ -147,18 +147,6 @@ fn coalesce_file_exports(files: &[FileExports]) -> Vec<(&FileExports, Vec<Symbol
     coalesced
 }
 
-fn duplicate_warning(name: &str, winning: &str, losing: &str, losing_file: Utf8PathBuf) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticLevel::Warn,
-        "export.duplicate",
-        format!("Duplicate export \"{name}\" from \"{losing}\", already exported from \"{winning}\""),
-        Some(losing_file),
-    )
-    .with_field("symbol", name)
-    .with_field("winning", winning)
-    .with_field("losing", losing)
-}
-
 struct LeftOut<'a> {
     kept: Vec<(&'a FileExports, Vec<Symbol<'a>>)>,
     omitted: BTreeMap<OmitReason, usize>,
@@ -285,15 +273,15 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
                         continue;
                     }
 
-                    diagnostics.push(duplicate_warning(name, file.rel_path.as_str(), prev_rel.as_str(), prev_abs));
+                    diagnostics.push(duplicate_export_diagnostic(name, &prev_rel, &file.rel_path, prev_abs));
                     continue;
                 }
 
                 if !same_binding && !is_reexport_chain(&winner.rel_path, &file.rel_path) {
-                    diagnostics.push(duplicate_warning(
+                    diagnostics.push(duplicate_export_diagnostic(
                         name,
-                        winner.rel_path.as_str(),
-                        file.rel_path.as_str(),
+                        &file.rel_path,
+                        &winner.rel_path,
                         file.abs_path.clone(),
                     ));
                 }
@@ -317,44 +305,7 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
         per_file_surviving.push((file, surviving));
     }
 
-    let mut emit_groups: Vec<EmitGroup<'_>> = per_file_surviving
-        .into_iter()
-        .filter(|(_, surviving)| !surviving.is_empty())
-        .map(|(file, surviving)| EmitGroup {
-            spec: format_specifier_with_stems(&file.rel_path, opts.extension, &non_index_stems),
-            file,
-            surviving,
-        })
-        .collect();
-    emit_groups.sort_by(|a, b| a.spec.cmp(&b.spec).then_with(|| a.file.rel_path.cmp(&b.file.rel_path)));
-
-    let mut lines: Vec<String> = Vec::new();
-    let mut emitted_specifiers: FxHashMap<String, RelativePath> = FxHashMap::default();
-    for EmitGroup { spec, file, surviving } in emit_groups {
-        if let Some(first_rel) = emitted_specifiers.get(&spec) {
-            if first_rel != &file.rel_path {
-                diagnostics.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Warn,
-                        "export.specifier-collision",
-                        format!(
-                            "Module specifier \"{spec}\" is ambiguous between \"{}\" and \"{}\"; rename one file or use `specifier_extension = \"ts\"`",
-                            first_rel.as_str(),
-                            file.rel_path.as_str(),
-                        ),
-                        Some(file.abs_path.clone()),
-                    )
-                    .with_field("specifier", spec.as_str())
-                    .with_field("first", first_rel.as_str())
-                    .with_field("second", file.rel_path.as_str()),
-                );
-            }
-        } else {
-            emitted_specifiers.insert(spec.clone(), file.rel_path.clone());
-        }
-
-        format_export_lines(&surviving, &spec, opts.type_format, &mut lines);
-    }
+    let lines = emit_export_lines(per_file_surviving, opts, &non_index_stems, &mut diagnostics);
 
     Diagnostic::sort_deterministic(&mut diagnostics);
     diagnostics.dedup();
@@ -502,6 +453,74 @@ fn format_export_lines(symbols: &[(&str, ExportKind)], spec: &str, type_format: 
             }
         }
     }
+}
+
+/// Groups surviving exports by specifier in sorted order and formats their export lines, warning on specifier clashes.
+fn emit_export_lines<'a>(
+    per_file_surviving: Vec<(&'a FileExports, Vec<(&'a str, ExportKind)>)>,
+    opts: &GenerateOptions<'_>,
+    non_index_stems: &FxHashSet<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<String> {
+    let mut emit_groups: Vec<EmitGroup<'_>> = per_file_surviving
+        .into_iter()
+        .filter(|(_, surviving)| !surviving.is_empty())
+        .map(|(file, surviving)| EmitGroup {
+            spec: format_specifier_with_stems(&file.rel_path, opts.extension, non_index_stems),
+            file,
+            surviving,
+        })
+        .collect();
+    emit_groups.sort_by(|a, b| a.spec.cmp(&b.spec).then_with(|| a.file.rel_path.cmp(&b.file.rel_path)));
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut emitted_specifiers: FxHashMap<String, RelativePath> = FxHashMap::default();
+    for EmitGroup { spec, file, surviving } in emit_groups {
+        if let Some(first_rel) = emitted_specifiers.get(&spec) {
+            if first_rel != &file.rel_path {
+                diagnostics.push(specifier_collision_diagnostic(&spec, first_rel, file));
+            }
+        } else {
+            emitted_specifiers.insert(spec.clone(), file.rel_path.clone());
+        }
+
+        format_export_lines(&surviving, &spec, opts.type_format, &mut lines);
+    }
+    lines
+}
+
+fn duplicate_export_diagnostic(
+    name: &str,
+    losing: &RelativePath,
+    winning: &RelativePath,
+    file: Utf8PathBuf,
+) -> Diagnostic {
+    let (losing, winning) = (losing.as_str(), winning.as_str());
+    Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "export.duplicate",
+        format!("Duplicate export \"{name}\" from \"{losing}\", already exported from \"{winning}\""),
+        Some(file),
+    )
+    .with_field("symbol", name)
+    .with_field("winning", winning)
+    .with_field("losing", losing)
+}
+
+fn specifier_collision_diagnostic(spec: &str, first: &RelativePath, second: &FileExports) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "export.specifier-collision",
+        format!(
+            "Module specifier \"{spec}\" is ambiguous between \"{}\" and \"{}\"; rename one file or use `specifier_extension = \"ts\"`",
+            first.as_str(),
+            second.rel_path.as_str(),
+        ),
+        Some(second.abs_path.clone()),
+    )
+    .with_field("specifier", spec)
+    .with_field("first", first.as_str())
+    .with_field("second", second.rel_path.as_str())
 }
 
 #[cfg(test)]

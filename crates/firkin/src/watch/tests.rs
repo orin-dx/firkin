@@ -9,10 +9,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind, RemoveKind};
 use tempfile::TempDir;
 
+use super::events::{EventImpact, classify_event};
+use super::targets::prune_recursive_dirs;
 use super::*;
 use crate::config::ProjectOverrides;
 use crate::file_io::{atomic_write, canonicalize_utf8};
 use crate::session::{ExecutionTarget, TargetRequest, resolve_execution_target};
+use notify::EventKind;
 
 fn tempdir_utf8() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
