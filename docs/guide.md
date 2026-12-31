@@ -43,7 +43,8 @@ Running `firkin` with no `firkin.toml` reads your nearest `tsconfig.json` and `p
 - **`export default`:** never lifted into a barrel; each one is counted as `export default`.
 - **Entries:** when `package.json` has `exports`, each subpath that maps to a barrel source is an entry. A subpath whose source declares its own exports (`src/hash.ts` with `export function hash`) is an implementation module: it is published as written, never overwritten, and stays a member of the barrel that contains it (`entries.module-target` info). Without `exports`, the entry is `index = "src/index.ts"`. `[entries]` or `entries = "config"` overrides this.
 - **Duplicates:** a name that two files re-export from the same original declaration (`compat.ts` re-exporting `./array/chunk`) is not reported; a real clash still warns `export.duplicate` and the first file in path order wins.
-- **Overwrite safety:** inspects existing barrel files with OXC and refuses to overwrite hand-written non-barrel code unless `--force` is passed. Empty `export {};` files are treated as valid barrels.
+- **Overwrite safety:** inspects existing barrel files with OXC and refuses to overwrite hand-written non-barrel code, or to replace a barrel that has exports with an empty one, unless `--force` is passed. Empty `export {};` files are treated as valid barrels.
+- **Write containment:** an entry path must stay inside the project root lexically and after symlinks resolve, and no two entries may write the same file (compared case-insensitively).
 
 Run `firkin explain` anytime to inspect every derived value and its source, or `firkin explain <file>` to see why a specific file is included or excluded.
 
@@ -294,7 +295,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | `--specifier-extension <auto\|none\|js\|ts>` | `generate`, `verify`, `explain`, `watch` | Specifier extension style |
 | `--cycles <warn\|error\|off>` | `generate`, `verify`, `explain`, `watch` | Cycle diagnostic severity |
 | `--header` / `--no-header` | `generate`, `verify`, `explain`, `watch` | Include or omit the generated header comment |
-| `--force` | `generate`, `watch`, `init` | Overwrite non-barrel targets (or existing `firkin.toml` in `init`) |
+| `--force` | `generate`, `watch`, `init` | Overwrite non-barrel targets and replace a non-empty barrel with an empty one (or overwrite an existing `firkin.toml` in `init`) |
 | `--check` | `generate` | Verify without writing (alias for `firkin verify`) |
 | `--debounce-ms <ms>` | `watch` | Debounce window after the last file change (default `75`) |
 | `--yes` / `-y` | `init` | Accept detected defaults non-interactively |
@@ -308,6 +309,9 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | Code / Error | Why it happened | How to fix it |
 | --- | --- | --- |
 | `NonBarrelTarget` (`firkin::write::non_barrel_target`) | The target barrel file contains hand-written statements besides exports, comments, or `export {};`. | Move the hand-written code into a sibling module, add the entry name to `skip`, or pass `--force` once to replace it. |
+| `EmptyBarrel` (`firkin::write::empty_barrel`) | The entry matched no exports, and the existing barrel has some. Usually the tsconfig file set matched no scanned files, as with a `files`-only tsconfig. | Run `firkin explain` to see why files were excluded and fix `files`/`include`; pass `--force` if an empty barrel is intended. |
+| `EntryPathEscapesRoot` (`firkin::config::entry_escape`) | An entry output path leaves the project root, lexically (`../x.ts`) or through a symlinked directory such as `src` pointing elsewhere. Exit code 2. | Point the entry at a path inside the project, or replace the symlink with a real directory. |
+| `OutputCollision` (`firkin::workspace::output_collision`) | Two entries, in one project or two, write the same file. Paths are compared after resolving symlinks and folding case, so `src/a/index.ts` and `src/A/index.ts` collide. | Give each entry a distinct output path. |
 | `cycle.export-star` | Two or more files form a recursive `export *` loop (`a.ts -> b.ts -> a.ts`). | Replace one of the `export *` statements with explicit named re-exports or break the shared dependency into a leaf module. |
 | `cycle.barrel-self-import` | A file inside an entry's territory imports its own barrel (`../index`). | Import the target sibling module directly (`./theme`) instead of going through the barrel, or use `import type` if only types are needed. |
 | `export.duplicate` | Two scanned files export the same name for different declarations; the first file in sorted path order wins. Re-exports of one declaration are not reported. | Rename one export, exclude the unwanted file via `exclude` or `tsconfig.json`, list the name in `omit`, or mark internal helpers with `/** @internal */`. |
