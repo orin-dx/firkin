@@ -128,11 +128,12 @@ fn domain_error(err: &FirkinError) -> DomainError {
         | FirkinError::EntryPathEscapesRoot { .. }
         | FirkinError::Usage { .. }
         | FirkinError::TsconfigLoad { .. }
+        | FirkinError::TsconfigExtendsDepth { .. }
         | FirkinError::PackageJsonParse { .. }
         | FirkinError::NonUtf8Path { .. }
         | FirkinError::PromptAborted { .. } => ErrorCode::InvalidInput,
         FirkinError::NonBarrelTarget { .. } | FirkinError::OutputCollision { .. } => ErrorCode::Conflict,
-        FirkinError::Io(_) => ErrorCode::ExternalFailure,
+        FirkinError::Io(_) | FirkinError::PlanningThreads { .. } => ErrorCode::ExternalFailure,
     };
     DomainError::new(class, format!("[{}] {err}", err.code())).retryable(false).hint(err.help_text())
 }

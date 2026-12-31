@@ -181,6 +181,8 @@ fn render_error_toon_states_the_class_and_process_exit_code() {
     let rendered = render_error(&io, RenderFormat::Toon).unwrap();
     assert_eq!(rendered.lines().next(), Some("error: external_failure"));
     assert_eq!(rendered.lines().nth(2), Some("exit_code: 1"));
+    let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/proj/tsconfig.json"), limit: 64 };
+    assert_eq!(render_error(&too_deep, RenderFormat::Toon).unwrap().lines().next(), Some("error: invalid_input"));
 }
 
 #[test]
