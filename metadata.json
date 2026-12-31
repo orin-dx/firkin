@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB6NJK7FTNGNVZXAQ3CZYQTN",
+  "strategy": "manual-commit",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/spec/11-research-and-decisions.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 154460,
+    "cache_read_tokens": 1743007,
+    "output_tokens": 10538,
+    "api_call_count": 11,
+    "subagent_tokens": {
+      "input_tokens": 192,
+      "cache_creation_tokens": 831373,
+      "cache_read_tokens": 16611012,
+      "output_tokens": 72285,
+      "api_call_count": 95
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 962,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 959,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "0f46f2be93fbba3a168bfa5df6d1057875803b1a"
+  ]
+}
