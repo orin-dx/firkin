@@ -1488,3 +1488,55 @@ fn file_with_a_syntax_error_follows_none_of_its_star_exports() {
     assert_eq!(codes, vec!["parse.syntax-error"]);
     assert_eq!(cache.stats(), (1, 0));
 }
+
+#[test]
+fn cached_result_above_an_unresolved_alias_is_recomputed_once_the_alias_resolves() {
+    let dir = FixtureDir::new();
+    let (_, tsconfig_path) =
+        dir.write("tsconfig.json", r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"]}}}"#);
+    dir.write("lib/.keep", "");
+    dir.write("src/mid.ts", "export * from \"@lib/later\";\n");
+    let top = dir.write("src/top.ts", "export * from \"./mid\";\nexport const top = 1;\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(Some(&tsconfig_path));
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+    let first = analyze_files(std::slice::from_ref(&top), &ctx);
+    assert_eq!(first.files[0].exports, vec![export("top", ExportKind::Value)]);
+    let codes: Vec<&str> = first.diagnostics.iter().map(|diag| diag.code.as_str()).collect();
+    assert_eq!(codes, vec!["star.unresolved"]);
+
+    // Only `lib/` changes: nothing `src/top.ts` or `src/mid.ts` stamped tells the cache the alias now resolves.
+    dir.write("lib/later.ts", "export const later = 1;\n");
+    resolver.clear_cache();
+    let second = analyze_files(&[top], &ctx);
+    assert_eq!(second.files[0].exports, vec![export("later", ExportKind::Value), export("top", ExportKind::Value)]);
+    assert_eq!(second.diagnostics, Vec::<Diagnostic>::new());
+}
+
+/// The same ladder as above with every result cacheable: the warm pass validates each cached result once.
+#[test]
+fn warm_pass_over_a_cached_diamond_ladder_validates_each_result_once() {
+    const LEVELS: usize = 40;
+    let dir = FixtureDir::new();
+    for level in 0..LEVELS {
+        let next = if level + 1 < LEVELS {
+            format!("export * from \"./a{0:02}\";\nexport * from \"./b{0:02}\";\n", level + 1)
+        } else {
+            String::new()
+        };
+        for side in ["a", "b"] {
+            dir.write(&format!("src/{side}{level:02}.ts"), &format!("{next}export const {side}{level:02} = 1;\n"));
+        }
+    }
+    let top = dir.write("src/top.ts", "export * from \"./a00\";\nexport * from \"./b00\";\n");
+
+    let cache = ParseCache::new();
+    let ctx = default_ctx(&cache, &dir.root);
+    let first = analyze_files(std::slice::from_ref(&top), &ctx);
+    let second = analyze_files(&[top], &ctx);
+
+    assert_eq!(first.files[0].exports.len(), 2 * LEVELS);
+    assert_eq!(second.files[0].exports, first.files[0].exports);
+    assert_eq!(cache.stats(), (81, 1));
+}
