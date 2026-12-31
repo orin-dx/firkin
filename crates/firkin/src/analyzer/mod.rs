@@ -23,7 +23,7 @@ mod resolve;
 pub use self::cache::ParseCache;
 use self::graph::{analyze_one_file, emit_star_cycle_diagnostics};
 use self::parse::{parse_module, record_export_entry, sorted_export_items};
-use self::resolve::{normalize_path, source_type_for_path};
+use self::resolve::{normalize_path, normalize_scanned, source_type_for_path};
 
 /// Shared services and policy settings for parallel file analysis.
 #[derive(Debug)]
@@ -68,6 +68,8 @@ pub struct ExistingBarrel {
 struct SharedEnv<'a> {
     ctx: &'a AnalyzeContext<'a>,
     norm_root: Utf8PathBuf,
+    /// Normalized paths of the files being analyzed, spelled as the scanner found them on disk.
+    norm_files: FxHashSet<Utf8PathBuf>,
     norm_own_barrel: Option<Utf8PathBuf>,
     norm_barrels: FxHashSet<Utf8PathBuf>,
 }
@@ -107,7 +109,9 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     if let Some(own) = &norm_own_barrel {
         norm_barrels.insert(own.clone());
     }
-    let env = SharedEnv { ctx, norm_root: normalize_path(ctx.project_root), norm_own_barrel, norm_barrels };
+    let norm_root = normalize_path(ctx.project_root);
+    let norm_files = files.iter().map(|(_, abs)| normalize_scanned(abs, &norm_root)).collect();
+    let env = SharedEnv { ctx, norm_root, norm_files, norm_own_barrel, norm_barrels };
 
     let mut per_file: Vec<PerFileOutcome> = files
         .par_iter()

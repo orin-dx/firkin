@@ -13,6 +13,7 @@ pub(super) fn resolve_star_target(
     specifier: &str,
     resolver: Option<&Resolver>,
     norm_root: &Utf8Path,
+    norm_files: &FxHashSet<Utf8PathBuf>,
 ) -> StarResolution {
     let is_relative = is_relative_specifier(specifier);
 
@@ -22,7 +23,7 @@ pub(super) fn resolve_star_target(
         let Ok(utf8) = into_utf8_path(res.into_path_buf()) else {
             return StarResolution::UnresolvedBare;
         };
-        let norm = normalize_resolved(&utf8, norm_root);
+        let norm = normalize_resolved(&utf8, norm_files);
         // Enforce `follow = "never"` for cross-package `export *`: bare specifiers resolving
         // outside `norm_root` or inside `node_modules` are never followed.
         if !is_relative && (is_in_node_modules(&norm, norm_root) || !norm.starts_with(norm_root)) {
@@ -48,13 +49,13 @@ pub(super) fn resolve_barrel_target(
     specifier: &str,
     resolver: Option<&Resolver>,
     norm_barrels: &FxHashSet<Utf8PathBuf>,
-    norm_root: &Utf8Path,
+    norm_files: &FxHashSet<Utf8PathBuf>,
 ) -> Option<Utf8PathBuf> {
     if let Some(resolver) = resolver
         && let Some(res) = resolve_with_retry(resolver, from_file, specifier)
         && let Ok(utf8) = into_utf8_path(res.into_path_buf())
     {
-        let norm = normalize_resolved(&utf8, norm_root);
+        let norm = normalize_resolved(&utf8, norm_files);
         return norm_barrels.contains(&norm).then_some(norm);
     }
 
@@ -197,10 +198,22 @@ pub(super) fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
 
 /// Normalizes a path returned by the resolver.
 ///
-/// The resolver follows symlinks, so a result under the canonical `norm_root` is already real and only needs its
-/// `.`/`..` components folded; that skips one `realpath` per resolved specifier. Anything else is canonicalized.
-fn normalize_resolved(path: &Utf8Path, norm_root: &Utf8Path) -> Utf8PathBuf {
-    if path.starts_with(norm_root) { normalize_lexical(path) } else { normalize_path(path) }
+/// The resolver follows symlinks but keeps the specifier's spelling, which on a case-insensitive file system can differ
+/// from the name on disk (`./Cyc2` finding `cyc2.ts`). A lexical match against a scanned file proves the spelling, so
+/// only paths outside that set pay for a `realpath`.
+fn normalize_resolved(path: &Utf8Path, norm_files: &FxHashSet<Utf8PathBuf>) -> Utf8PathBuf {
+    let lexical = normalize_lexical(path);
+    if norm_files.contains(&lexical) { lexical } else { normalize_path(path) }
+}
+
+/// Normalizes a scanned file path: lexically when it is under the canonical `norm_root`, which the scanner's directory
+/// walk spells as on disk, and with `realpath` otherwise.
+pub(super) fn normalize_scanned(abs_path: &Utf8Path, norm_root: &Utf8Path) -> Utf8PathBuf {
+    if abs_path.is_absolute() && abs_path.starts_with(norm_root) {
+        normalize_lexical(abs_path)
+    } else {
+        normalize_path(abs_path)
+    }
 }
 
 pub(super) fn hash_dir_entries(dir: &Utf8Path) -> std::io::Result<ContentHash> {

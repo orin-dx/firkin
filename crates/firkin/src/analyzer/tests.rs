@@ -1358,3 +1358,71 @@ fn builtin_and_package_misses_keep_cached_resolutions_with_and_without_a_tsconfi
         assert_eq!(after.files[0].exports, vec![export("FromDir", ExportKind::Value)], "tsconfig: {with_tsconfig}");
     }
 }
+
+/// On a case-insensitive file system `./Cyc2` finds `cyc2.ts`. The cycle chain and the parse cache use the spelling on
+/// disk, so the file is parsed once and the chain names files that exist.
+#[test]
+fn star_specifier_with_different_case_reports_the_on_disk_spelling() {
+    let dir = FixtureDir::new();
+    let cyc1 = dir.write("src/cyc1.ts", "export * from \"./Cyc2\";\nexport const One = 1;\n");
+    let cyc2 = dir.write("src/cyc2.ts", "export * from \"./cyc1\";\nexport const Two = 2;\n");
+    let case_insensitive = dir.root.join("SRC/CYC2.TS").is_file();
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(&[cyc1, cyc2], &ctx);
+
+    let diags: Vec<_> =
+        out.diagnostics.iter().map(|d| (d.code.as_str(), d.fields.get("chain").map_or("", String::as_str))).collect();
+    if case_insensitive {
+        assert_eq!(diags, vec![("cycle.export-star", "src/cyc1.ts -> src/cyc2.ts -> src/cyc1.ts")]);
+        assert_eq!(cache.stats().0, 4);
+    } else {
+        assert_eq!(diags, vec![("star.missing-target", "")]);
+    }
+}
+
+#[test]
+fn base_url_miss_finds_the_file_once_it_is_created_with_the_same_resolver() {
+    let dir = FixtureDir::new();
+    drop(dir.write("tsconfig.json", r#"{ "compilerOptions": { "baseUrl": "./src/lib" } }"#));
+    let facade = dir.write("src/facade.ts", "export * from \"late\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(Some(&dir.root.join("tsconfig.json")));
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+    let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
+    assert_eq!(missing.files[0].exports, vec![]);
+
+    drop(dir.write("src/lib/late.ts", "export const Late = 1;\n"));
+
+    let found = analyze_files(&[facade], &ctx);
+    assert_eq!(found.files[0].exports, vec![export("Late", ExportKind::Value)]);
+}
+
+/// A tsconfig that cannot be parsed leaves open whether a bare specifier is an alias, so its miss still clears the
+/// cache: the cached `./helpers` lookup is dropped and the shadowing `helpers.ts` is found.
+#[test]
+fn bare_miss_with_an_unloadable_tsconfig_clears_cached_resolutions() {
+    let dir = FixtureDir::new();
+    drop(dir.write("tsconfig.json", "{ not json"));
+    drop(dir.write("src/helpers/index.ts", "export const FromDir = 1;\n"));
+    let first = dir.write("src/first.ts", "export * from \"./helpers\";\n");
+    let bare = dir.write("src/bare.ts", "export * from \"left-pad\";\n");
+    let second = dir.write("src/second.ts", "export * from \"./helpers\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(Some(&dir.root.join("tsconfig.json")));
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+    let primed = analyze_files(&[first], &ctx);
+    assert_eq!(primed.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+
+    drop(dir.write("src/helpers.ts", "export const FromShadowFile = 2;\n"));
+    drop(analyze_files(&[bare], &ctx));
+
+    let after = analyze_files(&[second], &ctx);
+    assert_eq!(after.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+}

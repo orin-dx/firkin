@@ -8,9 +8,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::cache::CachedAnalysis;
 use super::parse::{RecordedImport, StarExport, parse_single_file, sorted_export_items};
-use super::resolve::{format_rel_path, hash_dir_entries, normalize_path, resolve_barrel_target, resolve_star_target};
+use super::resolve::{
+    format_rel_path, hash_dir_entries, normalize_scanned, resolve_barrel_target, resolve_star_target,
+};
 use super::{AnalyzeContext, PerFileOutcome, SharedEnv};
-use crate::file_io::{ContentHash, FileSnapshot, FileStamp, normalize_lexical, read_snapshot, read_stamp};
+use crate::file_io::{ContentHash, FileSnapshot, FileStamp, read_snapshot, read_stamp};
 use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportKind, FileExports, RelativePath};
 
 /// Classification of a star re-export target lookup.
@@ -26,6 +28,7 @@ struct StarWalkState<'a> {
     allocator: &'a mut Allocator,
     ctx: &'a AnalyzeContext<'a>,
     norm_root: &'a Utf8Path,
+    norm_files: &'a FxHashSet<Utf8PathBuf>,
     norm_own_barrel: Option<&'a Utf8Path>,
     stack: Vec<Utf8PathBuf>,
     visited: FxHashMap<Utf8PathBuf, FxHashMap<String, ExportKind>>,
@@ -43,12 +46,7 @@ pub(super) fn analyze_one_file(
     abs_path: &Utf8Path,
     env: &SharedEnv<'_>,
 ) -> PerFileOutcome {
-    // Avoid a `realpath` syscall per file when already anchored beneath the canonical project root.
-    let norm_path = if abs_path.is_absolute() && abs_path.starts_with(&env.norm_root) {
-        normalize_lexical(abs_path)
-    } else {
-        normalize_path(abs_path)
-    };
+    let norm_path = normalize_scanned(abs_path, &env.norm_root);
     let cache_key = (norm_path.clone(), env.ctx.strip_internal, env.ctx.tsconfig_key.map(Utf8Path::to_path_buf));
 
     let cached = if let Some(hit) = env.ctx.cache.lookup(&cache_key) {
@@ -80,6 +78,7 @@ pub(super) fn analyze_one_file(
             allocator,
             ctx: env.ctx,
             norm_root: &env.norm_root,
+            norm_files: &env.norm_files,
             norm_own_barrel: env.norm_own_barrel.as_deref(),
             stack: Vec::new(),
             visited: FxHashMap::default(),
@@ -222,23 +221,24 @@ impl StarWalkState<'_> {
         exports: &mut FxHashMap<String, ExportKind>,
         retry_stale_resolution: bool,
     ) -> bool {
-        let target = match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root) {
-            StarResolution::Resolved(target) => target,
-            StarResolution::ExternalPackage => {
-                self.push_unresolved_bare_diag(from_file, &star.specifier);
-                return false;
-            }
-            StarResolution::UnresolvedBare => {
-                // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
-                self.skip_cache = true;
-                self.push_unresolved_bare_diag(from_file, &star.specifier);
-                return false;
-            }
-            StarResolution::MissingTarget { tried } => {
-                self.push_missing_target_diag(from_file, &star.specifier, tried.as_deref());
-                return false;
-            }
-        };
+        let target =
+            match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root, self.norm_files) {
+                StarResolution::Resolved(target) => target,
+                StarResolution::ExternalPackage => {
+                    self.push_unresolved_bare_diag(from_file, &star.specifier);
+                    return false;
+                }
+                StarResolution::UnresolvedBare => {
+                    // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
+                    self.skip_cache = true;
+                    self.push_unresolved_bare_diag(from_file, &star.specifier);
+                    return false;
+                }
+                StarResolution::MissingTarget { tried } => {
+                    self.push_missing_target_diag(from_file, &star.specifier, tried.as_deref());
+                    return false;
+                }
+            };
 
         // Never follow `export *` into this entry's own barrel: it would re-import the entry's deleted exports in a
         // zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
@@ -405,7 +405,7 @@ fn check_barrel_self_imports(
 
     for (file_path, import) in imports {
         let Some(barrel_path) =
-            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels, &env.norm_root)
+            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels, &env.norm_files)
         else {
             continue;
         };
