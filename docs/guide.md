@@ -19,6 +19,12 @@ pnpm add -D @orin-dx/firkin
 firkin = "https://raw.githubusercontent.com/orin-dx/firkin/main/proto/firkin.toml"
 ```
 
+**Cargo** (builds from source; installs `firkin` and `frk`):
+
+```bash
+cargo install orin-firkin
+```
+
 Prebuilt archives (`firkin-<target>.tar.gz`) are also published on [GitHub Releases](https://github.com/orin-dx/firkin/releases).
 
 **Supported platforms:** macOS (`arm64`, `x64`) and Linux glibc `>= 2.28` (`x64`, `arm64`). Windows is not supported.

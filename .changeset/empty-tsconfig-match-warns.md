@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": minor
+"cargo/orin-firkin": minor
 ---
 
 **`scan.empty-tsconfig-match` is now a warning:** when `tsconfig.json` leaves an entry with no files to export, `firkin` warns instead of logging an `info` line, so an empty barrel written over a public index no longer goes unnoticed.
