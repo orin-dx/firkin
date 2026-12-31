@@ -113,7 +113,7 @@ fn interactive_init_prompt_abort_and_declining_workspace_root_init() {
     let aborted = run_init_with_prompter(&root, true, false, &mut abort_prompter, &mut out, &mut err).unwrap_err();
     assert!(matches!(aborted, FirkinError::PromptAborted { .. }));
     assert_eq!(aborted.code(), "firkin::init::aborted");
-    assert_eq!(exit_code_for_error(&aborted), 1);
+    assert_eq!(aborted.exit_code(), 1);
 
     // Declining workspace root config falls through to normal project init.
     let mut decline_ws = MockPrompter::from_ok(vec![0], vec![], vec![false, false]);

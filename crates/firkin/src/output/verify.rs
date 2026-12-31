@@ -32,28 +32,20 @@ pub fn render_verify(
                 sorted_entries.sort_by_key(|entry| entry.in_sync);
             }
             let window = ListWindow::new(sorted_entries, opts.limit);
-            let rows = window
-                .outcome
-                .kept
-                .iter()
-                .map(|e| {
-                    vec![
-                        ToonValue::from(e.file.as_str()),
-                        ToonValue::from(if e.in_sync { "ok" } else { "stale" }),
-                        ToonValue::Int(i64::try_from(e.missing_exports.len()).unwrap_or(i64::MAX)),
-                        ToonValue::Int(i64::try_from(e.extra_exports.len()).unwrap_or(i64::MAX)),
-                    ]
-                })
-                .collect();
             let ok_count = report.entries.len().saturating_sub(report.stale);
             let mut resp = AgentResponse::new("verify")
                 .truncated_section(
-                    Section::toon(
-                        "verify",
-                        vec!["file".to_owned(), "status".to_owned(), "missing".to_owned(), "extra".to_owned()],
-                        rows,
-                    ),
+                    "verify",
+                    vec!["file".to_owned(), "status".to_owned(), "missing".to_owned(), "extra".to_owned()],
                     &window.outcome,
+                    |e| {
+                        vec![
+                            ToonValue::from(e.file.as_str()),
+                            ToonValue::from(if e.in_sync { "ok" } else { "stale" }),
+                            ToonValue::Int(i64::try_from(e.missing_exports.len()).unwrap_or(i64::MAX)),
+                            ToonValue::Int(i64::try_from(e.extra_exports.len()).unwrap_or(i64::MAX)),
+                        ]
+                    },
                     window.limit_guidance(),
                 )
                 .section(Section::kv(
@@ -86,7 +78,7 @@ pub fn render_verify(
                 displayed.sort_by_key(|entry| entry.in_sync);
             }
             let window = ListWindow::new(displayed, opts.limit);
-            for entry in &window.outcome.kept {
+            for entry in window.outcome.kept() {
                 if entry.in_sync {
                     push_line(&mut out, &format!("ok {}", entry.file));
                 } else {
@@ -104,7 +96,7 @@ pub fn render_verify(
                     }
                 }
             }
-            let hidden_stale = report.stale.saturating_sub(window.outcome.kept.iter().filter(|e| !e.in_sync).count());
+            let hidden_stale = report.stale.saturating_sub(window.outcome.kept().iter().filter(|e| !e.in_sync).count());
             render_text_truncation_hint(&mut out, &window, "barrels", opts.quiet && hidden_stale == 0);
             render_text_diagnostics(&mut out, &report.diagnostics, opts.limit, opts.quiet);
             if report.stale > 0 && !opts.quiet {

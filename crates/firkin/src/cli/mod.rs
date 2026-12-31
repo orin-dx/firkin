@@ -45,7 +45,7 @@ pub fn execute<W1: std::io::Write, W2: std::io::Write>(cli: Cli, stdout: &mut W1
     match execute_inner(cli, stdout, stderr) {
         Ok(code) => code,
         Err(err) => {
-            let code = exit_code_for_error(&err);
+            let code = err.exit_code();
             write_fatal_error(err, error_format, stderr);
             ExitCode::from(code)
         }
@@ -63,10 +63,6 @@ fn write_fatal_error<W: std::io::Write>(err: FirkinError, format: RenderFormat, 
             drop(write_block(stderr, &rendered));
         }
     }
-}
-
-const fn exit_code_for_error(err: &FirkinError) -> u8 {
-    if err.is_config_or_usage_error() { 2 } else { 1 }
 }
 
 fn build_overrides(pipeline: &PipelineArgs) -> crate::error::Result<ProjectOverrides> {
