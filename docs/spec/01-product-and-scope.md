@@ -12,7 +12,7 @@ Part of [Orin DX](https://orin-dx.com) (`github.com/orin-dx`). Agent-facing outp
 
 | Item | Decision |
 | --- | --- |
-| Crate | `firkin` in the workspace, not published: the crates.io name is taken by an unrelated project (checked 2026-12-25). Distribution is GitHub Release binaries, like the callisto CLI, plus npm |
+| Crate | `orin-firkin` on crates.io, because `firkin` belongs to an unrelated project; the library and binaries keep the name `firkin`. Distribution is crates.io, GitHub Release binaries and npm |
 | Binaries | `firkin`, and `frk` as a short alias |
 | npm | `@orin-dx/firkin`, platform packages `@orin-dx/firkin-<platform>` |
 | Repo | `github.com/orin-dx/firkin` |

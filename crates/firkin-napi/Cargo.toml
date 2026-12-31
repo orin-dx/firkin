@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 camino.workspace = true
-firkin = { path = "../firkin", version = "0.0.0", default-features = false }
+firkin = { package = "orin-firkin", path = "../firkin", version = "0.0.0", default-features = false }
 napi = { version = "3.17", default-features = false, features = ["napi9", "dyn-symbols"] }
 napi-derive = "3.8"
 
