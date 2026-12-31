@@ -1,7 +1,12 @@
+use std::fs;
+
+use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::TempDir;
 
+use super::firkin_toml::{TOP_LEVEL_KEYS, find_closest_key};
 use super::*;
-use crate::types::RelativePath;
+use crate::error::FirkinError;
+use crate::types::{RelativePath, ResolvedExtension, ValueSource};
 
 fn temp_utf8_dir() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();

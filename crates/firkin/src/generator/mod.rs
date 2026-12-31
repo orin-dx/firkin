@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use oxc_syntax::identifier::is_identifier_name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -209,40 +209,17 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions) -> Generat
                     winner.kind = ExportKind::Value;
                     surviving.push((name, ExportKind::Value));
 
-                    let winning_str = file.rel_path.as_str();
-                    let losing_str = prev_rel.as_str();
-                    diagnostics.push(
-                        Diagnostic::new(
-                            DiagnosticLevel::Warn,
-                            "export.duplicate",
-                            format!(
-                                "Duplicate export \"{name}\" from \"{losing_str}\", already exported from \"{winning_str}\""
-                            ),
-                            Some(prev_abs),
-                        )
-                        .with_field("symbol", name)
-                        .with_field("winning", winning_str)
-                        .with_field("losing", losing_str),
-                    );
+                    diagnostics.push(duplicate_export_diagnostic(name, &prev_rel, &file.rel_path, prev_abs));
                     continue;
                 }
 
                 if !is_reexport_chain(&winner.rel_path, &file.rel_path) {
-                    let losing = file.rel_path.as_str();
-                    let winning_str = winner.rel_path.as_str();
-                    diagnostics.push(
-                        Diagnostic::new(
-                            DiagnosticLevel::Warn,
-                            "export.duplicate",
-                            format!(
-                                "Duplicate export \"{name}\" from \"{losing}\", already exported from \"{winning_str}\""
-                            ),
-                            Some(file.abs_path.clone()),
-                        )
-                        .with_field("symbol", name)
-                        .with_field("winning", winning_str)
-                        .with_field("losing", losing),
-                    );
+                    diagnostics.push(duplicate_export_diagnostic(
+                        name,
+                        &file.rel_path,
+                        &winner.rel_path,
+                        file.abs_path.clone(),
+                    ));
                 }
                 continue;
             }
@@ -274,21 +251,7 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions) -> Generat
     for EmitGroup { spec, file, surviving } in emit_groups {
         if let Some(first_rel) = emitted_specifiers.get(&spec) {
             if first_rel != &file.rel_path {
-                diagnostics.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Warn,
-                        "export.specifier-collision",
-                        format!(
-                            "Module specifier \"{spec}\" is ambiguous between \"{}\" and \"{}\"; rename one file or use `specifier_extension = \"ts\"`",
-                            first_rel.as_str(),
-                            file.rel_path.as_str(),
-                        ),
-                        Some(file.abs_path.clone()),
-                    )
-                    .with_field("specifier", spec.as_str())
-                    .with_field("first", first_rel.as_str())
-                    .with_field("second", file.rel_path.as_str()),
-                );
+                diagnostics.push(specifier_collision_diagnostic(&spec, first_rel, file));
             }
         } else {
             emitted_specifiers.insert(spec.clone(), file.rel_path.clone());
@@ -429,6 +392,40 @@ fn format_export_lines(symbols: &[(&str, ExportKind)], spec: &str, type_format: 
             }
         }
     }
+}
+
+fn duplicate_export_diagnostic(
+    name: &str,
+    losing: &RelativePath,
+    winning: &RelativePath,
+    file: Utf8PathBuf,
+) -> Diagnostic {
+    let (losing, winning) = (losing.as_str(), winning.as_str());
+    Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "export.duplicate",
+        format!("Duplicate export \"{name}\" from \"{losing}\", already exported from \"{winning}\""),
+        Some(file),
+    )
+    .with_field("symbol", name)
+    .with_field("winning", winning)
+    .with_field("losing", losing)
+}
+
+fn specifier_collision_diagnostic(spec: &str, first: &RelativePath, second: &FileExports) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "export.specifier-collision",
+        format!(
+            "Module specifier \"{spec}\" is ambiguous between \"{}\" and \"{}\"; rename one file or use `specifier_extension = \"ts\"`",
+            first.as_str(),
+            second.rel_path.as_str(),
+        ),
+        Some(second.abs_path.clone()),
+    )
+    .with_field("specifier", spec)
+    .with_field("first", first.as_str())
+    .with_field("second", second.rel_path.as_str())
 }
 
 #[cfg(test)]

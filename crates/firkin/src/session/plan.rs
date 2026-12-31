@@ -1,0 +1,350 @@
+//! Project and workspace planning: settings, entries and scanned file decisions per project.
+
+use std::sync::atomic::Ordering;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use rayon::prelude::*;
+
+use super::Session;
+use super::tsconfig_cache::CachedTsconfig;
+use crate::analyzer::{AnalyzeContext, analyze_files};
+use crate::config::{
+    DefaultsToml, FirkinToml, ProjectOverrides, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
+    resolve_project_settings, uses_package_json_entries,
+};
+use crate::error::Result;
+use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
+use crate::generator::{GenerateOptions, generate_barrel};
+use crate::scanner::{ScanRequest, scan_entry};
+use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
+use crate::types::{
+    Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry,
+};
+use crate::workspace::check_output_collisions;
+
+/// Outcome of isolated parallel workspace planning.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspacePlanResult {
+    /// Successfully planned projects sorted by project root.
+    pub plans: Vec<ProjectPlan>,
+    /// Error diagnostics for projects that failed to plan, sorted deterministically.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Whether any failed project hit a configuration or usage error (exit code 2).
+    pub has_config_error: bool,
+}
+
+fn collect_project_diagnostics(
+    loaded_tsconfig: Option<&LoadedTsconfig>,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    pkg_json: Option<&crate::config::PackageJsonInfo>,
+    settings: &crate::types::ProjectSettings,
+    overrides: &ProjectOverrides,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    if let Some(ts) = loaded_tsconfig {
+        diagnostics.extend(ts.diagnostics.iter().cloned());
+    }
+
+    if let Some((config_path, cfg)) = project_toml {
+        let is_workspace_root_config = workspace_defaults
+            .is_some_and(|(ws_path, _)| canonicalize_best_effort(ws_path) == canonicalize_best_effort(config_path));
+        if cfg.defaults.is_some() && !is_workspace_root_config {
+            diagnostics.push(Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "config.ignored-defaults",
+                "[defaults] is only read from a workspace root firkin.toml and is ignored here; set options at the top level instead",
+                Some(config_path.to_owned()),
+            ));
+        }
+    }
+
+    let opted_into_pkg_entries = uses_package_json_entries(
+        project_toml.map(|(_, cfg)| cfg),
+        workspace_defaults.map(|(_, d)| d),
+        overrides.entries_mode,
+    ) && overrides.entries.is_empty();
+
+    if let Some(pkg) = pkg_json {
+        if opted_into_pkg_entries {
+            for key in &pkg.unmapped_exports {
+                diagnostics.push(
+                    Diagnostic::new(
+                        DiagnosticLevel::Warn,
+                        "entries.unmapped",
+                        format!("package.json export `{key}` could not be mapped unambiguously to a source file"),
+                        Some(pkg.path.clone()),
+                    )
+                    .with_field("export", key.clone()),
+                );
+            }
+        }
+        if !pkg.side_effects_false {
+            diagnostics.push(Diagnostic::new(
+                DiagnosticLevel::Info,
+                "derived.lazy-barrel",
+                "package.json does not set `\"sideEffects\": false`; add it to unlock Rolldown and Rspack lazy barrel skipping",
+                Some(pkg.path.clone()),
+            ));
+        }
+    }
+    diagnostics.push(
+        Diagnostic::new(
+            DiagnosticLevel::Info,
+            "derived.specifier-extension",
+            format!(
+                "specifier_extension={} ({})",
+                settings.specifier_extension.value, settings.specifier_extension.source
+            ),
+            None,
+        )
+        .with_field("value", settings.specifier_extension.value.to_string()),
+    );
+    diagnostics
+}
+
+impl Session {
+    /// Computes a pure, side-effect-free [`ProjectPlan`] for a single project directory.
+    pub fn plan_project(
+        &self,
+        project_root: &Utf8Path,
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        explicit_config: Option<&Utf8Path>,
+        overrides: &ProjectOverrides,
+    ) -> Result<ProjectPlan> {
+        let project_root = canonicalize_utf8(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        let (config_path, project_toml): (Utf8PathBuf, Option<FirkinToml>) = if let Some(path) = explicit_config {
+            (path.to_path_buf(), Some(load_explicit_firkin_toml(path)?))
+        } else {
+            let default_path = project_root.join("firkin.toml");
+            let loaded = load_firkin_toml(&default_path)?;
+            (default_path, loaded)
+        };
+
+        let configured_tsconfig = overrides
+            .tsconfig
+            .as_deref()
+            .or_else(|| project_toml.as_ref().and_then(|c| c.common.tsconfig.as_deref()))
+            .or_else(|| workspace_defaults.and_then(|(_, d)| d.common.tsconfig.as_deref()));
+
+        let tsconfig_path = match configured_tsconfig {
+            Some(rel) => {
+                let p = Utf8Path::new(rel);
+                Some(if p.is_absolute() { p.to_path_buf() } else { project_root.join(p) })
+            }
+            None => find_nearest_tsconfig(&project_root),
+        };
+
+        let loaded_tsconfig = match tsconfig_path.as_deref() {
+            Some(p) => Some(self.load_tsconfig_cached(p, &project_root)?),
+            None => None,
+        };
+
+        let out_dir = loaded_tsconfig.as_ref().and_then(|t| t.0.out_dir.as_deref());
+        let root_dir = loaded_tsconfig.as_ref().and_then(|t| t.0.root_dir.as_deref());
+        let pkg_json = read_package_json(&project_root, out_dir, root_dir)?;
+
+        let settings = resolve_project_settings(
+            &project_root,
+            project_toml.as_ref().map(|c| (config_path.as_path(), c)),
+            workspace_defaults,
+            loaded_tsconfig.as_ref().map(|t| &t.0),
+            pkg_json.as_ref(),
+            overrides,
+        )?;
+
+        let mut project_diagnostics = collect_project_diagnostics(
+            loaded_tsconfig.as_ref().map(|t| &t.0),
+            project_toml.as_ref().map(|c| (config_path.as_path(), c)),
+            workspace_defaults,
+            pkg_json.as_ref(),
+            &settings,
+            overrides,
+        );
+
+        let effective_enabled =
+            overrides.enabled.or_else(|| project_toml.as_ref().and_then(|c| c.enabled)).unwrap_or(true);
+        if !effective_enabled {
+            let file = if overrides.enabled == Some(false) {
+                None
+            } else {
+                project_toml.as_ref().map(|_| config_path.clone())
+            };
+            project_diagnostics.push(Diagnostic::new(
+                DiagnosticLevel::Info,
+                "project.disabled",
+                "project is disabled (`enabled = false`); skipping barrel generation",
+                file,
+            ));
+            Diagnostic::sort_deterministic(&mut project_diagnostics);
+            project_diagnostics.dedup();
+            return Ok(ProjectPlan { project_root, settings, entries: Vec::new(), diagnostics: project_diagnostics });
+        }
+
+        Diagnostic::sort_deterministic(&mut project_diagnostics);
+        project_diagnostics.dedup();
+
+        let barrel_targets: Vec<Utf8PathBuf> =
+            settings.entries.value.iter().map(|e| canonicalize_best_effort(&e.output_path)).collect();
+
+        let mut entry_plans = Vec::new();
+        for entry in settings.entries.value.iter().filter(|e| !e.skipped) {
+            entry_plans.push(self.plan_entry(
+                entry,
+                &project_root,
+                &settings,
+                loaded_tsconfig.as_ref(),
+                &barrel_targets,
+            )?);
+        }
+
+        entry_plans.sort_by(|a, b| a.name.cmp(&b.name));
+
+        Ok(ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics })
+    }
+
+    /// Scans, analyzes and generates one entry of a project.
+    fn plan_entry(
+        &self,
+        entry: &ResolvedEntry,
+        project_root: &Utf8Path,
+        settings: &ProjectSettings,
+        loaded_tsconfig: Option<&CachedTsconfig>,
+        barrel_targets: &[Utf8PathBuf],
+    ) -> Result<EntryPlan> {
+        let resolver_ref = loaded_tsconfig.map(|t| t.1.as_ref());
+        let tsconfig_ref = loaded_tsconfig.map(|t| &t.0);
+        let tsconfig_filter = tsconfig_ref.map(|ts| move |p: &Utf8Path| ts.includes_file(p));
+        let scan_req = ScanRequest {
+            project_root,
+            entry,
+            user_exclude_globs: &settings.exclude.value,
+            tsconfig_filter: tsconfig_filter.as_ref().map(|f| f as &(dyn Fn(&Utf8Path) -> bool + Sync)),
+        };
+        let scan = scan_entry(&scan_req)?;
+        self.files_scanned.fetch_add(scan.files.len(), Ordering::Relaxed);
+
+        let own_barrel = canonicalize_best_effort(&entry.output_path);
+        let analyze_ctx = AnalyzeContext {
+            cache: &self.cache,
+            resolver: resolver_ref,
+            tsconfig_key: loaded_tsconfig.as_ref().map(|t| t.0.path.as_path()),
+            strip_internal: settings.strip_internal.value,
+            cycle_policy: settings.cycles.value,
+            own_barrel: Some(own_barrel.as_path()),
+            barrel_targets,
+            project_root,
+        };
+        let analyzed = analyze_files(&scan.files, &analyze_ctx);
+
+        let gen_opts = GenerateOptions {
+            type_format: settings.type_format.value,
+            extension: settings.specifier_extension.value,
+            header: settings.header.value,
+        };
+        let generated = generate_barrel(&analyzed.files, &gen_opts);
+
+        let mut diagnostics = scan.diagnostics;
+        if let Some(ts) = tsconfig_ref
+            && scan.files.is_empty()
+            && scan.excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) > 0
+        {
+            diagnostics.push(Diagnostic::new(
+                DiagnosticLevel::Warn,
+                "scan.empty-tsconfig-match",
+                format!(
+                    "tsconfig.json excluded all candidate files in `{}`; check {}",
+                    entry.source_dir,
+                    ts.selection_fields()
+                ),
+                Some(entry.source_dir.clone()),
+            ));
+        }
+        diagnostics.extend(analyzed.diagnostics);
+        diagnostics.extend(generated.diagnostics);
+        for diag in &mut diagnostics {
+            if let Some(file) = &mut diag.file
+                && file.is_relative()
+            {
+                *file = project_root.join(file.as_path());
+            }
+        }
+        Diagnostic::sort_deterministic(&mut diagnostics);
+        diagnostics.dedup();
+
+        let matched_files = scan
+            .files
+            .iter()
+            .map(|(_, abs)| abs.strip_prefix(project_root).map_or_else(|_| abs.clone(), Utf8Path::to_path_buf))
+            .collect();
+
+        Ok(EntryPlan {
+            name: entry.name.clone(),
+            output_path: entry.output_path.clone(),
+            content: generated.content,
+            export_count: generated.export_count,
+            matched_files,
+            excluded_counts: scan.excluded_counts,
+            file_decisions: scan.file_decisions,
+            diagnostics,
+        })
+    }
+
+    /// Plans multiple workspace projects in parallel and validates there are no output collisions.
+    pub fn plan_workspace(
+        &self,
+        projects: &[Utf8PathBuf],
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        overrides: &ProjectOverrides,
+    ) -> Result<Vec<ProjectPlan>> {
+        let mut plans = projects
+            .par_iter()
+            .map(|root| self.plan_project(root, workspace_defaults, None, overrides))
+            .collect::<Result<Vec<_>>>()?;
+        plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        check_output_collisions(&plans)?;
+        Ok(plans)
+    }
+
+    /// Plans multiple workspace projects in parallel, isolating per-project failures as error
+    /// diagnostics while preserving structured error classification (`has_config_error`).
+    pub fn plan_workspace_isolated(
+        &self,
+        projects: &[Utf8PathBuf],
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        overrides: &ProjectOverrides,
+    ) -> Result<WorkspacePlanResult> {
+        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = projects
+            .par_iter()
+            .map(|root| (root, self.plan_project(root, workspace_defaults, None, overrides)))
+            .collect();
+
+        let mut plans = Vec::with_capacity(results.len());
+        let mut diagnostics = Vec::new();
+        let mut has_config_error = false;
+        for (root, res) in results {
+            match res {
+                Ok(plan) => plans.push(plan),
+                Err(err) => {
+                    let is_config = err.is_config_or_usage_error();
+                    has_config_error |= is_config;
+                    diagnostics.push(
+                        Diagnostic::new(
+                            DiagnosticLevel::Error,
+                            "workspace.project-error",
+                            err.to_string(),
+                            Some(root.clone()),
+                        )
+                        .with_field("errorCode", err.code())
+                        .with_field("errorClass", if is_config { "config" } else { "runtime" }),
+                    );
+                }
+            }
+        }
+        plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        check_output_collisions(&plans)?;
+        Diagnostic::sort_deterministic(&mut diagnostics);
+        diagnostics.dedup();
+        Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
+    }
+}
