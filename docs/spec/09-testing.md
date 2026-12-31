@@ -6,7 +6,7 @@ Rules (from `AGENTS.md`):
 
 - Assert content, not presence: `assert_eq!` on the exact value.
 - Unit tests live in `<module>/tests.rs` behind `#[cfg(test)] mod tests;`, never inline.
-- A test guards every behavior change and fails without it.
+- A regression test guards every behavior change. No red-first step; `cargo mutants` on the changed modules checks that tests catch faults.
 - A function that mirrors an already-tested one gets a test asserting the same contract (sibling-path parity).
 - Accept an `insta` snapshot change only after confirming the new output is correct, not just different.
 
@@ -36,6 +36,14 @@ Implemented in Rust integration tests and fixtures. Each has a tsconfig that mak
 | `cycle-barrel-self-import` | Both `import` and `import type` forms; severity differs |
 | `peer-collision` | Peer at `src/hooks/` does not hide `src/utils/hooks/legacy.ts` |
 | `monorepo-moon` | Three projects, a shared types package, a moon workspace marker, one project with two entries |
+| `star-chain-deep` | A 2,000-file `export *` chain completes, exports the last file's names, and parses each file once |
+| `tsconfig-extends-too-deep` | A 65-deep `extends` chain is `firkin::tsconfig::extends_depth`, not an abort |
+| `symlinked-src` | A symlinked `src` that resolves outside the project root is `firkin::config::entry_escape` naming the resolved target, and no directory or file is created outside |
+| `case-collision` | `src/a/index.ts` and `src/A/index.ts` entries are `firkin::workspace::output_collision` (exit code 1) on every file system, Linux included, because the whole canonical path is case-folded |
+| `peer-barrels-converge` | Two entries whose barrels re-export each other: one `generate`, then `verify` exits 0 |
+| `type-reexport-identity` | `b.ts` re-exports `a.ts`'s type alias without `type`; the barrel has `export type { T } from "./a"`, no duplicate warning, and `tsc --noEmit` passes under `isolatedModules` |
+| `files-only-tsconfig` | A `files`-only tsconfig that matches no scanned files refuses to overwrite a non-empty barrel (`firkin::write::empty_barrel`) |
+| `unknown-entry-name` | A `skip` name or `[entry.<name>]` table that names no entry is `firkin::config::unknown_entry` |
 
 Expected `tsc` behavior in `nodenext-*` and `bundler-resolution` is the oracle for the specifier table in [03](03-tsconfig.md#specifier-extensions). If `tsc` disagrees with the table, the table is wrong.
 
@@ -64,6 +72,10 @@ Added:
 14. Verify after generate is always in sync.
 15. Any tsconfig `include` that matches no files yields an empty barrel and a diagnostic, never a panic.
 16. Peer boundaries use path components: for any two directory names where one is a string prefix of the other, no cross-exclusion.
+17. Session equivalence: for any sequence of file edits and config changes, a long-lived `Session` returns the same plan as a fresh one. This is the guard for the parse cache.
+18. Input completeness: editing, adding or removing a file that is not among a plan's inputs leaves the plan unchanged. Watch, NAPI and the plugins depend on this.
+19. One run converges: after one `generate`, `verify` is in sync, including entries whose barrels re-export each other.
+20. Each file is parsed at most once per project in a run (session stats count parses). A workspace plan may parse a file once for each project that reaches it.
 
 Path strategies exclude reserved names (`node_modules`, `dist`, `target`, `index`) and use short lowercase names so collisions occur.
 
@@ -108,7 +120,9 @@ Rust integration tests in `crates/firkin/tests/` drive the real `firkin` binary 
 
 Those numbers are from macOS arm64 (release with LTO). See [docs/benchmarks.md](../benchmarks.md) for full cold CLI and competitor measurements.
 
-Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pull request. Not CI-gated until a stable runner class exists.
+Planned groups, added with the performance work in [10](10-implementation-plan.md#m8-correctness-containment-and-speed): `star_chain_500` (500-file `export *` chain), `single_10k` (10,000 files, one entry), and `single_10k_builtins` (the same, with two Node builtin imports per file). The cold CLI on the same shapes is measured with `hyperfine`, reporting user plus system time, and recorded in [docs/benchmarks.md](../benchmarks.md).
+
+Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pull request. A performance change records before and after medians in `docs/benchmarks.md`. Not CI-gated until a stable runner class exists.
 
 ## Real-world corpus
 
