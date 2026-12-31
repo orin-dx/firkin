@@ -258,6 +258,18 @@ impl FirkinError {
         }
     }
 
+    /// Returns the process exit code for this error: 2 for configuration and usage errors, 1 otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// # use firkin::FirkinError;
+    /// assert_eq!(FirkinError::Usage { message: "bad flag".to_owned() }.exit_code(), 2);
+    /// ```
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
+        if self.is_config_or_usage_error() { 2 } else { 1 }
+    }
+
     /// Returns `true` for configuration and CLI usage errors (exit code 2 / `InvalidArg`).
     ///
     /// # Examples

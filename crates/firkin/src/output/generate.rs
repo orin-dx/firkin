@@ -28,23 +28,19 @@ pub fn render_generate(
         RenderFormat::Json => to_pretty_json(&WireGenerateReport::from(&report)),
         RenderFormat::Toon => {
             let window = ListWindow::new(report.entries.clone(), opts.limit);
-            let rows = window
-                .outcome
-                .kept
-                .iter()
-                .map(|e| {
-                    vec![
-                        ToonValue::from(e.file.as_str()),
-                        ToonValue::from(if e.changed { "wrote" } else { "unchanged" }),
-                        ToonValue::Int(i64::try_from(e.export_count).unwrap_or(i64::MAX)),
-                    ]
-                })
-                .collect();
             let total_skipped: usize = report.skipped_files.values().sum();
             let mut resp = AgentResponse::new("barrels")
                 .truncated_section(
-                    Section::toon("barrels", vec!["file".to_owned(), "status".to_owned(), "exports".to_owned()], rows),
+                    "barrels",
+                    vec!["file".to_owned(), "status".to_owned(), "exports".to_owned()],
                     &window.outcome,
+                    |e| {
+                        vec![
+                            ToonValue::from(e.file.as_str()),
+                            ToonValue::from(if e.changed { "wrote" } else { "unchanged" }),
+                            ToonValue::Int(i64::try_from(e.export_count).unwrap_or(i64::MAX)),
+                        ]
+                    },
                     window.limit_guidance(),
                 )
                 .section(Section::kv(
@@ -75,7 +71,7 @@ fn render_generate_text(report: &GenerateReport, opts: RenderOptions) -> String 
             push_line(&mut out, "summary: 0 written, 0 unchanged, 0 files skipped");
         } else {
             let window = ListWindow::new(report.entries.clone(), opts.limit);
-            for entry in &window.outcome.kept {
+            for entry in window.outcome.kept() {
                 let verb = if entry.changed { "wrote" } else { "unchanged" };
                 push_line(&mut out, &format!("{verb} {} ({} exports)", entry.file, entry.export_count));
             }
