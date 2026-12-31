@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": minor
+"cargo/orin-firkin": minor
 ---
 
 **Initial release of `firkin` (`frk`):** tsconfig-aware, monorepo-aware TypeScript barrel generator built in Rust on OXC, shipping as a standalone CLI, NAPI-RS Node addon, and Vite/Rolldown plugins.
