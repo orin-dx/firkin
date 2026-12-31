@@ -701,3 +701,41 @@ fn circular_extends_ends_the_depth_walk_and_is_reported_by_the_resolver() {
     let expected = format!("Tsconfig extends configs circularly: \"{a}\" -> \"{b}\" -> \"{a}\"");
     assert_eq!(messages, vec![("tsconfig.diagnostic", expected.as_str())]);
 }
+
+#[test]
+fn extends_depth_counts_a_chain_that_reaches_a_circular_pair_through_another_path() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(&tsconfig, r#"{ "extends": ["./a.json", "./long0.json"] }"#);
+    write(&root.join("a.json"), r#"{ "extends": ["./b.json", "./x0.json"] }"#);
+    write(&root.join("b.json"), r#"{ "extends": "./a.json" }"#);
+    for i in 0..5 {
+        let next = if i + 1 < 5 { format!("./long{}.json", i + 1) } else { "./b.json".to_owned() };
+        write(&root.join(format!("long{i}.json")), &format!(r#"{{ "extends": "{next}" }}"#));
+    }
+    for i in 0..60 {
+        let body = if i + 1 < 60 { format!(r#"{{ "extends": "./x{}.json" }}"#, i + 1) } else { "{}".to_owned() };
+        write(&root.join(format!("x{i}.json")), &body);
+    }
+
+    // tsconfig -> long0..long4 -> b -> a -> x0..x59 holds 68 configs.
+    let FirkinError::TsconfigExtendsDepth { path, limit } = load_tsconfig(&tsconfig).unwrap_err() else {
+        panic!("expected an extends depth error")
+    };
+    assert_eq!((path, limit), (tsconfig, 64));
+}
+
+#[test]
+fn extends_depth_checks_the_chain_of_a_referenced_project() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(&tsconfig, r#"{ "references": [{ "path": "./sub" }] }"#);
+    let sub = root.join("sub/tsconfig.json");
+    write(&sub, r#"{ "extends": "../configs/c0.json" }"#);
+    write_relative_extends_chain(&root, 64);
+
+    let FirkinError::TsconfigExtendsDepth { path, limit } = load_tsconfig(&tsconfig).unwrap_err() else {
+        panic!("expected an extends depth error")
+    };
+    assert_eq!((path, limit), (sub, 64));
+}
