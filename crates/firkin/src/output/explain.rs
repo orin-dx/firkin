@@ -51,26 +51,18 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
             );
             if !report.entries.is_empty() {
                 let entry_window = ListWindow::new(report.entries.clone(), opts.limit);
-                let entry_rows = entry_window
-                    .outcome
-                    .kept
-                    .iter()
-                    .map(|e| {
+                resp = resp.truncated_section(
+                    "entries",
+                    vec!["name".to_owned(), "output".to_owned(), "depth".to_owned(), "skipped".to_owned()],
+                    &entry_window.outcome,
+                    |e| {
                         vec![
                             ToonValue::from(e.name.as_str()),
                             ToonValue::from(e.output.as_str()),
                             ToonValue::from(e.depth.to_string()),
                             ToonValue::Bool(e.skipped),
                         ]
-                    })
-                    .collect();
-                resp = resp.truncated_section(
-                    Section::toon(
-                        "entries",
-                        vec!["name".to_owned(), "output".to_owned(), "depth".to_owned(), "skipped".to_owned()],
-                        entry_rows,
-                    ),
-                    &entry_window.outcome,
+                    },
                     entry_window.limit_guidance(),
                 );
             }
@@ -141,11 +133,17 @@ pub fn render_explain_workspace(
         }
         RenderFormat::Toon => {
             let window = ListWindow::new(plans.to_vec(), opts.limit);
-            let rows = window
-                .outcome
-                .kept
-                .iter()
-                .map(|plan| {
+            let mut resp = AgentResponse::new("explain").truncated_section(
+                "projects",
+                vec![
+                    "project".to_owned(),
+                    "tsconfig".to_owned(),
+                    "entries".to_owned(),
+                    "matched".to_owned(),
+                    "excluded".to_owned(),
+                ],
+                &window.outcome,
+                |plan| {
                     let report = ExplainReport::from_plan(plan, None, opts.verbose);
                     let excluded: usize = report.excluded_files.values().sum();
                     vec![
@@ -155,21 +153,7 @@ pub fn render_explain_workspace(
                         ToonValue::Int(i64::try_from(report.matched_files).unwrap_or(i64::MAX)),
                         ToonValue::Int(i64::try_from(excluded).unwrap_or(i64::MAX)),
                     ]
-                })
-                .collect();
-            let mut resp = AgentResponse::new("explain").truncated_section(
-                Section::toon(
-                    "projects",
-                    vec![
-                        "project".to_owned(),
-                        "tsconfig".to_owned(),
-                        "entries".to_owned(),
-                        "matched".to_owned(),
-                        "excluded".to_owned(),
-                    ],
-                    rows,
-                ),
-                &window.outcome,
+                },
                 window.limit_guidance(),
             );
             if !visible_diags.is_empty() {
@@ -187,7 +171,7 @@ pub fn render_explain_workspace(
                     push_line(&mut out, "workspace: 0 projects discovered");
                 } else {
                     let window = ListWindow::new(plans.to_vec(), opts.limit);
-                    for (idx, plan) in window.outcome.kept.iter().enumerate() {
+                    for (idx, plan) in window.outcome.kept().iter().enumerate() {
                         if idx > 0 {
                             out.push('\n');
                         }
