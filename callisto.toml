@@ -3,7 +3,7 @@
 [[fixed-group]]
 name = "firkin"
 members = [
-    "cargo/firkin",
+    "cargo/orin-firkin",
     "cargo/firkin-napi",
     "npm/@orin-dx/firkin",
     "@orin-dx/firkin-darwin-arm64",
@@ -13,14 +13,12 @@ members = [
 ]
 
 [[package]]
-match = "cargo/firkin"
-# The crate name `firkin` is taken on crates.io by an unrelated project, so firkin ships as release binaries (like the callisto CLI) and npm packages only.
-# To publish to crates.io later, rename the package (for example `firkin-cli`, keeping `[[bin]] name = "firkin"`) and add "crates-io" here.
-publish-to = ["github-release"]
+match = "cargo/orin-firkin"
+# Published as `orin-firkin`: crates.io has no scopes and `firkin` belongs to another project. Tags and binaries keep the name `firkin`.
+publish-to = ["crates-io", "github-release"]
 tag-template = "firkin@{version}"
 
 [release]
-product-package = "cargo/firkin"
-forge-repository = "orin-dx/firkin"
+product-package = "cargo/orin-firkin"
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 asset-name = "firkin-{target}.tar.gz"
