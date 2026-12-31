@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Piokpax8hmWqgdj6Vnyyhq",
+  "agent_id": "a58eaca9b0e9dd57b",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Fresh verify M8.4",
+  "token_usage": {
+    "input_tokens": 130,
+    "cache_creation_tokens": 342856,
+    "cache_read_tokens": 8114243,
+    "output_tokens": 37217,
+    "api_call_count": 65
+  },
+  "started_at": "2026-12-31T10:38:08.943226-08:00",
+  "completed_at": "2026-12-31T10:44:00.763237-08:00"
+}

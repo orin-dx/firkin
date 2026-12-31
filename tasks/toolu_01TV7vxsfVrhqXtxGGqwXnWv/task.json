@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TV7vxsfVrhqXtxGGqwXnWv",
+  "agent_id": "a277db75ee2d9d0bb",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Final verify M8.4",
+  "token_usage": {
+    "input_tokens": 126,
+    "cache_creation_tokens": 216631,
+    "cache_read_tokens": 9576866,
+    "output_tokens": 34217,
+    "api_call_count": 63
+  },
+  "started_at": "2026-12-31T11:14:01.222337-08:00",
+  "completed_at": "2026-12-31T11:24:21.577177-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01DkiU3KGa2MMdwNmAUh6wYv",
+  "agent_id": "a8f3b43c2503e669b",
+  "task_description": "PRs 22-25 CI and findings",
+  "token_usage": {
+    "input_tokens": 118,
+    "cache_creation_tokens": 119636,
+    "cache_read_tokens": 4581235,
+    "output_tokens": 14702,
+    "api_call_count": 55
+  },
+  "started_at": "2026-12-31T10:24:15.297063-08:00",
+  "completed_at": "2026-12-31T10:42:13.278903-08:00"
+}
