@@ -164,9 +164,23 @@ fn render_error_formats_text_json_and_toon() {
     assert_eq!(parsed["error"]["help"], "run `firkin --help` to inspect command usage");
 
     let toon = render_error(&err, RenderFormat::Toon).unwrap();
-    assert!(toon.contains("code: \"firkin::usage\"") || toon.contains("code: firkin::usage"));
-    assert!(toon.contains("message: invalid --entry"));
-    assert!(toon.contains("help[1]: run `firkin --help` to inspect command usage"));
+    assert_eq!(
+        toon,
+        "error: invalid_input\nmessage: \"[firkin::usage] invalid --entry\"\nexit_code: 2\nhelp[1]: run `firkin --help` to inspect command usage"
+    );
+}
+
+#[test]
+fn render_error_toon_states_the_class_and_process_exit_code() {
+    let conflict = FirkinError::NonBarrelTarget { path: Utf8PathBuf::from("/proj/src/index.ts") };
+    assert_eq!(
+        render_error(&conflict, RenderFormat::Toon).unwrap(),
+        "error: conflict\nmessage: \"[firkin::write::non_barrel_target] refusing to overwrite non-barrel file /proj/src/index.ts\"\nexit_code: 1\nhelp[1]: \"move hand-written code to a separate module, skip this entry, or re-run with --force\""
+    );
+    let io = FirkinError::Io(crate::file_io::FileIoError::read("/proj/a.ts", std::io::Error::other("disk gone")));
+    let rendered = render_error(&io, RenderFormat::Toon).unwrap();
+    assert_eq!(rendered.lines().next(), Some("error: external_failure"));
+    assert_eq!(rendered.lines().nth(2), Some("exit_code: 1"));
 }
 
 #[test]
