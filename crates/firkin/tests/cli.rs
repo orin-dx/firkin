@@ -1306,6 +1306,21 @@ fn workspace_skip_name_owned_by_a_failed_project_keeps_that_project_error() {
     assert_eq!(without_skip.0, ExitCode::from(1));
     assert_eq!(with_skip, without_skip);
     assert_eq!(with_skip.1, vec![("packages/a".to_owned(), "firkin::tsconfig::load".to_owned())]);
+
+    let unchecked = |extra: &[&str]| {
+        let mut args = vec!["generate", "--workspace", "--format", "json", "--cwd", root.as_str()];
+        args.extend_from_slice(extra);
+        let parsed: serde_json::Value = serde_json::from_str(&run_exec(&args).1).unwrap();
+        parsed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "workspace.skip-unchecked")
+            .map(|d| (d["level"].as_str().unwrap().to_owned(), d["fields"]["names"].as_str().unwrap().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unchecked(&[]), Vec::<(String, String)>::new());
+    assert_eq!(unchecked(&["--skip", "icons"]), vec![("warn".to_owned(), "icons".to_owned())]);
 }
 
 #[test]
@@ -1375,21 +1390,25 @@ fn explain_workspace_file_with_skip_reports_a_failed_sibling_project() {
     ]);
     assert_eq!((code, stderr.as_str()), (ExitCode::from(1), ""));
     let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    let errors: Vec<(String, String, String)> = parsed["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| {
-            (
-                d["code"].as_str().unwrap().to_owned(),
-                d["file"].as_str().unwrap().to_owned(),
-                d["fields"]["errorCode"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
+    let diagnostics = parsed["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:?}");
     assert_eq!(
-        errors,
-        vec![("workspace.project-error".to_owned(), "packages/a".to_owned(), "firkin::tsconfig::load".to_owned())]
+        diagnostics[0],
+        serde_json::json!({
+            "level": "warn",
+            "code": "workspace.skip-unchecked",
+            "message": "--skip names not checked against every project because a project failed to plan: icns",
+            "fields": { "names": "icns" },
+        })
+    );
+    assert_eq!(
+        (
+            diagnostics[1]["level"].as_str(),
+            diagnostics[1]["code"].as_str(),
+            diagnostics[1]["file"].as_str(),
+            diagnostics[1]["fields"]["errorCode"].as_str(),
+        ),
+        (Some("error"), Some("workspace.project-error"), Some("packages/a"), Some("firkin::tsconfig::load"))
     );
     let planned: Vec<&str> =
         parsed["projects"].as_array().unwrap().iter().map(|p| p["projectRoot"].as_str().unwrap()).collect();

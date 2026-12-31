@@ -125,6 +125,7 @@ fn domain_error(err: &FirkinError) -> DomainError {
         FirkinError::InvalidConfig { .. }
         | FirkinError::UnknownConfigKey { .. }
         | FirkinError::InvalidConfigValue { .. }
+        | FirkinError::UnknownEntry { .. }
         | FirkinError::EntryPathEscapesRoot { .. }
         | FirkinError::Usage { .. }
         | FirkinError::TsconfigLoad { .. }

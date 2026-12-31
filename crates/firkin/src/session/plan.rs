@@ -313,7 +313,7 @@ impl Session {
             .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
             .collect::<Result<Vec<_>>>()?;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
-        check_skip_union(overrides, &plans, true)?;
+        check_skip_union(overrides, &plans)?;
         check_output_collisions(&plans)?;
         Ok(plans)
     }
@@ -397,7 +397,24 @@ impl Session {
             }
         }
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
-        check_skip_union(overrides, &plans, diagnostics.is_empty())?;
+        if diagnostics.is_empty() {
+            check_skip_union(overrides, &plans)?;
+        } else if let Some(skip) = &overrides.skip {
+            // A failed project's entry names are unknown, so the names cannot be checked; say so instead of
+            // accepting them silently.
+            diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "workspace.skip-unchecked",
+                    format!(
+                        "--skip names not checked against every project because a project failed to plan: {}",
+                        skip.join(", ")
+                    ),
+                    None,
+                )
+                .with_field("names", skip.join(",")),
+            );
+        }
         Diagnostic::sort_deterministic(&mut diagnostics);
         diagnostics.dedup();
         Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
@@ -414,11 +431,10 @@ pub(crate) enum MemberPlan {
     ProjectsFailed(WorkspacePlanResult),
 }
 
-/// Checks override `skip` names against the union of the planned projects' entry names. Skipped when a project
-/// failed to plan (its entry names are unknown and its own error already fails the run) and when there are no
-/// projects (nothing to skip, and no run to fail).
-fn check_skip_union(overrides: &ProjectOverrides, plans: &[ProjectPlan], every_project_planned: bool) -> Result<()> {
-    if !every_project_planned || plans.is_empty() {
+/// Checks override `skip` names against the union of every planned project's entry names. Callers run it only when
+/// every project planned. With no projects there is nothing to skip and no run to fail, so any name passes.
+fn check_skip_union(overrides: &ProjectOverrides, plans: &[ProjectPlan]) -> Result<()> {
+    if plans.is_empty() {
         return Ok(());
     }
     check_workspace_skip(

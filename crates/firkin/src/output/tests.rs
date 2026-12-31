@@ -185,6 +185,21 @@ fn render_error_toon_states_the_class_and_process_exit_code() {
 }
 
 #[test]
+fn render_error_toon_classes_unknown_entry_as_invalid_input() {
+    let err = FirkinError::UnknownEntry {
+        key: crate::error::EntryRefKey::Skip,
+        name: "iconz".to_owned(),
+        origin: ValueSource::CliFlag,
+        suggestion: Some("icons".to_owned()),
+        known: vec!["icons".to_owned(), "index".to_owned()],
+    };
+    assert_eq!(
+        render_error(&err, RenderFormat::Toon).unwrap(),
+        "error: invalid_input\nmessage: \"[firkin::config::unknown_entry] unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index\"\nexit_code: 2\nhelp[1]: \"name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries\""
+    );
+}
+
+#[test]
 fn render_generate_formats_text_json_and_toon_consistently() {
     let base = Utf8PathBuf::from("/proj");
     let entries = vec![
