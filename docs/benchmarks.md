@@ -57,10 +57,12 @@ Method: `hyperfine -N --warmup 3 --runs 20`, `generate --force --quiet` from the
 | `single_10k_builtins` | 623 to 1,881 ms | 135 to 373 ms | 3,725 to 5,124 ms | 990 to 1,083 ms | 16.7 to 19.3 G | 4.0 to 5.0 G (−74%) |
 | es-toolkit | 122 to 179 ms | 57 to 109 ms | 198 to 234 ms | 114 to 152 ms | 1.11 to 1.17 G | 0.72 G (−37%) |
 
+A rerun after the case-spelling fix (same method, load average 60 to 140) gave: `single_10k` 1,518 to 1,574 ms CPU and 6.46 G instructions before, 1,132 to 1,159 ms and 4.95 G after; `single_10k_builtins` 5,846 to 6,030 ms and 19.5 G before, 1,208 to 1,300 ms and 4.7 to 5.2 G after; es-toolkit from a fresh clone of the same commit (856 files scanned) 284 to 289 ms and 1.12 G before, 124 to 132 ms and 0.57 G after.
+
 What changed between the two binaries:
 
 - A resolver miss on a builtin (`node:fs`) or package specifier no longer clears the resolver cache. Before, every such import dropped every cached lookup, which is why `single_10k_builtins` was 4x slower than `single_10k`. A miss on a relative, `paths` or `baseUrl` specifier still clears and retries, because a file created since the last lookup can satisfy it.
-- Resolved paths under the project root are normalized lexically instead of with `realpath`: `oxc_resolver` already returns symlink-resolved paths.
+- A resolved path that matches a scanned file is normalized lexically instead of with `realpath`: `oxc_resolver` already returns symlink-resolved paths, and the scanner's spelling is the one on disk. Other paths still use `realpath`, which also corrects a specifier whose case differs from the file name on a case-insensitive file system.
 - Each source file is read with one `read` into a buffer sized from the `fstat` already taken for the cache stamp.
 
 Barrels were byte-identical between the two binaries on all three workloads and on 29 project directories across six pinned libraries (es-toolkit, jose, kysely, radash, remeda, valibot), checked with `diff -r`; `--format json` output matched once the copy directory in absolute paths was normalized.
