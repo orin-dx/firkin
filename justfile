@@ -142,7 +142,7 @@ mutants:
 # Generate barrels for pinned public libraries and type-check them; report only. Needs network. On demand only, not
 # part of `just ci`. Pass library names to run a subset, e.g. `just corpus remeda`.
 corpus *libraries:
-    cargo build --release --locked -p firkin
+    cargo build --release --locked -p orin-firkin --bin firkin
     node scripts/corpus.mjs {{ libraries }}
 
 # Criterion benchmarks across the workspace.

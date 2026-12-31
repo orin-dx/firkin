@@ -26,12 +26,13 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 
 | Function | Returns |
 | --- | --- |
-| `generate(options)` | Results per entry plus summary counts, diagnostics, and session stats |
+| `generate(options)` | Results per entry plus summary counts, diagnostics, session stats, and the plan's inputs (files, directories, configs) |
+| `generateAsync(options)` | The same, as a `Promise`. Runs on the libuv thread pool so a dev server's event loop is not blocked; panics are contained in the task |
 | `verify(options)` | Verify results per entry with `inSync`, diff, missing/extra exports, diagnostics, and stats |
 | `explain(options, path?)` | Config provenance, resolved entries, excluded counts, and optional single-file decision |
 | `clearCache()` | Clears the shared process-lifetime `ParseCache` and `ResolverCache` |
 
-Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`) makes repeated calls from a dev server cheap. The CLI is not exposed through NAPI (`run(argv)` is omitted), keeping `crates/firkin-napi` free of CLI dependencies (`clap`, terminal formatting) and smaller to build and ship.
+Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`) makes repeated calls from a dev server cheap. Targets (single project or workspace) are resolved by the same function the CLI uses. The CLI is not exposed through NAPI (`run(argv)` is omitted), keeping `crates/firkin-napi` free of CLI dependencies (`clap`, terminal formatting) and smaller to build and ship.
 
 ## npm packages
 
@@ -42,7 +43,7 @@ Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`
 
 Shipping the native `firkin` binary in each `@orin-dx/firkin-<platform>` package alongside the `.node` addon eliminates Node startup overhead for CLI invocations and keeps `crates/firkin-napi` free of CLI dependencies (resolves [open question 6](11-research-and-decisions.md#open-questions)).
 
-Targets match the sibling repos' macOS and Linux four-target set. The loader resolves the platform package with `createRequire`, checks the exported functions (`generate`, `verify`, `explain`, `clearCache`) exist, and throws an error that names the missing package and the fix. The `firkin` / `frk` bin launcher (`packages/firkin/bin/firkin.mjs`) also honors `FIRKIN_BIN` to point directly at a local or custom binary path. A conformance test uses the same lookup function as production.
+Targets match the sibling repos' macOS and Linux four-target set. The loader resolves the platform package with `createRequire`, checks the exported functions (`generate`, `generateAsync`, `verify`, `explain`, `clearCache`) exist, and throws an error that names the missing package and the fix. The `firkin` / `frk` bin launcher (`packages/firkin/bin/firkin.mjs`) also honors `FIRKIN_BIN` to point directly at a local or custom binary path. A conformance test uses the same lookup function as production.
 
 Build with `tsdown`. `engines.node` requires `>=22`. Releases go through Callisto (`.github/workflows/callisto-release.yml`), which coordinates the platform packages under `packages/firkin/npm/*`.
 
@@ -56,23 +57,24 @@ The options object has the same keys as `firkin.toml`, camelCased ([06](06-confi
 
 Name `firkin`, `enforce: "pre"`.
 
-- `config` and `configResolved`: read `root` and `build.lib.entry`. Normalize `build.lib.entry` into low-precedence fallback entries (`defaultEntries`): a string becomes `{ index }`; an array becomes `{ index, entry1, entry2, ... }`; a record passes through. Compute entry territories from the resolved entry parent directories.
-- `configureServer`: keep the dev server reference and subscribe to watcher `add` and `unlink` events so creating or deleting source files inside a territory regenerates barrels immediately.
+- `config` and `configResolved`: read `root` and `build.lib.entry`. Normalize `build.lib.entry` into low-precedence fallback entries (`defaultEntries`): a string becomes `{ index }`; an array becomes `{ index, entry1, entry2, ... }`; a record passes through.
+- `configureServer`: keep the dev server reference and subscribe to watcher `add` and `unlink` events so creating or deleting a source file in an input directory regenerates barrels immediately.
 - `buildStart`: run generate, log results, invalidate changed barrels in the module graph, and fail the build when error-level diagnostics fire (such as `cycles = "error"` or parse errors). No-op invalidation when there is no server (build mode).
-- `handleHotUpdate`: refresh the server reference (some hosts skip `configureServer`), return early if the changed file is outside every territory and relevant config scope, otherwise run generate and invalidate.
-- Territory check compares by path component with `path.sep`, so `src/foo` never matches `src/foobar`, and ignores self-edits to generated barrel outputs.
+- `handleHotUpdate`: refresh the server reference (some hosts skip `configureServer`), return early unless the changed file is an input of the last result, otherwise schedule generate and invalidate.
+- Relevance is the last result's inputs: a changed file in `inputs.files` or `inputs.configs`, or an added or removed file in `inputs.dirs`. Self-edits to generated barrel outputs are ignored. Before the first result, every change is relevant.
+- Runs are coalesced: at most one `generateAsync` is in flight; events during a run mark one follow-up run.
 - `invalidateChangedBarrels` invalidates the modules of each result with `changed: true`, so the next import serves fresh content without waiting on the file watcher.
 
 ## Rolldown plugin
 
 Name `firkin`.
 
-- `buildStart` (`order: "pre"`): normalize `input` the same way, recompute territories. If nothing relevant changed since the last run, return.
-- `watchChange`: set a pending flag only when the changed id is under a territory or relevant config file. Vite config edits, README changes and downstream consumers never set it.
+- `buildStart` (`order: "pre"`): normalize `input` the same way. If nothing relevant changed since the last run, return.
+- `watchChange`: set a pending flag only when the changed id is an input of the last result. Vite config edits, README changes and downstream consumers never set it.
 - The pending flag starts true, so the first build always runs.
 - Snapshot the flag, clear it, run generate. If generate throws (or fails on error diagnostics), restore the snapshot so the next `buildStart` retries.
 
-Shared entry-scope matching, logging, and plugin execution logic live in `packages/firkin/src/territory.ts` and `packages/firkin/src/controller.ts`, shared by both the Vite and Rolldown plugins.
+Input matching, logging, and plugin execution logic live in `packages/firkin/src/controller.ts`, shared by both the Vite and Rolldown plugins.
 
 ## Plugin tests
 
