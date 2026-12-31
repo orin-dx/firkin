@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01F5Y8ykRQK3RmthUC73ueU2",
+  "agent_id": "a9c637e8404d97c86",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M8.1 star walk",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 198091,
+    "cache_read_tokens": 1610082,
+    "output_tokens": 10015,
+    "api_call_count": 21
+  },
+  "started_at": "2026-12-30T16:03:29.644261-08:00",
+  "completed_at": "2026-12-31T09:33:44.026661-08:00"
+}

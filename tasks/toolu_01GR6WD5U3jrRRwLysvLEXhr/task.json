@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GR6WD5U3jrRRwLysvLEXhr",
+  "agent_id": "a6d516a5a0aa4aee1",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M8.4 config honesty",
+  "token_usage": {
+    "input_tokens": 146,
+    "cache_creation_tokens": 710100,
+    "cache_read_tokens": 9092825,
+    "output_tokens": 44206,
+    "api_call_count": 72
+  },
+  "started_at": "2026-12-30T14:23:06.865599-08:00",
+  "completed_at": "2026-12-30T15:50:43.851468-08:00"
+}

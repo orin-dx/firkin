@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BZ19RWZeHzJWHSJGnJCpf5",
+  "agent_id": "a195dfc66ea3cb051",
+  "subagent_type": "general-purpose",
+  "task_description": "M8.0 module split (pure move)",
+  "token_usage": {
+    "input_tokens": 186,
+    "cache_creation_tokens": 168991,
+    "cache_read_tokens": 10411927,
+    "output_tokens": 49281,
+    "api_call_count": 92
+  },
+  "started_at": "2026-12-30T12:38:53.701984-08:00",
+  "completed_at": "2026-12-30T15:50:43.816285-08:00"
+}

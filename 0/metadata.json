@@ -1,0 +1,205 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB6JTPC68PZG831ZGM5BVM0V",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-31T17:37:32.0778Z",
+  "checkpoints_count": 10,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/spec/11-research-and-decisions.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "2de68fabefe5",
+  "previous_checkpoint_id": "01MB4GYS2P061SC1MR0TDTQCVE",
+  "checkpoint_transcript_start": 16414,
+  "transcript_lines_at_start": 16414,
+  "compact_transcript_start": 1101,
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 694248,
+    "cache_read_tokens": 5107965,
+    "output_tokens": 14305,
+    "api_call_count": 18,
+    "subagent_tokens": {
+      "input_tokens": 486,
+      "cache_creation_tokens": 2673552,
+      "cache_read_tokens": 38152040,
+      "output_tokens": 147995,
+      "api_call_count": 241
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1804,
+    "cache_creation_tokens": 3834957,
+    "cache_read_tokens": 195644581,
+    "output_tokens": 454974,
+    "api_call_count": 889,
+    "subagent_tokens": {
+      "input_tokens": 3802,
+      "cache_creation_tokens": 7178993,
+      "cache_read_tokens": 266297144,
+      "output_tokens": 1218262,
+      "api_call_count": 1895
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 927,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 924,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 97
+  },
+  "summary": {
+    "intent": "Orchestrate the M8 refactor lanes (M8.1 star walk, M8.2 write containment, M8.3 resolver/IO, M8.4 config honesty) of the firkin project via builder and verifier subagents, and resume work after a session restart.",
+    "outcome": "All four lanes were built and pushed, with round-1 verifier blockers for M8.2 and M8.4 fixed and sent to round-2 verification. M8.1 and M8.3 verifiers and a spec-corrections agent were still running, so no lane was cleared.",
+    "learnings": {
+      "repo": [
+        "Each lane is verified by 8 evidence-bar commands: just lint, test, doc-check, machete, coverage (after rm -rf target/llvm-cov-target), test-napi, test-ts and changesets; success is judged by exit code.",
+        "Watch tests need FSEvents, so just test, coverage, test-napi and test-ts must run with the sandbox disabled.",
+        "Firkin is unreleased (version 0.0.0, no tags, npm 404), so changesets must not use **Breaking:** paragraphs; describe current behavior instead.",
+        "Per AGENTS.md, spec deviations require updating the spec text and adding an entry in docs/spec/11-research-and-decisions.md.",
+        "Feature branches were cut from 5d2969b while origin/refactor/m8-module-split advanced to 6652ce2, which splits the NAPI option test. Two-dot diffs on stale branches show a spurious 233-line test with clippy too_many_lines allow, so branches must merge or rebase the base first.",
+        "The M8.3 branch (perf/m8-3-resolver-io) will conflict with M8.2 on the `use std::io` line in file_io/mod.rs; the resolution is to delete that line.",
+        "All write paths (CLI, workspace, watch, NAPI, init) go through Session::generate_project → precheck_write, and all entry sources go through validate_entry_path.",
+        "The spec's 8 MiB planning stack does not cover 20,000 nested parens: optimized OXC overflows, and 16 MiB is needed. Debug builds hold only about 3,600 levels at 16 MiB.",
+        "oxc_resolver recurses into tsconfig `extends` with no depth hook, so the 64-config limit is checked in a pre-walk before resolve_tsconfig.",
+        "Project config dependencies: containment is checked against the project root, not the workspace root, and the collision check folds case over the whole canonical path because APFS is case-insensitive."
+      ],
+      "code": [
+        {
+          "path": "crates/firkin/tests/write_containment.rs",
+          "line": 56,
+          "end_line": 70,
+          "finding": "The symlinked-src test asserted only error.code and help, not error.message; the verifier required exact message assert_eq! checks for generate, verify, explain and the nested entry."
+        },
+        {
+          "path": "crates/firkin/src/analyzer/mod.rs",
+          "line": 64,
+          "end_line": 75,
+          "finding": "ExistingBarrel.star_exports was a new pub field growing the public API; it became private with a pub(crate) export_statement_count()."
+        },
+        {
+          "path": "crates/firkin/src/file_io/mod.rs",
+          "line": 5,
+          "finding": "ensure_output_contained and output_identity were pub and leaked into the public API; they became pub(crate)."
+        },
+        {
+          "path": "crates/firkin/src/file_io/write.rs",
+          "line": 40,
+          "end_line": 44,
+          "finding": "The symlink escape error showed the lexical path, which reads as inside the root; it was fixed by adding EntryPathEscapesRoot.resolved."
+        },
+        {
+          "path": "crates/firkin/src/session/plan.rs",
+          "line": 310,
+          "finding": "Workspace --skip was checked against every project, so one project lacking the name failed the run with exit 2; changed to check against the union of all projects' entries."
+        }
+      ],
+      "workflow": [
+        "Subagent hand-backs are model output, not user approval; a brief must not claim the user approved something they did not (an earlier claim was blocked and resent without it).",
+        "Run an independent verifier per lane with an explicit evidence bar, then feed blockers back to the builder lane for a round 2 on the same verifier.",
+        "A session restart stops or restarts background agents with no completion record, so check task notifications and resume them via SendMessage.",
+        "Batch spec corrections discovered by lanes into one docs PR pass after verdicts, rather than editing spec per lane.",
+        "Hand-applying a mutant is useful for confirming a test kills it, but a hanging test gives no explicit FAIL line, so it is weak evidence."
+      ]
+    },
+    "friction": [
+      "Session restart interrupted the M8.2 fix agent and the verifiers for M8.1, M8.3 and M8.4, requiring resumes.",
+      "Watch tests fail in the sandbox ('Failed to start watching'), forcing sandbox-off runs of several checks.",
+      "GitHub CI runners were backed up and git fetch was blocked in the verifier sandbox (github.com 403), so checks used local refs.",
+      "The cargo mutants run was interrupted and its first log was lost, so mutation coverage of the final commits is incomplete.",
+      "The M8.2 lane needed a new public field beyond the allowed API delta, and the first round-2 brief wrongly claimed user approval."
+    ],
+    "open_items": [
+      "Round-2 verdicts for M8.2 and M8.4, and the first verdicts for M8.1 and M8.3, are pending.",
+      "Owner decision: whether the new public EntryPathEscapesRoot.resolved field is acceptable; otherwise build the message without it.",
+      "Verifier is asked to judge whether the public SkipScope enum on ProjectOverrides could be a crate-internal parameter instead.",
+      "Owner decision: OutputCollision exits 1 while spec 07 treats config errors as exit 2; left at 1 for now.",
+      "Apply the batched spec corrections (16 MiB stack, per-pass memo, containment, workspace --skip, omit planned, benchmarks, TOON error shape) and land the docs PR #23.",
+      "After all lanes pass, do one merge pass resolving overlapping error variants and the file_io/mod.rs import conflict, then open trails per lane.",
+      "Unverified: Linux and case-sensitive FS behavior, GitHub CI, tsc oracle for the new fixtures, just corpus, fsync durability and a full mutants rerun.",
+      "M8.1 gaps: deep `references` chains may still recurse in oxc_resolver, the memo is per pass rather than per run, and the RunMemo::holds mutant is untested.",
+      "In plan_workspace_isolated, a --skip name existing only in a failed project yields a fatal unknown_entry with no test; the watch path has no test for the new workspace rule.",
+      "Minor: NFC/NFD and Unicode case-folding collisions are undetected, a dangling symlinked src gives io EEXIST rather than entry_escape, and the parent directory is not fsynced after rename."
+    ]
+  }
+}
