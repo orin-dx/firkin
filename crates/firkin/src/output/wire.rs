@@ -65,6 +65,7 @@ pub(super) struct WireGenerateReport {
     written: usize,
     unchanged: usize,
     skipped_files: BTreeMap<String, usize>,
+    omitted_exports: BTreeMap<String, usize>,
     diagnostics: Vec<WireDiagnostic>,
     stats: WireStats,
 }
@@ -76,6 +77,7 @@ impl From<&GenerateReport> for WireGenerateReport {
             written: r.written,
             unchanged: r.unchanged,
             skipped_files: r.skipped_files.clone(),
+            omitted_exports: r.omitted_exports.clone(),
             diagnostics: r.diagnostics.iter().map(WireDiagnostic::from).collect(),
             stats: WireStats::from(&r.stats),
         }
@@ -220,6 +222,7 @@ pub(super) struct WireExplainReport {
     entries: Vec<WireExplainEntry>,
     matched_files: usize,
     excluded_files: BTreeMap<String, usize>,
+    omitted_exports: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_query: Option<WireFileExplain>,
 }
@@ -234,6 +237,7 @@ impl From<&ExplainReport> for WireExplainReport {
             entries: r.entries.iter().map(WireExplainEntry::from).collect(),
             matched_files: r.matched_files,
             excluded_files: r.excluded_files.clone(),
+            omitted_exports: r.omitted_exports.clone(),
             file_query: r.file_query.as_ref().map(WireFileExplain::from),
         }
     }

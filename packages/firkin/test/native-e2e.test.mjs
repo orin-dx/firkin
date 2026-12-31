@@ -209,7 +209,7 @@ describe("native firkin-napi addon end-to-end", () => {
     const { binding } = loaded;
 
     // 1. cwd, config, tsconfig, typeFormat, stripInternal, specifierExtension, cycles, header,
-    //    force, exclude, skip, entries, entry: { depth, excludeDirs }
+    //    force, exclude, omit, skip, entries, entry: { depth, excludeDirs }
     withTempProject(
       {
         "custom-firkin.toml": "header = true\n",
@@ -261,6 +261,7 @@ describe("native firkin-napi addon end-to-end", () => {
           force: true,
           enabled: true,
           exclude: ["**/*.stories.ts"],
+          omit: ["WidgetProps"],
           skip: ["skipped"],
           entries: {
             index: "src/index.ts",
@@ -283,8 +284,9 @@ describe("native firkin-napi addon end-to-end", () => {
         const content = readFileSync(path.join(cwd, "src/index.ts"), "utf8");
         assert.equal(
           content,
-          'export { Widget, type WidgetProps } from "./widget.js";\n',
+          'export { Widget } from "./widget.js";\n',
         );
+        assert.deepEqual(res.omittedExports, { "@internal": 1, omit: 1 });
         // cycles: "error" must emit an error-level diagnostic for src/widget.ts importing ./index.
         assert.equal(
           res.diagnostics.some((d) => d.level === "error" && d.code.startsWith("cycle")),
@@ -370,7 +372,7 @@ describe("native firkin-napi addon end-to-end", () => {
       },
     );
 
-    // 4. workspace: { entries: "package-json" } discovers entries from package.json exports.
+    // 4. package.json exports define the entries with no option set.
     withTempProject(
       {
         "package.json": `${JSON.stringify(
@@ -392,7 +394,6 @@ describe("native firkin-napi addon end-to-end", () => {
         const gen = binding.generate({
           cwd,
           header: false,
-          workspace: { entries: "package-json" },
         });
         assert.equal(gen.written, 2);
         assert.equal(

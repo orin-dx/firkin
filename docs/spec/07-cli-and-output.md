@@ -92,7 +92,7 @@ Rules:
 ```
 tsconfig: tsconfig.build.json (extends @org/tsconfig/library.json)
 type_format: declaration (default)
-strip_internal: true (tsconfig compilerOptions.stripInternal)
+strip_internal: true (default)
 specifier_extension: js (moduleResolution nodenext, package type module)
 cycles: warn (default)
 header: true (default)
@@ -110,7 +110,7 @@ files: 214 matched, 31 excluded (default-floor 21, tsconfig 10)
 1. **Detect first.** Inspect `tsconfig.json`, `package.json`, build config, workspace markers, and existing entry files before asking anything.
 2. **Confirm only judgment calls.** In an interactive TTY, prompt only where detection cannot decide unambiguously (such as multiple candidate entries or workspace root `[defaults]` versus a single project). Print what `tsconfig.json` already supplies without asking.
 3. **Non-interactive mode.** Pass `--yes` (`-y`) for scripts, CI, and coding agents to accept the detected defaults with zero prompts.
-4. **Write minimal overrides only.** Emit only keys that differ from built-in defaults or cannot be derived from `tsconfig.json`. Do not repeat `strip_internal`, `specifier_extension`, or `exclude` values that tsconfig already provides.
+4. **Write minimal overrides only.** Emit only keys that differ from built-in defaults or cannot be derived from `tsconfig.json`. Do not repeat `specifier_extension` or `exclude` values that tsconfig already provides, or `[entries]` that `package.json` `exports` already defines.
 
 ## Errors
 

@@ -103,6 +103,7 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
         cycles,
         header: options.header,
         exclude: options.exclude.clone(),
+        omit: options.omit.clone(),
         entries_mode,
         enabled: options.enabled,
         entries,
@@ -238,6 +239,7 @@ fn convert_generate_report(report: &GenerateReport) -> NapiGenerateResult {
         written: to_u32(report.written),
         unchanged: to_u32(report.unchanged),
         skipped_files: report.skipped_files.iter().map(|(k, v)| (k.clone(), to_u32(*v))).collect(),
+        omitted_exports: report.omitted_exports.iter().map(|(k, v)| (k.clone(), to_u32(*v))).collect(),
         diagnostics: report.diagnostics.iter().map(convert_diagnostic).collect(),
         stats: convert_stats(&report.stats),
     }
@@ -291,6 +293,7 @@ fn convert_explain_report(report: &ExplainReport) -> NapiExplainResult {
             .collect(),
         matched_files: to_u32(report.matched_files),
         excluded_files: report.excluded_files.iter().map(|(k, v)| (k.clone(), to_u32(*v))).collect(),
+        omitted_exports: report.omitted_exports.iter().map(|(k, v)| (k.clone(), to_u32(*v))).collect(),
         file_query: report.file_query.as_ref().map(|fq| {
             let diagnostics: Vec<NapiDiagnostic> = fq.file_diagnostics.iter().map(convert_diagnostic).collect();
             NapiFileExplain {

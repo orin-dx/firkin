@@ -4,6 +4,8 @@
 
 use std::fmt;
 
+use camino::Utf8PathBuf;
+
 mod diagnostic;
 mod options;
 mod plan;
@@ -47,6 +49,9 @@ impl fmt::Display for RelativePath {
     }
 }
 
+/// Built-in `exclude` patterns: files under an `internal/` directory and `_`-prefixed files or directories.
+pub const DEFAULT_EXCLUDE: &[&str] = &["**/internal/**", "**/_*", "**/_*/**"];
+
 /// Whether an exported symbol is a runtime value or a type-only declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExportKind {
@@ -67,6 +72,17 @@ impl ExportKind {
     }
 }
 
+/// The binding an export ultimately refers to: the module that declares it and its local name there.
+///
+/// Two exports with equal origins are the same binding re-exported, never a naming clash.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExportOrigin {
+    /// Canonical path of the declaring module.
+    pub module: Utf8PathBuf,
+    /// Name of the binding inside that module (`"default"` for a default export).
+    pub name: String,
+}
+
 /// Single exported symbol discovered in a TypeScript module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportItem {
@@ -74,6 +90,29 @@ pub struct ExportItem {
     pub name: String,
     /// Value or type classification.
     pub kind: ExportKind,
+    /// Declaring binding, when it could be resolved to a file.
+    pub origin: Option<ExportOrigin>,
+}
+
+/// Why an export a member file declares is left out of the barrel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OmitReason {
+    /// A member file's `export default`, which a barrel never lifts.
+    DefaultExport,
+    /// Tagged `@internal` while `strip_internal` is on.
+    Internal,
+    /// Named in the `omit` setting.
+    Configured,
+}
+
+impl fmt::Display for OmitReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DefaultExport => f.write_str("export default"),
+            Self::Internal => f.write_str("@internal"),
+            Self::Configured => f.write_str("omit"),
+        }
+    }
 }
 
 #[cfg(test)]

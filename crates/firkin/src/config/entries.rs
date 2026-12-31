@@ -105,7 +105,8 @@ pub fn validate_entry_path(project_root: &Utf8Path, entry_name: &str, raw_path: 
     Ok(resolved)
 }
 
-/// Returns `true` when effective configuration precedence opts into `package.json` entry derivation.
+/// Returns `true` when entries are derived from `package.json`: an explicit `package-json` mode, or no mode at all
+/// for a manifest with an `exports` field.
 ///
 /// Explicit `[entries]` maps in `firkin.toml` always take precedence over `entries_mode` so setting
 /// `workspace.entries = "package-json"` never overwrites an explicit `[entries]` table.
@@ -114,6 +115,7 @@ pub fn uses_package_json_entries(
     project_toml: Option<&FirkinToml>,
     workspace_defaults: Option<&DefaultsToml>,
     override_entries_mode: Option<EntriesMode>,
+    pkg_json: Option<&PackageJsonInfo>,
 ) -> bool {
     if let Some(EntriesToml::Map(entries)) = project_toml.and_then(|cfg| cfg.entries.as_ref())
         && !entries.is_empty()
@@ -129,7 +131,10 @@ pub fn uses_package_json_entries(
     if let Some(mode) = project_toml.and_then(|cfg| cfg.workspace.as_ref()).and_then(|ws| ws.entries) {
         return mode == EntriesMode::PackageJson;
     }
-    workspace_defaults.and_then(|defaults| defaults.entries) == Some(EntriesMode::PackageJson)
+    if let Some(mode) = workspace_defaults.and_then(|defaults| defaults.entries) {
+        return mode == EntriesMode::PackageJson;
+    }
+    pkg_json.is_some_and(|pkg| pkg.has_exports)
 }
 
 pub(super) fn resolve_entries(
@@ -139,19 +144,30 @@ pub(super) fn resolve_entries(
     pkg_json: Option<&PackageJsonInfo>,
     overrides: &ProjectOverrides,
 ) -> Result<Provenanced<Vec<ResolvedEntry>>> {
-    let use_package_json = uses_package_json_entries(
-        project_toml.map(|(_, cfg)| cfg),
-        workspace_defaults.map(|(_, d)| d),
-        overrides.entries_mode,
-    );
+    let project_cfg = project_toml.map(|(_, cfg)| cfg);
+    let defaults_cfg = workspace_defaults.map(|(_, d)| d);
+    // Explicit override entries replace the entries a manifest's `exports` would imply, unless package.json entries
+    // were asked for by mode, in which case the overrides are added on top.
+    let use_package_json = uses_package_json_entries(project_cfg, defaults_cfg, overrides.entries_mode, pkg_json)
+        && (overrides.entries.is_empty()
+            || uses_package_json_entries(project_cfg, defaults_cfg, overrides.entries_mode, None));
 
+    let mut only_modules = false;
     let (mut raw_entries, mut source): (BTreeMap<String, String>, ValueSource) = if let Some((path, cfg)) = project_toml
         && let Some(EntriesToml::Map(entries)) = cfg.entries.as_ref()
         && !entries.is_empty()
     {
         (entries.clone(), ValueSource::ProjectConfig(path.to_owned()))
     } else if use_package_json && let Some(pkg) = pkg_json.filter(|p| !p.exports_entries.is_empty()) {
-        let map = pkg.exports_entries.iter().map(|(k, v)| (k.clone(), v.as_str().to_owned())).collect();
+        // A subpath that maps to an implementation module is published as written: it is not a barrel and has no
+        // territory, so it stays an ordinary member file of whichever barrel contains it.
+        let map: BTreeMap<String, String> = pkg
+            .exports_entries
+            .iter()
+            .filter(|(name, _)| !pkg.module_entries.contains(*name))
+            .map(|(k, v)| (k.clone(), v.as_str().to_owned()))
+            .collect();
+        only_modules = map.is_empty();
         (map, ValueSource::PackageJson(pkg.path.clone()))
     } else {
         (BTreeMap::new(), ValueSource::Default)
@@ -164,12 +180,12 @@ pub(super) fn resolve_entries(
         source = overrides.source.value_source();
     }
 
-    if raw_entries.is_empty() && !overrides.fallback_entries.is_empty() {
+    if raw_entries.is_empty() && !overrides.fallback_entries.is_empty() && !only_modules {
         raw_entries = overrides.fallback_entries.clone();
         source = ValueSource::Default;
     }
 
-    if raw_entries.is_empty() {
+    if raw_entries.is_empty() && !only_modules {
         raw_entries.insert("index".to_owned(), "src/index.ts".to_owned());
         source = ValueSource::Default;
     }
@@ -249,7 +265,8 @@ pub(super) fn collect_exports_entries(
             let is_subpath_map = map.keys().any(|k| k.starts_with('.'));
             if is_subpath_map {
                 for (key, val) in map {
-                    if key == "./package.json" {
+                    // `./package.json` is metadata, and a `null` target is an exclusion: neither is a subpath to map.
+                    if key == "./package.json" || is_excluded_export(val) {
                         continue;
                     }
                     if key.contains('*') {
@@ -257,7 +274,7 @@ pub(super) fn collect_exports_entries(
                         continue;
                     }
                     if let Some(mapped) = map_export_value_to_source(project_root, val, rel_out_dir, rel_root_dir) {
-                        entries.insert(export_key_to_entry_name(key), mapped);
+                        insert_export_entry(entries, export_key_to_entry_name(key), mapped);
                     } else {
                         unmapped.push(key.clone());
                     }
@@ -274,6 +291,31 @@ pub(super) fn collect_exports_entries(
     }
 }
 
+/// Adds a derived entry unless another subpath already maps to the same source, as `"."` and `"./index.js"` aliases
+/// do: one barrel is written once, under the shorter entry name.
+fn insert_export_entry(entries: &mut BTreeMap<String, Utf8PathBuf>, name: String, source: Utf8PathBuf) {
+    let existing = entries.iter().find(|(_, path)| **path == source).map(|(existing, _)| existing.clone());
+    match existing {
+        Some(existing) if (existing.len(), existing.as_str()) <= (name.len(), name.as_str()) => {}
+        Some(existing) => {
+            entries.remove(&existing);
+            entries.insert(name, source);
+        }
+        None => {
+            entries.insert(name, source);
+        }
+    }
+}
+
+/// Whether an `exports` value hides its subpath: `null`, or conditions that are all `null`, as Node and tsc read it.
+fn is_excluded_export(value: &JsonValue) -> bool {
+    match value {
+        JsonValue::Null => true,
+        JsonValue::Object(map) => !map.is_empty() && map.values().all(is_excluded_export),
+        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) => false,
+    }
+}
+
 fn export_key_to_entry_name(key: &str) -> String {
     if key == "." { "index".to_owned() } else { key.strip_prefix("./").unwrap_or(key).to_owned() }
 }
@@ -287,14 +329,15 @@ fn map_export_value_to_source(
     match value {
         JsonValue::String(target) => map_target_to_source(project_root, target, rel_out_dir, rel_root_dir),
         JsonValue::Object(map) => {
-            for condition in ["types", "import", "default"] {
-                if let Some(nested) = map.get(condition)
-                    && let Some(mapped) = map_export_value_to_source(project_root, nested, rel_out_dir, rel_root_dir)
-                {
-                    return Some(mapped);
-                }
-            }
-            None
+            // `types`, `import` and `default` point closest to the source; any other condition (`require`, `node`,
+            // a custom one) still names a file Node resolves, so it is tried next, in key order.
+            let preferred = ["types", "import", "default"];
+            let others = map.iter().filter(|(condition, _)| !preferred.contains(&condition.as_str()));
+            preferred
+                .iter()
+                .filter_map(|condition| map.get(*condition))
+                .chain(others.map(|(_, nested)| nested))
+                .find_map(|nested| map_export_value_to_source(project_root, nested, rel_out_dir, rel_root_dir))
         }
         JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) => None,
     }

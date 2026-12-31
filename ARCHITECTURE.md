@@ -231,7 +231,7 @@ Details: [`docs/spec/09-testing.md`](docs/spec/09-testing.md).
 | NAPI panic containment (`#[napi(catch_unwind)]`) and `michi-core` structured output | Shipped ([08](docs/spec/08-napi-and-plugins.md#napi-boundary-rules)) |
 | `globset`-based TypeScript `include`/`exclude` matching verified against `tsc` | Shipped ([03](docs/spec/03-tsconfig.md#file-set)) |
 | Specifier extension auto-detection verified against TS 7.1.2 `tsc --noEmit` | Shipped ([03](docs/spec/03-tsconfig.md#specifier-extensions)) |
-| Opt-in `entries = "package-json"` reverse mapping | Shipped ([05](docs/spec/05-monorepo.md#entries-from-packagejson)) |
+| `package.json` `exports` reverse mapping (default when `exports` exists) | Shipped ([05](docs/spec/05-monorepo.md#entries-from-packagejson)) |
 | `follow = "workspace"` and `firkin.toml` `extends` | Deferred past v0.1 |
 
 ## Out of scope

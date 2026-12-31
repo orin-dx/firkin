@@ -52,6 +52,7 @@ function makeGenerateResult(overrides = {}) {
     written: 0,
     unchanged: 0,
     skippedFiles: {},
+    omittedExports: {},
     diagnostics: [],
     stats: {
       filesScanned: 0,
