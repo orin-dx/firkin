@@ -9,7 +9,8 @@ use super::{ProjectOverrides, ScopedOverrides, SkipScope};
 use crate::error::Result;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
-    CyclePolicy, ProjectSettings, Provenanced, ResolvedExtension, SpecifierExtension, TypeFormat, ValueSource,
+    CyclePolicy, DEFAULT_EXCLUDE, ProjectSettings, Provenanced, ResolvedExtension, SpecifierExtension, TypeFormat,
+    ValueSource,
 };
 
 /// Resolves effective [`ProjectSettings`] with full provenance across overrides, project config,
@@ -43,12 +44,13 @@ pub(crate) fn resolve_project_settings_scoped(
 ) -> Result<ProjectSettings> {
     let ScopedOverrides { overrides, skip_scope } = scoped;
     let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
-    let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults, tsconfig);
+    let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults);
     let specifier_extension =
         resolve_specifier_extension(project_root, overrides, project_toml, workspace_defaults, tsconfig, pkg_json);
     let cycles = resolve_cycles(overrides, project_toml, workspace_defaults);
     let header = resolve_header(overrides, project_toml, workspace_defaults);
     let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
+    let omit = resolve_omit(overrides, project_toml, workspace_defaults);
     let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides, skip_scope)?;
 
     Ok(ProjectSettings {
@@ -65,6 +67,7 @@ pub(crate) fn resolve_project_settings_scoped(
         cycles,
         header,
         exclude,
+        omit,
         entries,
         enabled: resolve_enabled(overrides, project_toml),
     })
@@ -136,7 +139,6 @@ fn resolve_strip_internal(
     overrides: &ProjectOverrides,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-    tsconfig: Option<&LoadedTsconfig>,
 ) -> Provenanced<bool> {
     if let Some(value) = overrides.strip_internal {
         return Provenanced::new(value, overrides.source.value_source());
@@ -151,12 +153,8 @@ fn resolve_strip_internal(
     {
         return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
     }
-    if let Some(ts) = tsconfig
-        && let Some(value) = ts.strip_internal
-    {
-        return Provenanced::new(value, ValueSource::Tsconfig("compilerOptions.stripInternal".to_owned()));
-    }
-    Provenanced::new(false, ValueSource::Default)
+    // tsconfig `stripInternal` only controls `.d.ts` emit; the `@internal` tag itself states the export is not public.
+    Provenanced::new(true, ValueSource::Default)
 }
 
 fn resolve_specifier_extension(
@@ -256,6 +254,27 @@ fn resolve_exclude(
     }
     if let Some((path, defaults)) = workspace_defaults
         && let Some(list) = &defaults.common.exclude
+    {
+        return Provenanced::new(list.clone(), ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(DEFAULT_EXCLUDE.iter().map(|pattern| (*pattern).to_owned()).collect(), ValueSource::Default)
+}
+
+fn resolve_omit(
+    overrides: &ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<Vec<String>> {
+    if let Some(list) = &overrides.omit {
+        return Provenanced::new(list.clone(), overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(list) = &cfg.common.omit
+    {
+        return Provenanced::new(list.clone(), ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(list) = &defaults.common.omit
     {
         return Provenanced::new(list.clone(), ValueSource::WorkspaceDefaults(path.to_owned()));
     }

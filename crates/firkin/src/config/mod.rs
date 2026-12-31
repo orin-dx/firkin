@@ -40,7 +40,7 @@ pub struct ProjectOverrides {
     pub tsconfig: Option<String>,
     /// Output syntax for type re-exports.
     pub type_format: Option<TypeFormat>,
-    /// Whether `@internal` exports are stripped.
+    /// Whether `@internal` exports are left out of barrels.
     pub strip_internal: Option<bool>,
     /// Specifier extension mode.
     pub specifier_extension: Option<SpecifierExtension>,
@@ -50,6 +50,8 @@ pub struct ProjectOverrides {
     pub header: Option<bool>,
     /// Project-relative glob patterns overriding `exclude`.
     pub exclude: Option<Vec<String>>,
+    /// Export names overriding `omit`.
+    pub omit: Option<Vec<String>>,
     /// Entry discovery mode override (`config` or `package-json`).
     pub entries_mode: Option<EntriesMode>,
     /// Explicit project enable/disable override.

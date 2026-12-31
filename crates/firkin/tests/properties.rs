@@ -33,7 +33,7 @@ fn seg_strategy() -> impl Strategy<Value = String> {
 
 fn export_item_strategy() -> impl Strategy<Value = ExportItem> {
     (prop::sample::select(SYMBOL_ALPHABET), prop_oneof![Just(ExportKind::Value), Just(ExportKind::Type)])
-        .prop_map(|(name, kind)| ExportItem { name: name.to_owned(), kind })
+        .prop_map(|(name, kind)| ExportItem { name: name.to_owned(), kind, origin: None })
 }
 
 fn extension_strategy() -> impl Strategy<Value = ResolvedExtension> {
@@ -56,6 +56,7 @@ fn file_exports_strategy() -> impl Strategy<Value = FileExports> {
                 abs_path: Utf8PathBuf::from(format!("/proj/src/{rel}")),
                 rel_path: RelativePath::new(rel),
                 exports,
+                internal_omitted: 0,
             }
         })
 }
@@ -97,6 +98,7 @@ proptest! {
             type_format: if modifier { TypeFormat::Modifier } else { TypeFormat::Declaration },
             extension,
             header,
+            omit: &[],
         };
         let a = generate_barrel(&files, &opts);
         let mut reversed = files.clone();
@@ -212,6 +214,7 @@ proptest! {
             entry: &make_entry(DepthMode::Recursive),
             user_exclude_globs: &[],
             tsconfig_filter: None,
+            exclude_reason: firkin::types::ExcludeReason::UserExclude,
         })
         .unwrap();
         let shallow = scan_entry(&ScanRequest {
@@ -219,6 +222,7 @@ proptest! {
             entry: &make_entry(DepthMode::Shallow),
             user_exclude_globs: &[],
             tsconfig_filter: None,
+            exclude_reason: firkin::types::ExcludeReason::UserExclude,
         })
         .unwrap();
         let dir_mods = scan_entry(&ScanRequest {
@@ -226,6 +230,7 @@ proptest! {
             entry: &make_entry(DepthMode::DirectoryModules),
             user_exclude_globs: &[],
             tsconfig_filter: None,
+            exclude_reason: firkin::types::ExcludeReason::UserExclude,
         })
         .unwrap();
 

@@ -36,6 +36,7 @@ fn sample_generate_fixture() -> (Utf8PathBuf, Vec<EntryGenerateResult>, RunStats
                 "module imports its own barrel",
                 Some(base.join("src/button.ts")),
             )],
+            omitted_exports: BTreeMap::new(),
         },
         EntryGenerateResult {
             name: "server".to_owned(),
@@ -45,6 +46,7 @@ fn sample_generate_fixture() -> (Utf8PathBuf, Vec<EntryGenerateResult>, RunStats
             export_count: 2,
             excluded_counts: BTreeMap::new(),
             diagnostics: Vec::new(),
+            omitted_exports: BTreeMap::new(),
         },
     ];
     let stats = RunStats { files_scanned: 8, files_parsed: 5, cache_hits: 3, resolvers_created: 1 };
@@ -133,6 +135,7 @@ fn sample_explain_plan() -> ProjectPlan {
             },
         ],
         diagnostics: Vec::new(),
+        omitted_exports: BTreeMap::new(),
     };
 
     ProjectPlan {
@@ -146,12 +149,16 @@ fn sample_explain_plan() -> ProjectPlan {
             enabled: Provenanced::new(true, ValueSource::Default),
             tsconfig_extends: vec![base.join("tsconfig.base.json")],
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
-            strip_internal: Provenanced::new(true, ValueSource::Tsconfig("compilerOptions.stripInternal".to_owned())),
+            strip_internal: Provenanced::new(
+                true,
+                ValueSource::WorkspaceDefaults(Utf8PathBuf::from("/ws/firkin.toml")),
+            ),
             specifier_extension: Provenanced::new(ResolvedExtension::Js, ValueSource::CliFlag),
             cycles: Provenanced::new(CyclePolicy::Warn, ValueSource::Default),
             header: Provenanced::new(false, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             exclude: Provenanced::new(vec!["src/secret.ts".to_owned()], ValueSource::Default),
             entries: Provenanced::new(entries_cfg, ValueSource::ProjectConfig(base.join("firkin.toml"))),
+            omit: Provenanced::new(Vec::new(), ValueSource::Default),
         },
         entries: vec![entry_plan],
         diagnostics: Vec::new(),
@@ -192,6 +199,7 @@ fn assert_generate_json_snapshot(json: &str) {
         "default floor (test/story/spec/.d.ts)": 2,
         "firkin.toml exclude": 1
       },
+      "omittedExports": {},
       "diagnostics": [
         {
           "level": "warn",
@@ -266,6 +274,7 @@ fn generate_formats_snapshot_and_differential_parity() {
     written: 1
     unchanged: 1
     skipped: 3
+    omittedExports: 0
     diagnostics[1]{level,code,file,message}:
       warn,cycle.barrel-self-import,src/button.ts,module imports its own barrel
     "
@@ -417,7 +426,7 @@ fn assert_explain_project_json_snapshot(json: &str) {
         {
           "setting": "strip_internal",
           "value": "true",
-          "source": "tsconfig (compilerOptions.stripInternal)"
+          "source": "workspace defaults (/ws/firkin.toml)"
         },
         {
           "setting": "specifier_extension",
@@ -437,6 +446,11 @@ fn assert_explain_project_json_snapshot(json: &str) {
         {
           "setting": "exclude",
           "value": "src/secret.ts",
+          "source": "default"
+        },
+        {
+          "setting": "omit",
+          "value": "none",
           "source": "default"
         },
         {
@@ -463,7 +477,8 @@ fn assert_explain_project_json_snapshot(json: &str) {
       "excludedFiles": {
         "default floor (test/story/spec/.d.ts)": 2,
         "firkin.toml exclude": 1
-      }
+      },
+      "omittedExports": {}
     }
     "#
     );
@@ -479,11 +494,12 @@ fn assert_explain_project(plan: &ProjectPlan) {
         @"
     tsconfig: tsconfig.build.json (extends tsconfig.base.json) (/proj/firkin.toml)
     type_format: declaration (default)
-    strip_internal: true (tsconfig (compilerOptions.stripInternal))
+    strip_internal: true (workspace defaults (/ws/firkin.toml))
     specifier_extension: js (CLI flag)
     cycles: warn (default)
     header: false (/proj/firkin.toml)
     exclude: src/secret.ts (default)
+    omit: none (default)
     enabled: true (default)
     entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)
     files: 1 matched, 3 excluded (default floor (test/story/spec/.d.ts) 2, firkin.toml exclude 1)
@@ -499,14 +515,15 @@ fn assert_explain_project(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[8]{setting,value,source}:
+    settings[9]{setting,value,source}:
       tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
-      strip_internal,"true",tsconfig (compilerOptions.stripInternal)
+      strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
+      omit,none,default
       enabled,"true",default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
@@ -518,7 +535,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
 
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["matchedFiles"], 1);
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 8);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 9);
     assert_eq!(parsed.get("fileQuery"), None);
     for rendered in [text.as_str(), json.as_str(), toon.as_str()] {
         for setting in [
@@ -529,11 +546,12 @@ fn assert_explain_project(plan: &ProjectPlan) {
             "cycles",
             "header",
             "exclude",
+            "omit",
             "enabled",
         ] {
             assert!(rendered.contains(setting));
         }
-        assert!(rendered.contains("compilerOptions.stripInternal"));
+        assert!(rendered.contains("workspace defaults (/ws/firkin.toml)"));
         assert!(rendered.contains("CLI flag"));
         assert!(rendered.contains("/proj/firkin.toml"));
     }
@@ -563,7 +581,7 @@ fn assert_explain_included_json_snapshot(json: &str) {
         {
           "setting": "strip_internal",
           "value": "true",
-          "source": "tsconfig (compilerOptions.stripInternal)"
+          "source": "workspace defaults (/ws/firkin.toml)"
         },
         {
           "setting": "specifier_extension",
@@ -583,6 +601,11 @@ fn assert_explain_included_json_snapshot(json: &str) {
         {
           "setting": "exclude",
           "value": "src/secret.ts",
+          "source": "default"
+        },
+        {
+          "setting": "omit",
+          "value": "none",
           "source": "default"
         },
         {
@@ -610,6 +633,7 @@ fn assert_explain_included_json_snapshot(json: &str) {
         "default floor (test/story/spec/.d.ts)": 2,
         "firkin.toml exclude": 1
       },
+      "omittedExports": {},
       "fileQuery": {
         "path": "src/button.ts",
         "included": true,
@@ -644,14 +668,15 @@ fn assert_explain_included_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[8]{setting,value,source}:
+    settings[9]{setting,value,source}:
       tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
-      strip_internal,"true",tsconfig (compilerOptions.stripInternal)
+      strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
+      omit,none,default
       enabled,"true",default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
@@ -700,7 +725,7 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
         {
           "setting": "strip_internal",
           "value": "true",
-          "source": "tsconfig (compilerOptions.stripInternal)"
+          "source": "workspace defaults (/ws/firkin.toml)"
         },
         {
           "setting": "specifier_extension",
@@ -720,6 +745,11 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
         {
           "setting": "exclude",
           "value": "src/secret.ts",
+          "source": "default"
+        },
+        {
+          "setting": "omit",
+          "value": "none",
           "source": "default"
         },
         {
@@ -747,6 +777,7 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
         "default floor (test/story/spec/.d.ts)": 2,
         "firkin.toml exclude": 1
       },
+      "omittedExports": {},
       "fileQuery": {
         "path": "src/button.test.ts",
         "included": false,
@@ -782,14 +813,15 @@ fn assert_explain_excluded_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[8]{setting,value,source}:
+    settings[9]{setting,value,source}:
       tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
-      strip_internal,"true",tsconfig (compilerOptions.stripInternal)
+      strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
       cycles,warn,default
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
+      omit,none,default
       enabled,"true",default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
@@ -836,6 +868,7 @@ fn truncation_marker_is_counted_across_text_and_toon() {
                 export_count,
                 excluded_counts: BTreeMap::new(),
                 diagnostics: Vec::new(),
+                omitted_exports: BTreeMap::new(),
             })
             .collect();
     let stats = RunStats { files_scanned: 15, files_parsed: 15, cache_hits: 0, resolvers_created: 1 };
@@ -865,6 +898,7 @@ fn truncation_marker_is_counted_across_text_and_toon() {
     written: 3
     unchanged: 2
     skipped: 0
+    omittedExports: 0
     help[1]: showing 2 of 5; pass --limit 5
     "
     );

@@ -30,6 +30,7 @@ fn dummy_project_plan(project_root: &Utf8Path, output_paths: &[Utf8PathBuf]) -> 
             excluded_counts: BTreeMap::new(),
             file_decisions: Vec::new(),
             diagnostics: Vec::new(),
+            omitted_exports: BTreeMap::new(),
         })
         .collect();
 
@@ -47,6 +48,7 @@ fn dummy_project_plan(project_root: &Utf8Path, output_paths: &[Utf8PathBuf]) -> 
             header: Provenanced::new(true, ValueSource::Default),
             exclude: Provenanced::new(Vec::new(), ValueSource::Default),
             entries: Provenanced::new(Vec::new(), ValueSource::Default),
+            omit: Provenanced::new(Vec::new(), ValueSource::Default),
         },
         entries,
         diagnostics: Vec::new(),

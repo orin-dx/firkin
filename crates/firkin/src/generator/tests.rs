@@ -6,12 +6,13 @@ fn make_file(rel: &str, exports: &[(&str, ExportKind)]) -> FileExports {
     FileExports {
         rel_path: RelativePath::new(rel),
         abs_path: Utf8PathBuf::from(format!("/pkg/src/{rel}")),
-        exports: exports.iter().map(|&(name, kind)| ExportItem { name: name.to_owned(), kind }).collect(),
+        exports: exports.iter().map(|&(name, kind)| ExportItem { name: name.to_owned(), kind, origin: None }).collect(),
+        internal_omitted: 0,
     }
 }
 
-fn opts(type_format: TypeFormat, extension: ResolvedExtension, header: bool) -> GenerateOptions {
-    GenerateOptions { type_format, extension, header }
+fn opts(type_format: TypeFormat, extension: ResolvedExtension, header: bool) -> GenerateOptions<'static> {
+    GenerateOptions { type_format, extension, header, omit: &[] }
 }
 
 #[test]
@@ -186,6 +187,86 @@ fn first_file_wins_dedup_and_emits_duplicate_warning_for_unrelated_files() {
         barrel.diagnostics[1].message,
         "Duplicate export \"Shared\" from \"c.ts\", already exported from \"a.ts\""
     );
+}
+
+fn with_origin(mut file: FileExports, name: &str, module: &str, original: &str) -> FileExports {
+    for item in file.exports.iter_mut().filter(|item| item.name == name) {
+        item.origin = Some(ExportOrigin { module: Utf8PathBuf::from(module), name: original.to_owned() });
+    }
+    file
+}
+
+#[test]
+fn same_original_binding_reached_twice_is_not_a_duplicate_but_a_real_clash_still_warns() {
+    let files = vec![
+        with_origin(
+            make_file("compat.ts", &[("chunk", ExportKind::Value)]),
+            "chunk",
+            "/pkg/src/array/chunk.ts",
+            "chunk",
+        ),
+        with_origin(
+            make_file("array/chunk.ts", &[("chunk", ExportKind::Value)]),
+            "chunk",
+            "/pkg/src/array/chunk.ts",
+            "chunk",
+        ),
+        with_origin(make_file("lodash.ts", &[("chunk", ExportKind::Value)]), "chunk", "/pkg/src/lodash.ts", "chunk"),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+
+    // `array/chunk.ts` sorts first and wins; `compat.ts` re-exports that same binding, so only `lodash.ts` clashes.
+    assert_eq!(barrel.content, "export { chunk } from \"./array/chunk\";\n");
+    assert_eq!(barrel.diagnostics.len(), 1);
+    assert_eq!(barrel.diagnostics[0].level, DiagnosticLevel::Warn);
+    assert_eq!(barrel.diagnostics[0].code, "export.duplicate");
+    assert_eq!(barrel.diagnostics[0].fields.get("winning").map(String::as_str), Some("array/chunk.ts"));
+    assert_eq!(barrel.diagnostics[0].fields.get("losing").map(String::as_str), Some("lodash.ts"));
+
+    // An unknown origin never counts as the same binding.
+    let unknown = vec![
+        make_file("a.ts", &[("Shared", ExportKind::Value)]),
+        with_origin(make_file("b.ts", &[("Shared", ExportKind::Value)]), "Shared", "/pkg/src/a.ts", "Shared"),
+    ];
+    let unknown_barrel = generate_barrel(&unknown, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(unknown_barrel.diagnostics.len(), 1);
+    assert_eq!(unknown_barrel.diagnostics[0].code, "export.duplicate");
+}
+
+#[test]
+fn default_exports_internal_counts_and_omit_names_are_left_out_and_counted() {
+    let mut internal = make_file("internal-heavy.ts", &[("Public", ExportKind::Value)]);
+    internal.internal_omitted = 3;
+    let files = vec![
+        make_file(
+            "a.ts",
+            &[("default", ExportKind::Value), ("legacyHelper", ExportKind::Value), ("keep", ExportKind::Value)],
+        ),
+        make_file("b.ts", &[("default", ExportKind::Value), ("LegacyType", ExportKind::Type)]),
+        internal,
+    ];
+    let omit = vec!["legacyHelper".to_owned(), "LegacyType".to_owned(), "neverExported".to_owned()];
+    let options = GenerateOptions {
+        type_format: TypeFormat::Declaration,
+        extension: ResolvedExtension::None,
+        header: false,
+        omit: &omit,
+    };
+
+    let barrel = generate_barrel(&files, &options);
+
+    assert_eq!(
+        barrel.content,
+        concat!("export { keep } from \"./a\";\n", "export { Public } from \"./internal-heavy\";\n")
+    );
+    assert_eq!(barrel.expected_exports, vec!["Public", "keep"]);
+    assert_eq!(
+        barrel.omitted,
+        BTreeMap::from([(OmitReason::DefaultExport, 2), (OmitReason::Internal, 3), (OmitReason::Configured, 2)])
+    );
+    assert_eq!(barrel.matched_omit, BTreeSet::from(["LegacyType".to_owned(), "legacyHelper".to_owned()]));
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
 }
 
 #[test]

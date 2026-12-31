@@ -118,6 +118,21 @@ Locked in with the owner before M1 implementation:
 - **Minimal-question `firkin init`.** Detect first, prompt only for judgment calls, support `--yes` for non-interactive/agent runs, and write minimal overrides only.
 - **Fast dev oracle.** TypeScript 7.1 (`tsgo`) adopted as the fast dev oracle alongside `tsc`.
 
+## Export intent defaults (2026-12-29)
+
+A corpus run (remeda `800d4e82`, es-toolkit `7b5a2957`, jose `58bb92ae`) showed barrels following sort order instead of what each package publishes. The spec was wrong in six places; each fix follows a signal the package already gives. Design: [ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md) (Proposed).
+
+| Was | Now | Why |
+| --- | --- | --- |
+| `package.json` entries opt-in ([05](05-monorepo.md#entries-from-packagejson)) | `exports` defines entries when nothing sets `entries`; subpaths mapping to implementation modules are published as written, not entries (`entries.module-target`); wildcard subpaths are `info` | `exports` is the package's public surface. es-toolkit needed `entries = "package-json"` and a hand `skip` to get it |
+| `strip_internal` defaulted to tsconfig `stripInternal` ([03](03-tsconfig.md#stripinternal)) | Defaults to `true` | The tag states intent; `stripInternal` only controls `.d.ts` emit |
+| `internal/` and `_` files scanned like any other ([02](02-baseline-behavior.md#scanner)) | `exclude` defaults to `["**/internal/**", "**/_*", "**/_*/**"]`, counted as its own reason | remeda exported `isDeepEqual` from `src/internal/`; es-toolkit lifted `src/compat/_internal/*` |
+| A member file's `export default` was lifted ([02](02-baseline-behavior.md#analyzer)) | Never lifted; counted | `export { default } from "./_internal/copyArray"` is never the package's default; `export *` already drops it |
+| Same name from two files always warned unless the paths looked like a chain ([02](02-baseline-behavior.md#generator)) | No warning when both resolve to one binding | 309 of es-toolkit's warnings were `compat.ts` re-exporting the functions it collided with |
+| No way to drop one export | `omit = ["name"]`, with `config.unmatched-omit` for a name that matches nothing | Teams otherwise exclude a whole file or hand-edit the barrel |
+
+Exports left out by `export default`, `@internal` or `omit` are counted per reason, so nothing leaves silently.
+
 ## Performance and model review (2026-12-30)
 
 An architecture, performance and security review of `main` at `d52c543`. Every defect below was reproduced with a release build; the fixtures in [09](09-testing.md#new-fixtures) are those repros.
@@ -178,7 +193,7 @@ The M8 lanes found these spec errors and gaps.
 - **Containment root** ([02](02-baseline-behavior.md#writer), [05](05-monorepo.md#project-boundaries)). Wrong: the workspace root in workspace mode. Fix: the project root in every mode, which matches [07](07-cli-and-output.md) ("inside `--cwd`") and is stricter.
 - **Containment order** ([02](02-baseline-behavior.md#writer)). Wrong: create directories, then canonicalize the parent. Creating first can already write outside the root through a symlink. Fix: canonicalize the deepest existing ancestor before creating anything; the escape message names the resolved target.
 - **Collision key** ([05](05-monorepo.md#project-boundaries), [09](09-testing.md) `case-collision`). Wrong: canonical parent plus case-folded file name, colliding only on case-insensitive file systems. Canonicalization cannot fold case for directories that do not exist yet, so the whole canonical path is case-folded, and `src/a/index.ts` and `src/A/index.ts` collide on Linux too. `OutputCollision` stays exit code 1.
-- **`omit`** ([06](06-config.md#files-and-precedence)). Wrong: listed as an existing list key. The code has no `omit`; marked planned.
+- **`omit`** ([06](06-config.md#files-and-precedence)). Wrong: listed as an existing list key. The code had no `omit`; marked planned. [Export intent defaults](#export-intent-defaults-2026-12-29) adds it, so it is now a list key.
 - **Workspace `--skip`** ([06](06-config.md#files-and-precedence), [04](04-cycles-and-diagnostics.md)). Gap: no rule for a CLI `skip` name across projects. Fix: in a `--workspace` run the name must exist in at least one project, a project without it skips nothing, and a name in no project is `firkin::config::unknown_entry` with a suggestion from the union of entry names. File `skip` lists and `[entry.<name>]` tables stay per project. Requiring the name in every project would make one CLI flag unusable across a workspace with different entries.
 - **M8.3 measurement** ([10](10-implementation-plan.md) M8.3). Wrong: wall-clock medians, and `docs/benchmarks.md` did not say how the three workloads run. Wall clock is too noisy on a loaded machine; fix: measure CPU time or instructions, here and in the general speed-claim rule in [10](10-implementation-plan.md), and the M8.3 lane adds the workload section to `docs/benchmarks.md`. `just corpus` does not exist yet; marked so.
 - **TOON errors** ([07](07-cli-and-output.md#errors)). Gap: the spec said only "structured `michi` error responses". Fix: TOON renders michi's `DomainError` block (`error: <class>`, `message: "[<firkin code>] <message>"`, `exit_code`, `help[1]`); `--format json` keeps firkin's `{error:{code,message,help}}` envelope. This is what the M8 lanes implement.

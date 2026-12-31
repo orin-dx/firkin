@@ -6,7 +6,8 @@ use super::*;
 use crate::error::FirkinError;
 use crate::types::{
     CyclePolicy, DepthMode, Diagnostic, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision,
-    ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, RunStats, TypeFormat, ValueSource,
+    OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, RunStats, TypeFormat,
+    ValueSource,
 };
 
 fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_count: usize) -> EntryGenerateResult {
@@ -18,6 +19,7 @@ fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_co
         export_count,
         excluded_counts: BTreeMap::new(),
         diagnostics: Vec::new(),
+        omitted_exports: BTreeMap::new(),
     }
 }
 
@@ -106,6 +108,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
             "imports its own barrel",
             Some(base.join("src/a.ts")),
         )],
+        omitted_exports: BTreeMap::new(),
     };
 
     ProjectPlan {
@@ -115,13 +118,17 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
             tsconfig_path: Provenanced::new(tsconfig_path, ValueSource::Default),
             tsconfig_extends,
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
-            strip_internal: Provenanced::new(true, ValueSource::Tsconfig("compilerOptions.stripInternal".to_owned())),
+            strip_internal: Provenanced::new(
+                true,
+                ValueSource::WorkspaceDefaults(Utf8PathBuf::from("/ws/firkin.toml")),
+            ),
             specifier_extension: Provenanced::new(ResolvedExtension::Js, ValueSource::CliFlag),
             cycles: Provenanced::new(CyclePolicy::Warn, ValueSource::Default),
             header: Provenanced::new(false, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             exclude: Provenanced::new(vec!["src/secret.ts".to_owned()], ValueSource::Default),
             entries: Provenanced::new(entries_cfg, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             enabled: Provenanced::new(true, ValueSource::Default),
+            omit: Provenanced::new(Vec::new(), ValueSource::Default),
         },
         entries: vec![entry_plan],
         diagnostics: Vec::new(),
@@ -249,6 +256,36 @@ fn render_generate_formats_text_json_and_toon_consistently() {
     assert!(toon.contains("unchanged: 1"));
     assert!(toon.contains("skipped: 0"));
     assert!(!toon.contains("diagnostics["));
+}
+
+#[test]
+fn render_generate_counts_exports_left_out_by_reason_in_every_format() {
+    let base = Utf8PathBuf::from("/proj");
+    let mut index = sample_generate_entry("index", base.join("src/index.ts"), true, 1);
+    index.omitted_exports = BTreeMap::from([(OmitReason::DefaultExport, 2), (OmitReason::Internal, 1)]);
+    let mut server = sample_generate_entry("server", base.join("src/server.ts"), false, 2);
+    server.omitted_exports = BTreeMap::from([(OmitReason::Internal, 3), (OmitReason::Configured, 1)]);
+    let entries = vec![index, server];
+    let render = |format: RenderFormat| {
+        render_generate(
+            &base,
+            &entries,
+            &[],
+            &RunStats::default(),
+            RenderOptions { format, ..RenderOptions::default() },
+        )
+        .unwrap()
+    };
+
+    assert!(render(RenderFormat::Text).contains(
+        "summary: 1 written, 1 unchanged, 0 files skipped, 7 exports left out (@internal 4, export default 2, omit 1)\n"
+    ));
+
+    let parsed: serde_json::Value = serde_json::from_str(&render(RenderFormat::Json)).unwrap();
+    assert_eq!(parsed["omittedExports"], serde_json::json!({ "@internal": 4, "export default": 2, "omit": 1 }));
+
+    let toon = render(RenderFormat::Toon);
+    assert!(toon.contains("omittedExports: 7"), "toon: {toon}");
 }
 
 #[test]
@@ -607,7 +644,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let text = render_explain(&plan_extends, None, RenderOptions::default()).unwrap();
     assert!(text.contains("tsconfig: tsconfig.build.json (extends tsconfig.base.json) (default)\n"));
     assert!(text.contains("type_format: declaration (default)"));
-    assert!(text.contains("strip_internal: true (tsconfig (compilerOptions.stripInternal))"));
+    assert!(text.contains("strip_internal: true (workspace defaults (/ws/firkin.toml))"));
     assert!(text.contains("specifier_extension: js (CLI flag)"));
     assert!(text.contains("cycles: warn (default)"));
     assert!(text.contains("header: false (/proj/firkin.toml)"));
@@ -625,13 +662,14 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     assert_eq!(parsed["projectRoot"], "/proj");
     assert_eq!(parsed["tsconfig"], "tsconfig.build.json");
     assert_eq!(parsed["tsconfigExtends"], serde_json::json!(["tsconfig.base.json"]));
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 8);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 9);
     assert_eq!(
         parsed["settings"][0],
         serde_json::json!({"setting": "tsconfig", "value": "tsconfig.build.json", "source": "default"})
     );
     assert_eq!(parsed["settings"][6]["setting"], "exclude");
-    assert_eq!(parsed["settings"][7], serde_json::json!({"setting": "enabled", "value": "true", "source": "default"}));
+    assert_eq!(parsed["settings"][7], serde_json::json!({ "setting": "omit", "value": "none", "source": "default" }));
+    assert_eq!(parsed["settings"][8], serde_json::json!({"setting": "enabled", "value": "true", "source": "default"}));
     assert_eq!(parsed["entries"][1]["skipped"], true);
     assert_eq!(parsed["matchedFiles"], 1);
     assert!(parsed.get("fileQuery").is_none());
@@ -639,7 +677,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let toon =
         render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() })
             .unwrap();
-    assert!(toon.contains("settings[8]{setting,value,source}:"));
+    assert!(toon.contains("settings[9]{setting,value,source}:"));
     assert!(toon.contains("tsconfig,tsconfig.build.json,default"));
     assert!(toon.contains("enabled,\"true\",default"));
     assert!(toon.contains("type_format,declaration,default"));

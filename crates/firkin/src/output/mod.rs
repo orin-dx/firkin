@@ -190,5 +190,10 @@ fn push_line(out: &mut String, line: &str) {
     out.push('\n');
 }
 
+/// Renders reason counts as `reason count, reason count` in key order.
+fn count_breakdown(counts: &std::collections::BTreeMap<String, usize>) -> String {
+    counts.iter().map(|(reason, count)| format!("{reason} {count}")).collect::<Vec<_>>().join(", ")
+}
+
 #[cfg(test)]
 mod tests;

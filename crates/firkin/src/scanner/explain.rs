@@ -1,7 +1,9 @@
 //! Why a single file is in or out of a barrel, answered from a project plan for `firkin explain`.
 
-use super::filter::{DirPruneDecision, DirPruningRules, classify_dir_pruning, compile_user_globs, match_user_exclude};
-use super::is_default_floor_excluded;
+use super::filter::{
+    DirPruneDecision, DirPruningRules, classify_dir_pruning, compile_user_globs, exclude_match_path, match_user_exclude,
+};
+use super::{exclude_reason, is_default_floor_excluded};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use rustc_hash::FxHashSet;
@@ -131,10 +133,15 @@ pub(super) fn explain_unrecorded_file_decision(plan: &ProjectPlan, rel: Utf8Path
         }
     }
 
-    explain_file_level_exclusion(plan, rel, &abs)
+    explain_file_level_exclusion(plan, rel, &rel_from_src, &abs)
 }
 
-pub(super) fn explain_file_level_exclusion(plan: &ProjectPlan, rel: Utf8PathBuf, abs: &Utf8Path) -> FileDecision {
+pub(super) fn explain_file_level_exclusion(
+    plan: &ProjectPlan,
+    rel: Utf8PathBuf,
+    rel_from_src: &Utf8Path,
+    abs: &Utf8Path,
+) -> FileDecision {
     if !is_ts_source_file(abs) {
         return FileDecision {
             path: rel,
@@ -157,13 +164,9 @@ pub(super) fn explain_file_level_exclusion(plan: &ProjectPlan, rel: Utf8PathBuf,
 
     let mut ignored_diags = Vec::new();
     let user_matchers = compile_user_globs(&plan.settings.exclude.value, &mut ignored_diags);
-    if let Some(pattern) = match_user_exclude(&user_matchers, &rel) {
-        return FileDecision {
-            path: rel,
-            entry: None,
-            excluded_by: Some(ExcludeReason::UserExclude),
-            detail: Some(pattern.to_owned()),
-        };
+    let reason = exclude_reason(&plan.settings.exclude.source);
+    if let Some(pattern) = match_user_exclude(&user_matchers, exclude_match_path(&reason, &rel, rel_from_src)) {
+        return FileDecision { path: rel, entry: None, excluded_by: Some(reason), detail: Some(pattern.to_owned()) };
     }
 
     if let Some(ts_path) = &plan.settings.tsconfig_path.value

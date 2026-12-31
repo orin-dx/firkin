@@ -19,7 +19,7 @@ mod tsconfig_cache;
 #[cfg(feature = "cli")]
 pub(crate) use self::plan::MemberPlan;
 pub use self::plan::WorkspacePlanResult;
-pub use self::run::aggregate_excluded_counts;
+pub use self::run::{aggregate_excluded_counts, aggregate_omitted_exports};
 pub use self::target::{ExecutionTarget, LoadedWorkspaceDefaults, TargetRequest, resolve_execution_target};
 use self::tsconfig_cache::CachedTsconfigEntry;
 

@@ -108,6 +108,7 @@ fn build_overrides(pipeline: &PipelineArgs) -> crate::error::Result<ProjectOverr
         cycles: pipeline.cycles,
         header,
         exclude: None,
+        omit: None,
         entries_mode: None,
         enabled: None,
         entries,

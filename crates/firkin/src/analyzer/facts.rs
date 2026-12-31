@@ -4,6 +4,8 @@ use oxc_ast::ast::{
     ArrayPatternElement, BindingPattern, Comment, Declaration, ExportDefaultDeclarationKind, FunctionType, Statement,
     TSNamespaceDeclaration, TSNamespaceDeclarationBody,
 };
+use oxc_span::Span;
+use oxc_syntax::module_record::ExportEntry;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::parse::is_statement_internal;
@@ -14,6 +16,7 @@ pub(super) struct ProgramSemantics {
     pub(super) internal_impl_spans: FxHashSet<u32>,
     pub(super) internal_locals: FxHashSet<String>,
     pub(super) export_named_spans: FxHashSet<u32>,
+    pub(super) export_declaration_spans: Vec<(Span, bool)>,
     pub(super) export_default_ident_spans: FxHashSet<u32>,
     pub(super) uninstantiated_namespace_spans: FxHashSet<u32>,
     pub(super) uninstantiated_local_namespaces: FxHashSet<String>,
@@ -127,6 +130,7 @@ pub(super) fn analyze_program_semantics(
         internal_impl_spans,
         internal_locals,
         export_named_spans,
+        export_declaration_spans: export_declaration_spans(body),
         export_default_ident_spans,
         uninstantiated_namespace_spans,
         uninstantiated_local_namespaces,
@@ -325,4 +329,23 @@ fn is_non_instantiated_namespace_stmt(stmt: &Statement<'_>) -> bool {
         },
         _ => false,
     }
+}
+
+/// Spans of `export <declaration>` statements, each with whether it declares only a type.
+///
+/// The module record lists a declared export as an indirect re-export of the import when an import shares its name,
+/// as in `import type { Foo } from "./types"; export const Foo: Foo = ...`; these spans tell such a declaration apart.
+pub(super) fn export_declaration_spans(body: &[Statement<'_>]) -> Vec<(Span, bool)> {
+    body.iter()
+        .filter_map(|stmt| match stmt {
+            Statement::ExportDeclaration(decl) => Some((decl.span, is_non_instantiated_namespace_stmt(stmt))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// For an indirect export entry that comes from an `export <declaration>` statement rather than a re-export, that
+/// statement's span and whether it declares only a type.
+pub(super) fn declared_export(declarations: &[(Span, bool)], entry: &ExportEntry<'_>) -> Option<(Span, bool)> {
+    declarations.iter().find(|(decl, _)| decl.start <= entry.span.start && entry.span.end <= decl.end).copied()
 }

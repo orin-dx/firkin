@@ -32,13 +32,14 @@ v0.1 keeps `follow = "never"`: firkin emits a `star.unresolved` warning and omit
 
 ## Entries from package.json
 
-Optional: when `firkin.toml` has no `[entries]`, derive them from `package.json` `exports`, `main`, `module` and `types`.
+When nothing sets `entries`, a `package.json` with an `exports` field defines the entries ([ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)). `main`, `module` and `types` are used only when opted in with `entries = "package-json"`.
 
 - Map each built path (`./dist/server.js`) back to a source path using tsconfig `outDir` and `rootDir` (`./src/server.ts`).
-- If a mapping is ambiguous or the source file is missing, do not guess: warn `entries.unmapped` and list the unmapped export keys.
+- If a mapping is ambiguous or the source file is missing, do not guess: warn `entries.unmapped` and list the unmapped export keys. A wildcard subpath (`./utils/*`) exposes files directly and has no barrel, so it is `info`.
+- A subpath whose source file exists and declares its own exports (`export function`, `export const`, a local `export { x }`, `export default`) is an implementation module, published as written. It is not an entry: never written, no peer boundary, and its file stays an ordinary member of the barrel that contains it. Info `entries.module-target` names it. When every subpath is a module, the project has no entries.
 - The default entry when nothing maps is `index` at `src/index.ts`.
 
-This is opt-in and off by default: enable per project with `entries = "package-json"`, at the workspace root with `[workspace] entries = "package-json"` or `[defaults] entries = "package-json"`, or in JS/plugins with `workspace: { entries: "package-json" }`.
+Precedence: an explicit `[entries]` map wins, then an explicit mode (`entries = "config" | "package-json"` per project, `[workspace] entries` or `[defaults] entries` at the workspace root, `workspace: { entries }` in JS/plugins), then the `exports` default. `entries = "config"` restores `src/index.ts` for a package with `exports`.
 
 ## moon tasks
 

@@ -270,13 +270,13 @@ fn classify_event_scopes_tsconfig_invalidation_and_detects_rescan() {
 #[test]
 fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_edits() {
     let (_dir, root) = tempdir_utf8();
-    write_file(&root.join("tsconfig.base.json"), r#"{ "compilerOptions": { "stripInternal": false } }"#);
+    write_file(&root.join("tsconfig.base.json"), r#"{ "compilerOptions": {} }"#);
     write_file(
         &root.join("tsconfig.json"),
         r#"{ "extends": "./tsconfig.base.json", "compilerOptions": { "moduleResolution": "NodeNext" } }"#,
     );
     write_file(&root.join("package.json"), r#"{ "type": "commonjs" }"#);
-    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n/** @internal */\nexport const secret = 2;\n");
+    write_file(&root.join("src/alpha.ts"), "export const alpha = 1;\n");
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
@@ -305,7 +305,7 @@ fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_
     assert_eq!(initial.len(), 1);
     assert!(initial[0].1);
     assert_eq!(initial_stats.files_parsed, 1);
-    assert!(initial[0].2.contains("export { alpha, secret } from \"./alpha\";"));
+    assert!(initial[0].2.contains("export { alpha } from \"./alpha\";"));
 
     // 2. Atomic rename-over save triggers regeneration and returns per-cycle delta stats.
     atomic_write(&root.join("src/beta.ts"), b"export const beta = 2;\n").unwrap();
@@ -329,10 +329,10 @@ fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_
         entries.iter().any(|(_, _, c)| !c.contains("beta") && c.contains("alpha"))
     }));
 
-    // 5. Editing external `tsconfig.base.json` strips `@internal`.
-    write_file(&root.join("tsconfig.base.json"), r#"{ "compilerOptions": { "stripInternal": true } }"#);
+    // 5. Editing external `tsconfig.base.json` applies its new `exclude`.
+    write_file(&root.join("tsconfig.base.json"), r#"{ "compilerOptions": {}, "exclude": ["src/burst_*.ts"] }"#);
     drop(recv_matching(&cycle_rx, Duration::from_secs(5), |(entries, _, _)| {
-        entries.iter().any(|(_, _, c)| !c.contains("secret") && c.contains("alpha"))
+        entries.iter().any(|(_, _, c)| !c.contains("b0") && c.contains("alpha"))
     }));
 
     // 6. Editing `package.json` `"type": "module"` switches NodeNext to `.js` specifiers.
