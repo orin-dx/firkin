@@ -590,50 +590,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
-name = "firkin"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "camino",
- "clap",
- "criterion",
- "dialoguer",
- "globset",
- "ignore",
- "insta",
- "json-strip-comments",
- "michi-core",
- "miette",
- "notify",
- "oxc_allocator",
- "oxc_ast",
- "oxc_parser",
- "oxc_resolver",
- "oxc_span",
- "oxc_syntax",
- "pretty_assertions",
- "proptest",
- "rayon",
- "rustc-hash",
- "schemars",
- "serde",
- "serde_json",
- "signal-hook",
- "strsim",
- "tempfile",
- "thiserror",
- "toml",
-]
-
-[[package]]
 name = "firkin-napi"
 version = "0.0.0"
 dependencies = [
  "camino",
- "firkin",
  "napi",
  "napi-build",
  "napi-derive",
+ "orin-firkin",
  "pretty_assertions",
  "tempfile",
 ]
@@ -1353,6 +1317,42 @@ name = "oorandom"
 version = "11.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
+
+[[package]]
+name = "orin-firkin"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "camino",
+ "clap",
+ "criterion",
+ "dialoguer",
+ "globset",
+ "ignore",
+ "insta",
+ "json-strip-comments",
+ "michi-core",
+ "miette",
+ "notify",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_resolver",
+ "oxc_span",
+ "oxc_syntax",
+ "pretty_assertions",
+ "proptest",
+ "rayon",
+ "rustc-hash",
+ "schemars",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "strsim",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
 
 [[package]]
 name = "owo-colors"
