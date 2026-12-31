@@ -15,6 +15,7 @@ use crate::types::{Diagnostic, ExportItem};
 #[derive(Debug)]
 pub(super) struct CachedAnalysis {
     pub(super) exports: Vec<ExportItem>,
+    pub(super) internal_omitted: usize,
     pub(super) imports: Vec<(Utf8PathBuf, RecordedImport)>,
     pub(super) deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)>,
     pub(super) dir_deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)>,

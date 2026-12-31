@@ -7,8 +7,8 @@ use michi::{AgentResponse, OutputFormat as MichiFormat, Section};
 
 use super::wire::{WireGenerateReport, to_pretty_json};
 use super::{
-    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, push_line, render_text_diagnostics,
-    render_text_truncation_hint,
+    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, count_breakdown, push_line,
+    render_text_diagnostics, render_text_truncation_hint,
 };
 use crate::error::Result;
 use crate::report::GenerateReport;
@@ -53,6 +53,12 @@ pub fn render_generate(
                         KvItem::new("written", KvValue::Int(i64::try_from(report.written).unwrap_or(i64::MAX))),
                         KvItem::new("unchanged", KvValue::Int(i64::try_from(report.unchanged).unwrap_or(i64::MAX))),
                         KvItem::new("skipped", KvValue::Int(i64::try_from(total_skipped).unwrap_or(i64::MAX))),
+                        KvItem::new(
+                            "omittedExports",
+                            KvValue::Int(
+                                i64::try_from(report.omitted_exports.values().sum::<usize>()).unwrap_or(i64::MAX),
+                            ),
+                        ),
                     ],
                 ));
 
@@ -82,24 +88,21 @@ fn render_generate_text(report: &GenerateReport, opts: RenderOptions) -> String 
             render_text_truncation_hint(&mut out, &window, "barrels", opts.quiet);
 
             let total_skipped: usize = report.skipped_files.values().sum();
-            if total_skipped > 0 {
-                let breakdown: Vec<String> =
-                    report.skipped_files.iter().map(|(reason, count)| format!("{reason} {count}")).collect();
-                push_line(
-                    &mut out,
-                    &format!(
-                        "summary: {} written, {} unchanged, {total_skipped} files skipped ({})",
-                        report.written,
-                        report.unchanged,
-                        breakdown.join(", ")
-                    ),
-                );
+            let skipped = if total_skipped > 0 {
+                format!("{total_skipped} files skipped ({})", count_breakdown(&report.skipped_files))
             } else {
-                push_line(
-                    &mut out,
-                    &format!("summary: {} written, {} unchanged, 0 files skipped", report.written, report.unchanged),
-                );
-            }
+                "0 files skipped".to_owned()
+            };
+            let total_omitted: usize = report.omitted_exports.values().sum();
+            let omitted = if total_omitted > 0 {
+                format!(", {total_omitted} exports left out ({})", count_breakdown(&report.omitted_exports))
+            } else {
+                String::new()
+            };
+            push_line(
+                &mut out,
+                &format!("summary: {} written, {} unchanged, {skipped}{omitted}", report.written, report.unchanged),
+            );
         }
     }
     render_text_diagnostics(&mut out, &report.diagnostics, opts.limit, opts.quiet);

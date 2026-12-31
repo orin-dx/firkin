@@ -21,6 +21,7 @@ pub(super) const TOP_LEVEL_KEYS: &[&str] = &[
     "cycles",
     "header",
     "exclude",
+    "omit",
     "skip",
     "enabled",
     "entries",
@@ -28,8 +29,17 @@ pub(super) const TOP_LEVEL_KEYS: &[&str] = &[
     "workspace",
     "defaults",
 ];
-const DEFAULTS_KEYS: &[&str] =
-    &["tsconfig", "type_format", "strip_internal", "specifier_extension", "cycles", "header", "exclude", "entries"];
+const DEFAULTS_KEYS: &[&str] = &[
+    "tsconfig",
+    "type_format",
+    "strip_internal",
+    "specifier_extension",
+    "cycles",
+    "header",
+    "exclude",
+    "omit",
+    "entries",
+];
 const WORKSPACE_KEYS: &[&str] = &["entries"];
 
 const ENTRY_OVERRIDE_KEYS: &[&str] = &["depth", "exclude_dirs"];
@@ -43,7 +53,7 @@ pub struct CommonSettingsToml {
     /// Output syntax for type re-exports (`declaration` or `modifier`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_format: Option<TypeFormat>,
-    /// Whether `@internal` exports are stripped.
+    /// Whether `@internal` exports are left out of barrels (default `true`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_internal: Option<bool>,
     /// Specifier extension mode (`auto`, `none`, `js`, or `ts`).
@@ -55,9 +65,13 @@ pub struct CommonSettingsToml {
     /// Whether generated barrels include the leading header comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<bool>,
-    /// Project-relative glob patterns excluded from scanning.
+    /// Project-relative glob patterns excluded from scanning; replaces the default
+    /// `["**/internal/**", "**/_*", "**/_*/**"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Vec<String>>,
+    /// Export names left out of every barrel in the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Vec<String>>,
 }
 
 /// Entry configuration under `entries` in `firkin.toml`.
@@ -82,7 +96,7 @@ pub struct WorkspaceToml {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct FirkinToml {
     /// Shared project settings (`tsconfig`, `type_format`, `strip_internal`, `specifier_extension`,
-    /// `cycles`, `header`, and `exclude`).
+    /// `cycles`, `header`, `exclude`, and `omit`).
     #[serde(flatten)]
     pub common: CommonSettingsToml,
     /// Entry names owned by another tool and skipped during generation.

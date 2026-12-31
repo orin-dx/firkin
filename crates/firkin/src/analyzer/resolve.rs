@@ -122,7 +122,7 @@ fn names_own_package(resolver: &Resolver, from_file: &Utf8Path, specifier: &str)
         .is_some_and(|name| specifier.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
-fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
+pub(super) fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
     for candidate in relative_candidate_paths(from_file, specifier) {
         if candidate.is_file() {
             return Some(normalize_path(&candidate));
@@ -184,7 +184,7 @@ fn relative_candidate_paths(from_file: &Utf8Path, specifier: &str) -> Vec<Utf8Pa
     candidates
 }
 
-fn is_relative_specifier(specifier: &str) -> bool {
+pub(super) fn is_relative_specifier(specifier: &str) -> bool {
     specifier == "."
         || specifier == ".."
         || specifier.starts_with("./")
@@ -197,7 +197,7 @@ fn strip_query_fragment(specifier: &str) -> &str {
     without_query.split_once('#').map_or(without_query, |(head, _)| head)
 }
 
-fn is_in_node_modules(path: &Utf8Path, norm_root: &Utf8Path) -> bool {
+pub(super) fn is_in_node_modules(path: &Utf8Path, norm_root: &Utf8Path) -> bool {
     let inspect = path.strip_prefix(norm_root).unwrap_or(path);
     inspect.components().any(|comp| matches!(comp, Utf8Component::Normal("node_modules")))
 }
@@ -215,7 +215,7 @@ pub(super) fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
 /// The resolver follows symlinks but keeps the specifier's spelling, which on a case-insensitive file system can differ
 /// from the name on disk (`./Cyc2` finding `cyc2.ts`). A lexical match against a scanned file proves the spelling, so
 /// only paths outside that set pay for a `realpath`.
-fn normalize_resolved(path: &Utf8Path, norm_files: &FxHashSet<Utf8PathBuf>) -> Utf8PathBuf {
+pub(super) fn normalize_resolved(path: &Utf8Path, norm_files: &FxHashSet<Utf8PathBuf>) -> Utf8PathBuf {
     let lexical = normalize_lexical(path);
     if norm_files.contains(&lexical) { lexical } else { normalize_path(path) }
 }

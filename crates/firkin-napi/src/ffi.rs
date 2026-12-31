@@ -36,7 +36,7 @@ pub struct NapiOptions {
     pub tsconfig: Option<String>,
     /// Output syntax for type re-exports (`declaration` or `modifier`).
     pub type_format: Option<String>,
-    /// Whether `@internal` exports are stripped.
+    /// Whether `@internal` exports are left out of barrels (default `true`).
     pub strip_internal: Option<bool>,
     /// Specifier extension mode (`auto`, `none`, `js`, or `ts`).
     pub specifier_extension: Option<String>,
@@ -50,14 +50,16 @@ pub struct NapiOptions {
     pub enabled: Option<bool>,
     /// Include auto-detected setting diagnostics (`derived.*`) in returned diagnostics.
     pub verbose: Option<bool>,
-    /// Project-relative glob patterns excluded from scanning.
+    /// Project-relative glob patterns excluded from scanning; replaces the `internal/` and `_` default.
     pub exclude: Option<Vec<String>>,
+    /// Export names left out of every barrel.
+    pub omit: Option<Vec<String>>,
     /// Entry names skipped during generation while preserving peer boundaries.
     pub skip: Option<Vec<String>>,
     /// Mapping of logical entry names to project-relative barrel output paths.
     pub entries: Option<HashMap<String, String>>,
     /// Low-precedence fallback entries (for example from a bundler plugin) used only when neither
-    /// `entries`, `firkin.toml` `[entries]`, nor opted-in `package.json` exports declare entries.
+    /// `entries`, `firkin.toml` `[entries]`, nor `package.json` exports declare entries.
     pub default_entries: Option<HashMap<String, String>>,
     /// Per-entry scanning overrides keyed by entry name.
     pub entry: Option<HashMap<String, NapiEntryOverride>>,
@@ -123,6 +125,8 @@ pub struct NapiGenerateResult {
     pub unchanged: u32,
     /// Counts of excluded files keyed by exclusion reason.
     pub skipped_files: BTreeMap<String, u32>,
+    /// Counts of exports left out of barrels keyed by reason.
+    pub omitted_exports: BTreeMap<String, u32>,
     /// All deterministically sorted project and entry diagnostics.
     pub diagnostics: Vec<NapiDiagnostic>,
     /// Per-run telemetry counters.
@@ -229,6 +233,8 @@ pub struct NapiExplainResult {
     pub matched_files: u32,
     /// Excluded file counts keyed by exclusion reason.
     pub excluded_files: BTreeMap<String, u32>,
+    /// Counts of exports left out of barrels keyed by reason.
+    pub omitted_exports: BTreeMap<String, u32>,
     /// Per-file inclusion or exclusion detail when `filePath` was supplied.
     pub file_query: Option<NapiFileExplain>,
 }

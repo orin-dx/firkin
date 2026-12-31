@@ -4,6 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::TempDir;
 
 use super::*;
+use crate::types::{DEFAULT_EXCLUDE, ValueSource};
 
 fn tempdir_utf8() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -69,9 +70,14 @@ fn depth_mode_shallow_scans_only_direct_files() {
     touch(&src.join("nested/deep/delta.ts"));
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::Shallow);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["alpha.ts", "beta.tsx"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::SelfOutput), Some(&1));
@@ -92,9 +98,14 @@ fn depth_mode_recursive_scans_all_subdirectories_in_sorted_order() {
     touch(&src.join("README.md"));
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["a.ts", "sub/deep/b.ts", "sub/m.tsx", "z.ts"]);
     assert_eq!(
@@ -122,9 +133,14 @@ fn depth_mode_directory_modules_prefers_index_tsx_and_exempts_root() {
     touch(&src.join("icons/standalone.ts"));
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::DirectoryModules);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(
         rel_paths(&result),
@@ -152,9 +168,14 @@ fn directory_modules_applies_pruning_rules_before_boundary_check() {
     entry.exclude_dirs.push("internal".to_owned());
     entry.peer_excluded_subtrees.push(RelativePath::new("peer"));
 
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["ok.ts"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::DenyDir), Some(&1));
@@ -174,9 +195,14 @@ fn default_floor_files_are_excluded_and_counted() {
     touch(&src.join("types.d.ts"));
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["button.tsx"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::DefaultFloor), Some(&4));
@@ -194,9 +220,14 @@ fn deny_dirs_pruned_as_subdirectories_but_exempt_as_scan_root() {
     touch(&dist_root.join("coverage/hidden.ts"));
 
     let entry = make_entry("index", dist_root.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["exported.ts"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::DenyDir), Some(&3));
@@ -261,6 +292,7 @@ fn peer_boundaries_use_path_components_and_path_rooted_subtrees() {
         entry: &entries[0],
         user_exclude_globs: &[],
         tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
 
@@ -274,6 +306,7 @@ fn peer_boundaries_use_path_components_and_path_rooted_subtrees() {
         entry: &entries[2],
         user_exclude_globs: &[],
         tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
     assert_eq!(rel_paths(&foo_scan), vec!["a.ts"]);
@@ -283,6 +316,7 @@ fn peer_boundaries_use_path_components_and_path_rooted_subtrees() {
         entry: &entries[3],
         user_exclude_globs: &[],
         tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
     assert_eq!(rel_paths(&foobar_scan), vec!["b.ts"]);
@@ -304,6 +338,7 @@ fn invalid_exclude_glob_warns_without_aborting_and_valid_globs_apply() {
         entry: &entry,
         user_exclude_globs: &patterns,
         tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
 
@@ -324,10 +359,21 @@ fn invalid_exclude_glob_warns_without_aborting_and_valid_globs_apply() {
 fn scan_request_debug_formats_with_and_without_tsconfig_filter() {
     let (_dir, root) = tempdir_utf8();
     let entry = make_entry("index", root.join("src/index.ts"), DepthMode::Recursive);
-    let without = ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None };
+    let without = ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    };
     let predicate = |_path: &Utf8Path| true;
-    let with =
-        ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: Some(&predicate) };
+    let with = ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: Some(&predicate),
+        exclude_reason: ExcludeReason::UserExclude,
+    };
 
     assert!(format!("{without:?}").contains("tsconfig_filter: None"));
     assert!(format!("{with:?}").contains("tsconfig_filter: Some(\"<fn>\")"));
@@ -345,9 +391,14 @@ fn entry_exclude_dirs_matches_component_name_at_any_depth() {
     let mut entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
     entry.exclude_dirs.push("private".to_owned());
 
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["private.ts", "public.ts"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::EntryExcludeDir), Some(&2));
@@ -376,9 +427,14 @@ fn nested_project_boundary_prunes_and_emits_info_diagnostic() {
     touch(&root.join("only_ts/visible.ts"));
 
     let entry = make_entry("index", root.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["only_pkg/visible.ts", "only_ts/visible.ts", "root_file.ts"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::NestedProject), Some(&1));
@@ -403,6 +459,7 @@ fn tsconfig_filter_excludes_rejected_files_and_records_decisions() {
         entry: &entry,
         user_exclude_globs: &[],
         tsconfig_filter: Some(&predicate),
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
 
@@ -433,9 +490,14 @@ fn missing_source_dir_returns_empty_result_with_warning() {
     let missing_src = root.join("src");
     let entry = make_entry("index", missing_src.join("index.ts"), DepthMode::Recursive);
 
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(result.files, Vec::<(RelativePath, Utf8PathBuf)>::new());
     assert_eq!(result.excluded_counts, BTreeMap::new());
@@ -455,9 +517,14 @@ fn gitignore_files_do_not_hide_source_files() {
     touch(&src.join("ignored.ts"));
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["ignored.ts"]);
 }
@@ -479,9 +546,14 @@ fn non_utf8_paths_emit_warning_and_continue() {
     }
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["valid.ts"]);
     assert_eq!(result.diagnostics.len(), 1);
@@ -518,6 +590,7 @@ fn peer_boundaries_dedup_and_hidden_files_and_literal_separator_and_diagnostic_s
         entry: &entries[0],
         user_exclude_globs: &patterns,
         tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
 
@@ -541,9 +614,14 @@ fn scans_mts_and_cts_files_and_directory_module_indexes() {
     touch(&src.join("mod_cts/internal.cts"));
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::DirectoryModules);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["cjs.cts", "esm.mts", "mod_cts/index.cts", "mod_mts/index.mts"]);
     assert_eq!(result.excluded_counts.get(&ExcludeReason::DefaultFloor), Some(&2));
@@ -564,6 +642,7 @@ fn user_exclude_globs_with_slash_match_project_rel_only_not_source_rel() {
         entry: &entry,
         user_exclude_globs: &patterns,
         tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
 
@@ -585,6 +664,7 @@ fn tsconfig_filter_rejecting_every_file_counts_each_exclusion() {
         entry: &entry,
         user_exclude_globs: &[],
         tsconfig_filter: Some(&reject_all),
+        exclude_reason: ExcludeReason::UserExclude,
     })
     .unwrap();
 
@@ -608,9 +688,14 @@ fn scanner_follows_symlinked_files_and_reports_symlink_cycles() {
     symlink(&src, src.join("sub/loop_back")).unwrap();
 
     let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
-    let result =
-        scan_entry(&ScanRequest { project_root: &root, entry: &entry, user_exclude_globs: &[], tsconfig_filter: None })
-            .unwrap();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &[],
+        tsconfig_filter: None,
+        exclude_reason: ExcludeReason::UserExclude,
+    })
+    .unwrap();
 
     assert_eq!(rel_paths(&result), vec!["linked.ts", "local.ts"]);
     assert!(
@@ -618,4 +703,37 @@ fn scanner_follows_symlinked_files_and_reports_symlink_cycles() {
         "expected scan.walk-error for symlink cycle, got: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn default_exclude_counts_internal_and_underscore_paths_under_their_own_reason() {
+    let (_dir, root) = tempdir_utf8();
+    let src = root.join("src");
+    touch(&src.join("index.ts"));
+    touch(&src.join("public.ts"));
+    touch(&src.join("internal/secret.ts"));
+    touch(&src.join("nested/internal/deep.ts"));
+    touch(&src.join("_private.ts"));
+    touch(&src.join("_impl/helper.ts"));
+    touch(&src.join("not_private.ts"));
+
+    let entry = make_entry("index", src.join("index.ts"), DepthMode::Recursive);
+    let globs: Vec<String> = DEFAULT_EXCLUDE.iter().map(|glob| (*glob).to_owned()).collect();
+    let result = scan_entry(&ScanRequest {
+        project_root: &root,
+        entry: &entry,
+        user_exclude_globs: &globs,
+        tsconfig_filter: None,
+        exclude_reason: exclude_reason(&ValueSource::Default),
+    })
+    .unwrap();
+
+    assert_eq!(rel_paths(&result), vec!["not_private.ts", "public.ts"]);
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::ConventionInternal), Some(&4));
+    assert_eq!(result.excluded_counts.get(&ExcludeReason::UserExclude), None);
+    assert_eq!(ExcludeReason::ConventionInternal.to_string(), "internal/ or _-prefixed path");
+
+    // The same globs written by the user count as a user exclusion.
+    assert_eq!(exclude_reason(&ValueSource::ProjectConfig(root.join("firkin.toml"))), ExcludeReason::UserExclude);
+    assert_eq!(exclude_reason(&ValueSource::CliFlag), ExcludeReason::UserExclude);
 }

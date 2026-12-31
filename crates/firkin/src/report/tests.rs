@@ -55,6 +55,10 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
                 }],
                 ValueSource::Default,
             ),
+            omit: Provenanced::new(
+                vec!["legacy".to_owned(), "old".to_owned()],
+                ValueSource::ProjectConfig(base.join("firkin.toml")),
+            ),
         },
         entries: vec![EntryPlan {
             name: "index".to_owned(),
@@ -70,6 +74,7 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
                 detail: None,
             }],
             diagnostics: vec![file_warn, other_warn],
+            omitted_exports: BTreeMap::new(),
         }],
         diagnostics: vec![Diagnostic::new(
             DiagnosticLevel::Info,
@@ -80,7 +85,15 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
     };
 
     let report = ExplainReport::from_plan(&plan, Some(Utf8Path::new("src/button.ts")), false);
-    assert_eq!(report.settings.len(), 6);
+    assert_eq!(report.settings.len(), 7);
+    assert_eq!(
+        report.settings[6],
+        ExplainSetting {
+            setting: "omit".to_owned(),
+            value: "legacy, old".to_owned(),
+            source: "/proj/firkin.toml".to_owned(),
+        }
+    );
     assert_eq!(
         report.settings[5],
         ExplainSetting {
@@ -121,6 +134,7 @@ fn generate_and_verify_reports_aggregate_counts_and_filter_derived() {
             "cycle detected",
             Some(base.join("src/a.ts")),
         )],
+        omitted_exports: BTreeMap::new(),
     }];
     let project_diags = vec![Diagnostic::new(DiagnosticLevel::Info, "derived.specifier-extension", "derived", None)];
     let stats = RunStats { files_scanned: 3, files_parsed: 2, cache_hits: 1, resolvers_created: 1 };

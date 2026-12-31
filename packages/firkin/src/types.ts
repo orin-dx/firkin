@@ -29,6 +29,7 @@ export interface FirkinOptions {
   header?: boolean;
   cycles?: CyclePolicy;
   exclude?: string[];
+  omit?: string[];
   skip?: string[];
   enabled?: boolean;
   verbose?: boolean;
@@ -67,6 +68,7 @@ export interface GenerateResult {
   written: number;
   unchanged: number;
   skippedFiles: Record<string, number>;
+  omittedExports: Record<string, number>;
   diagnostics: Diagnostic[];
   stats: RunStats;
 }
@@ -120,6 +122,7 @@ export interface ExplainResult {
   entries: ExplainEntry[];
   matchedFiles: number;
   excludedFiles: Record<string, number>;
+  omittedExports: Record<string, number>;
   fileQuery?: FileExplain;
 }
 
