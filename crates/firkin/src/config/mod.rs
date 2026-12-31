@@ -65,6 +65,15 @@ pub struct ProjectOverrides {
     pub skip: Option<Vec<String>>,
 }
 
+/// Overrides paired with the scope in which their `skip` names are checked.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScopedOverrides<'a> {
+    /// The overrides being applied.
+    pub(crate) overrides: &'a ProjectOverrides,
+    /// Where each override `skip` name must name an entry.
+    pub(crate) skip_scope: SkipScope,
+}
+
 /// Where an override `skip` name must name an entry. File `skip` lists and `[entry.<name>]` tables are always
 /// checked against their own project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

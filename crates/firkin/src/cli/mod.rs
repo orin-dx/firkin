@@ -225,7 +225,7 @@ fn run_explain<W: std::io::Write>(
                         ),
                     });
                 };
-                let plan = session.plan_project(&project_root, ws_defaults, None, overrides)?;
+                let plan = session.plan_workspace_member(projects, ws_defaults, overrides, &project_root)?;
                 let rendered = render_explain(&plan, Some(&query_abs), render_opts)?;
                 write_block(stdout, &rendered)?;
                 return Ok(ExitCode::SUCCESS);

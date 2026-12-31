@@ -889,8 +889,15 @@ fn workspace_skip_scope_defers_override_names_but_not_file_names() {
     };
     let other = workspace_skip(&["other"]);
 
-    let settings =
-        resolve_project_settings_scoped(root, None, None, None, None, (&other, SkipScope::Workspace)).unwrap();
+    let settings = resolve_project_settings_scoped(
+        root,
+        None,
+        None,
+        None,
+        None,
+        ScopedOverrides { overrides: &other, skip_scope: SkipScope::Workspace },
+    )
+    .unwrap();
     assert_eq!(skipped_names(&settings), Vec::<&str>::new());
     // The public entry point always checks override names against the project.
     let err = resolve_project_settings(root, None, None, None, None, &other).unwrap_err();
@@ -904,7 +911,7 @@ fn workspace_skip_scope_defers_override_names_but_not_file_names() {
         None,
         None,
         None,
-        (&file_only, SkipScope::Workspace),
+        ScopedOverrides { overrides: &file_only, skip_scope: SkipScope::Workspace },
     )
     .unwrap_err();
     assert_eq!(err.code(), "firkin::config::unknown_entry");

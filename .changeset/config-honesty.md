@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": minor
+"cargo/orin-firkin": minor
 ---
 
 **Entry names in config are checked, and `explain` shows where every setting came from:** a typo in `skip` or `[entry.<name>]` stops the run with the closest entry name, and the tsconfig path and `enabled` are listed with their source.

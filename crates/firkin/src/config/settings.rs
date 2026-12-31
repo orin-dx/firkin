@@ -5,7 +5,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use super::entries::resolve_entries;
 use super::firkin_toml::{DefaultsToml, FirkinToml};
 use super::package_json::{PackageJsonInfo, read_nearest_package_type};
-use super::{ProjectOverrides, SkipScope};
+use super::{ProjectOverrides, ScopedOverrides, SkipScope};
 use crate::error::Result;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
@@ -28,7 +28,7 @@ pub fn resolve_project_settings(
         workspace_defaults,
         tsconfig,
         pkg_json,
-        (overrides, SkipScope::Project),
+        ScopedOverrides { overrides, skip_scope: SkipScope::Project },
     )
 }
 
@@ -39,8 +39,9 @@ pub(crate) fn resolve_project_settings_scoped(
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
     tsconfig: Option<&LoadedTsconfig>,
     pkg_json: Option<&PackageJsonInfo>,
-    (overrides, skip_scope): (&ProjectOverrides, SkipScope),
+    scoped: ScopedOverrides<'_>,
 ) -> Result<ProjectSettings> {
+    let ScopedOverrides { overrides, skip_scope } = scoped;
     let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
     let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults, tsconfig);
     let specifier_extension =

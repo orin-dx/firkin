@@ -1307,3 +1307,52 @@ fn workspace_skip_name_owned_by_a_failed_project_keeps_that_project_error() {
     assert_eq!(with_skip, without_skip);
     assert_eq!(with_skip.1, vec![("packages/a".to_owned(), "firkin::tsconfig::load".to_owned())]);
 }
+
+#[test]
+fn explain_workspace_file_accepts_skip_name_from_another_project() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["a", "b"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}\n");
+        write(&root, &format!("packages/{pkg}/src/x.ts"), "export const X = 1;\n");
+    }
+    write(&root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+
+    let file = root.join("packages/b/src/x.ts");
+    let (code, stdout, stderr) =
+        run_exec(&["explain", "--workspace", "--skip", "icons", file.as_str(), "--cwd", root.as_str()]);
+    assert_eq!((code, stderr.as_str()), (ExitCode::SUCCESS, ""));
+    assert_eq!(stdout, "file: src/x.ts\nstatus: included in entry `index` -> src/index.ts\n");
+
+    let (code, _, stderr) = run_exec(&[
+        "explain",
+        "--workspace",
+        "--skip",
+        "nope",
+        file.as_str(),
+        "--format",
+        "json",
+        "--cwd",
+        root.as_str(),
+    ]);
+    assert_eq!(code, ExitCode::from(2));
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["message"], "unknown entry `nope` in `skip` (CLI flag); entries are: icons, index");
+}
+
+#[test]
+fn workspace_with_no_projects_treats_skip_like_no_skip() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+
+    let without = run_exec(&["generate", "--workspace", "--cwd", root.as_str()]);
+    let with = run_exec(&["generate", "--workspace", "--skip", "icons", "--cwd", root.as_str()]);
+    assert_eq!(without.0, ExitCode::SUCCESS, "stderr: {}", without.2);
+    assert_eq!(with, without);
+}
