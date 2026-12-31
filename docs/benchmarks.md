@@ -59,9 +59,11 @@ Method: `hyperfine -N --warmup 3 --runs 20`, `generate --force --quiet` from the
 
 A rerun after the case-spelling fix (same method, load average 60 to 140) gave: `single_10k` 1,518 to 1,574 ms CPU and 6.46 G instructions before, 1,132 to 1,159 ms and 4.95 G after; `single_10k_builtins` 5,846 to 6,030 ms and 19.5 G before, 1,208 to 1,300 ms and 4.7 to 5.2 G after; es-toolkit from a fresh clone of the same commit (856 files scanned) 284 to 289 ms and 1.12 G before, 124 to 132 ms and 0.57 G after.
 
+Clearing on `#...` and self-referencing misses too left `single_10k_builtins` at 5.0 to 5.09 G instructions (16.6 to 17.1 G before, load average 25 to 35).
+
 What changed between the two binaries:
 
-- A resolver miss on a builtin (`node:fs`) or package specifier no longer clears the resolver cache. Before, every such import dropped every cached lookup, which is why `single_10k_builtins` was 4x slower than `single_10k`. A miss on a relative, `paths` or `baseUrl` specifier still clears and retries, because a file created since the last lookup can satisfy it.
+- A resolver miss on a builtin (`node:fs`) or package specifier no longer clears the resolver cache. Before, every such import dropped every cached lookup, which is why `single_10k_builtins` was 4x slower than `single_10k`. A miss on a relative, `paths`, `baseUrl`, package `imports` (`#...`) or self-referencing specifier still clears and retries, because a file created since the last lookup can satisfy it.
 - A resolved path that matches a scanned file is normalized lexically instead of with `realpath`: `oxc_resolver` already returns symlink-resolved paths, and the scanner's spelling is the one on disk. Other paths still use `realpath`, which also corrects a specifier whose case differs from the file name on a case-insensitive file system.
 - Each source file is read with one `read` into a buffer sized from the `fstat` already taken for the cache stamp.
 

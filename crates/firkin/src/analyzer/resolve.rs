@@ -78,8 +78,9 @@ pub(super) fn resolve_barrel_target(
 /// Resolves `specifier`, retrying once after clearing the resolver cache when a miss could be stale.
 ///
 /// A persistent `Session` keeps the resolver, whose cache may hold a negative lookup from before the target file was
-/// created. A relative or `paths`/`baseUrl` specifier can name such a file, so its miss clears and retries. A builtin or
-/// package specifier cannot, and clearing on its miss would drop every cached lookup once per import of `node:fs`.
+/// created. A relative, `paths`/`baseUrl`, package `imports` (`#...`) or self-referencing specifier can name such a file,
+/// so its miss clears and retries. A builtin or other package specifier cannot, and clearing on its miss would drop every
+/// cached lookup once per import of `node:fs`.
 fn resolve_with_retry(resolver: &Resolver, from_file: &Utf8Path, specifier: &str) -> Option<Resolution> {
     let from = from_file.as_std_path();
     if let Ok(res) = resolver.resolve_file(from, specifier) {
@@ -100,12 +101,25 @@ fn miss_may_be_stale(resolver: &Resolver, from_file: &Utf8Path, specifier: &str)
     if specifier.starts_with("node:") {
         return false;
     }
+    // `#...` maps through the importing package's `imports`; its own name maps through its `exports`.
+    if specifier.starts_with('#') || names_own_package(resolver, from_file, specifier) {
+        return true;
+    }
     match resolver.find_tsconfig(from_file.as_std_path()) {
         Ok(Some(tsconfig)) => !tsconfig.resolve_path_alias_or_base_url(specifier).is_empty(),
         Ok(None) => false,
         // A tsconfig that cannot be loaded leaves the alias question open; clear as before.
         Err(_) => true,
     }
+}
+
+/// Whether `specifier` is the importing file's own package name or a subpath of it.
+fn names_own_package(resolver: &Resolver, from_file: &Utf8Path, specifier: &str) -> bool {
+    let own = resolver.resolve_file(from_file.as_std_path(), from_file.as_str()).ok();
+    own.as_ref()
+        .and_then(Resolution::package_json)
+        .and_then(|pkg| pkg.name())
+        .is_some_and(|name| specifier.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
 fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {

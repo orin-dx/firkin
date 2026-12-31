@@ -1426,3 +1426,33 @@ fn bare_miss_with_an_unloadable_tsconfig_clears_cached_resolutions() {
     let after = analyze_files(&[second], &ctx);
     assert_eq!(after.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
 }
+
+/// Creates `src/lib/late.ts` after a first miss on `specifier` from `src/facade.ts` and returns the exports seen by a
+/// second run with the same resolver. `package.json` maps `#late` through `imports` and `pkg/late` through `exports`.
+fn exports_after_late_target_is_created(specifier: &str) -> (Vec<ExportItem>, Vec<ExportItem>) {
+    let dir = FixtureDir::new();
+    drop(dir.write(
+        "package.json",
+        r##"{ "name": "pkg", "imports": { "#late": "./src/lib/late.ts" }, "exports": { "./late": "./src/lib/late.ts" } }"##,
+    ));
+    let facade = dir.write("src/facade.ts", &format!("export * from \"{specifier}\";\n"));
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(None);
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+
+    let missing = analyze_files(std::slice::from_ref(&facade), &ctx);
+    drop(dir.write("src/lib/late.ts", "export const Late = 1;\n"));
+    let found = analyze_files(&[facade], &ctx);
+    (missing.files[0].exports.clone(), found.files[0].exports.clone())
+}
+
+#[test]
+fn package_imports_miss_finds_the_target_once_it_is_created_with_the_same_resolver() {
+    assert_eq!(exports_after_late_target_is_created("#late"), (vec![], vec![export("Late", ExportKind::Value)]));
+}
+
+#[test]
+fn package_self_reference_miss_finds_the_target_once_it_is_created_with_the_same_resolver() {
+    assert_eq!(exports_after_late_target_is_created("pkg/late"), (vec![], vec![export("Late", ExportKind::Value)]));
+}
