@@ -79,7 +79,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `cycle.peer-barrel-import` | `warn` / `error` / `info` | File imports a peer entry's barrel (`info` for erased `import type`) |
 | `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
 | `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
-| `config.unmatched-omit` | `warn` | A name in `omit` matches no export in any of the project's entries |
+| `config.unmatched-omit` | `warn` | A name in the project's own or CLI `omit` matches no export in any of the project's entries; workspace `[defaults]` names are not checked per member |
 | `entries.module-target` | `info` | A `package.json` subpath maps to a file that declares its own exports; it is published as written and is not an entry |
 | `entries.unmapped` | `warn` / `info` | A `package.json` `exports` key could not be mapped unambiguously to a source file when entries come from `package.json` (`info` for wildcard subpaths, which expose files directly) |
 | `export.duplicate` | `warn` | Two scanned files export the same symbol name from different bindings outside a re-export chain |

@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": minor
+"cargo/orin-firkin": minor
 ---
 
 **`@internal` exports are left out by default:** barrels no longer publish exports marked `/** @internal */`, whatever `compilerOptions.stripInternal` says, and the summary counts them.

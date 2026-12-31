@@ -14,9 +14,9 @@ use oxc_ast::ast::{
 };
 use oxc_parser::{ParseOptions, Parser, ParserReturn};
 use oxc_resolver::Resolver;
-use oxc_span::SourceType;
+use oxc_span::{SourceType, Span};
 use oxc_syntax::module_record::{
-    ExportExportName, ExportImportName, ExportLocalName, ImportImportName, ModuleRecord, RequestedModule,
+    ExportEntry, ExportExportName, ExportImportName, ExportLocalName, ImportImportName, ModuleRecord, RequestedModule,
 };
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -463,12 +463,32 @@ pub fn declares_own_exports(source: &str, file_hint: &Utf8Path) -> bool {
     if ret.fatal_error || !ret.diagnostics.is_empty() {
         return true;
     }
+    let declarations = export_declaration_spans(&ret.program.body);
     module_record.local_export_entries.iter().any(|entry| {
         match local_origin(module_record, &entry.local_name, &entry.export_name) {
             OriginRef::Local(_) => true,
             OriginRef::Module { .. } | OriginRef::Unknown => false,
         }
-    })
+    }) || module_record.indirect_export_entries.iter().any(|entry| declared_export(&declarations, entry).is_some())
+}
+
+/// Spans of `export <declaration>` statements, each with whether it declares only a type.
+///
+/// The module record lists a declared export as an indirect re-export of the import when an import shares its name,
+/// as in `import type { Foo } from "./types"; export const Foo: Foo = ...`; these spans tell such a declaration apart.
+fn export_declaration_spans(body: &[Statement<'_>]) -> Vec<(Span, bool)> {
+    body.iter()
+        .filter_map(|stmt| match stmt {
+            Statement::ExportDeclaration(decl) => Some((decl.span, is_non_instantiated_namespace_stmt(stmt))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// For an indirect export entry that comes from an `export <declaration>` statement rather than a re-export, that
+/// statement's span and whether it declares only a type.
+fn declared_export(declarations: &[(Span, bool)], entry: &ExportEntry<'_>) -> Option<(Span, bool)> {
+    declarations.iter().find(|(decl, _)| decl.start <= entry.span.start && entry.span.end <= decl.end).copied()
 }
 
 /// Reads and parses an existing barrel file from disk.
@@ -840,6 +860,7 @@ struct ProgramSemantics {
     internal_impl_spans: FxHashSet<u32>,
     internal_locals: FxHashSet<String>,
     export_named_spans: FxHashSet<u32>,
+    export_declaration_spans: Vec<(Span, bool)>,
     export_default_ident_spans: FxHashSet<u32>,
     uninstantiated_namespace_spans: FxHashSet<u32>,
     uninstantiated_local_namespaces: FxHashSet<String>,
@@ -953,6 +974,7 @@ fn analyze_program_semantics(
         internal_impl_spans,
         internal_locals,
         export_named_spans,
+        export_declaration_spans: export_declaration_spans(body),
         export_default_ident_spans,
         uninstantiated_namespace_spans,
         uninstantiated_local_namespaces,
@@ -1207,15 +1229,19 @@ fn parse_single_file(
             }
 
             for entry in &module_record.indirect_export_entries {
-                if strip_internal
-                    && is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
-                {
+                let declared = declared_export(&semantics.export_declaration_spans, entry);
+                // A declared export's own statement carries its `@internal` tag, not the import it shadows.
+                let statement_start = declared.map_or(entry.statement_span.start, |(span, _)| span.start);
+                if strip_internal && is_statement_internal(source, comments, statement_start, &mut internal_cache) {
                     if let Some(name) = export_entry_name(&entry.export_name) {
                         internal_names.insert(name.to_owned());
                     }
                     continue;
                 }
+                let declared_is_type = declared.map(|(_, is_type)| is_type);
                 let origin = match (&entry.module_request, &entry.import_name) {
+                    _ if declared_is_type.is_some() => export_entry_name(&entry.export_name)
+                        .map_or(OriginRef::Unknown, |name| OriginRef::Local(name.to_owned())),
                     (Some(request), ExportImportName::Name(imported)) => OriginRef::Module {
                         specifier: request.name.as_str().to_owned(),
                         name: imported.name.as_str().to_owned(),
@@ -1232,7 +1258,8 @@ fn parse_single_file(
                         | ExportImportName::All,
                     ) => OriginRef::Unknown,
                 };
-                record_parsed_export(&mut exports, &entry.export_name, entry.is_type, origin);
+                let is_type = declared_is_type.unwrap_or(entry.is_type);
+                record_parsed_export(&mut exports, &entry.export_name, is_type, origin);
             }
 
             let mut star_exports = Vec::new();

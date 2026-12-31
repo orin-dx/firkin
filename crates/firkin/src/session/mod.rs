@@ -781,9 +781,12 @@ fn empty_tsconfig_match_diagnostic(
     ))
 }
 
+/// Warns for each `omit` name no barrel of this project exports. Workspace `[defaults]` names are shared by every
+/// member, so one member not exporting a name says nothing about its spelling, and they are not checked per project.
 fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched: &BTreeSet<String>) -> Vec<Diagnostic> {
     let file = match &settings.omit.source {
-        ValueSource::ProjectConfig(path) | ValueSource::WorkspaceDefaults(path) => Some(path.clone()),
+        ValueSource::WorkspaceDefaults(_) => return Vec::new(),
+        ValueSource::ProjectConfig(path) => Some(path.clone()),
         ValueSource::CliFlag
         | ValueSource::ProgrammaticOverride
         | ValueSource::Tsconfig(_)

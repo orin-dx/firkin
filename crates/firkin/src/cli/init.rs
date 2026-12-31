@@ -148,7 +148,12 @@ pub(super) fn run_init_with_prompter<P: InitPrompter, W1: std::io::Write, W2: st
     // Entries firkin already derives from package.json `exports` need no `[entries]` table.
     let entries_are_derived =
         !discovered_entries.is_empty() && uses_package_json_entries(None, ws_defaults, None, pkg.as_ref());
-    let module_entries: Vec<String> = pkg.as_ref().map_or_default(|p| p.module_entries.iter().cloned().collect());
+    // Only entries firkin derives can be published as written; a `main`-derived index is always a barrel entry.
+    let module_entries: Vec<String> = if entries_are_derived {
+        pkg.as_ref().map_or_default(|p| p.module_entries.iter().cloned().collect())
+    } else {
+        Vec::new()
+    };
     if discovered_entries.is_empty() {
         discovered_entries.insert("index".to_owned(), cwd.join("src/index.ts"));
     }

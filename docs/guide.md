@@ -317,7 +317,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | `export.unsupported-assignment` | A file uses CommonJS `export = ...`, which cannot be re-exported as named ESM exports. | Convert the module to ESM `export` declarations, or exclude it in `firkin.toml`. |
 | `entries.unmapped` | With entries from `package.json`, an `exports` subpath could not be mapped unambiguously back to a `.ts`/`.tsx` source file (`warn`), or is a wildcard subpath that exposes files directly (`info`). | Declare explicit paths under `[entries]` in `firkin.toml` or align `outDir`/`rootDir` in `tsconfig.json`. Wildcards need no action. |
 | `entries.module-target` | A `package.json` `exports` subpath maps to a file that declares its own exports, so it is published as written and not generated. | No action. To make it a barrel, move its code into sibling modules. |
-| `config.unmatched-omit` | A name in `omit` is not exported by any file of any barrel entry. | Remove it or fix the spelling. |
+| `config.unmatched-omit` | A name in the project's `omit` is not exported by any file of any barrel entry (workspace `[defaults]` names are not checked per member). | Remove it or fix the spelling. |
 
 ## Migrating from barrelsby, ctix, or barrelify
 

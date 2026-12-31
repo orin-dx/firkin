@@ -1228,7 +1228,7 @@ export function plainExported() {}
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("Merged", ExportKind::Value),
             export("PublicClass", ExportKind::Value),
@@ -1252,7 +1252,7 @@ fn strip_internal_ignores_empty_block_comment_before_export() {
     let out = analyze_files(&[file], &ctx);
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
-    assert_eq!(out.files[0].exports, vec![export("kept", ExportKind::Value)]);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("kept", ExportKind::Value)]);
 }
 
 #[test]
@@ -1280,7 +1280,7 @@ export { AliasOnly, NestedOnly, TypeReexport, EmptyExport, Runtime, MergedLocal,
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files[0].exports,
+        kinds(&out.files[0].exports),
         vec![
             export("AliasOnly", ExportKind::Type),
             export("EmptyExport", ExportKind::Type),
@@ -1325,7 +1325,7 @@ fn star_reexports_without_resolver_map_js_family_extensions_and_dot_specifier() 
 
     assert_eq!(out.diagnostics, Vec::<Diagnostic>::new());
     assert_eq!(
-        out.files.iter().map(|f| f.exports.clone()).collect::<Vec<_>>(),
+        out.files.iter().map(|f| kinds(&f.exports)).collect::<Vec<_>>(),
         vec![
             vec![export("Cjs", ExportKind::Value), export("Esm", ExportKind::Value), export("View", ExportKind::Value)],
             vec![export("SubIndex", ExportKind::Value)],
@@ -1365,7 +1365,7 @@ fn parse_cache_invalidates_when_shadowing_file_is_created_beside_a_directory_ind
     let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
 
     let first = analyze_files(std::slice::from_ref(&facade), &ctx);
-    assert_eq!(first.files[0].exports, vec![export("FromDir", ExportKind::Value)]);
+    assert_eq!(kinds(&first.files[0].exports), vec![export("FromDir", ExportKind::Value)]);
 
     // `src/helpers.ts` lands in `src/`, which is neither the facade's directory nor the target's directory.
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1373,5 +1373,44 @@ fn parse_cache_invalidates_when_shadowing_file_is_created_beside_a_directory_ind
     resolver.clear_cache();
 
     let second = analyze_files(&[facade], &ctx);
-    assert_eq!(second.files[0].exports, vec![export("FromShadowFile", ExportKind::Value)]);
+    assert_eq!(kinds(&second.files[0].exports), vec![export("FromShadowFile", ExportKind::Value)]);
+}
+
+#[test]
+fn a_declared_export_is_local_even_beside_a_same_named_import() {
+    let dir = FixtureDir::new();
+    drop(dir.write("src/types.ts", "export type Foo = { a: number };\n"));
+    let source = "import type { Foo } from \"./types\";\nexport const Foo: Foo = { a: 1 };\n";
+    let companion = dir.write("src/foo.ts", source);
+
+    assert!(declares_own_exports(source, Utf8Path::new("foo.ts")));
+
+    let resolver = ts_resolver(None);
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext { resolver: Some(&resolver), ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(std::slice::from_ref(&companion), &ctx);
+    let canonical = Utf8PathBuf::from_path_buf(std::fs::canonicalize(&companion.1).unwrap()).unwrap();
+    assert_eq!(
+        out.files[0].exports,
+        vec![ExportItem {
+            name: "Foo".to_owned(),
+            kind: ExportKind::Value,
+            origin: Some(ExportOrigin { module: canonical, name: "Foo".to_owned() }),
+        }]
+    );
+}
+
+#[test]
+fn strip_internal_reads_the_tag_on_a_declared_export_beside_a_same_named_import() {
+    let dir = FixtureDir::new();
+    drop(dir.write("src/types.ts", "export type Foo = { a: number };\n"));
+    let file = dir.write(
+        "src/foo.ts",
+        "import type { Foo } from \"./types\";\n/** @internal */\nexport const Foo: Foo = { a: 1 };\nexport const kept = 1;\n",
+    );
+
+    let cache = ParseCache::new();
+    let ctx = AnalyzeContext { strip_internal: true, ..default_ctx(&cache, &dir.root) };
+    let out = analyze_files(&[file], &ctx);
+    assert_eq!(kinds(&out.files[0].exports), vec![export("kept", ExportKind::Value)]);
 }

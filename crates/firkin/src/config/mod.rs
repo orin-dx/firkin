@@ -901,12 +901,13 @@ fn resolve_entries(
     pkg_json: Option<&PackageJsonInfo>,
     overrides: &ProjectOverrides,
 ) -> Result<Provenanced<Vec<ResolvedEntry>>> {
-    let use_package_json = uses_package_json_entries(
-        project_toml.map(|(_, cfg)| cfg),
-        workspace_defaults.map(|(_, d)| d),
-        overrides.entries_mode,
-        pkg_json,
-    );
+    let project_cfg = project_toml.map(|(_, cfg)| cfg);
+    let defaults_cfg = workspace_defaults.map(|(_, d)| d);
+    // Explicit override entries replace the entries a manifest's `exports` would imply, unless package.json entries
+    // were asked for by mode, in which case the overrides are added on top.
+    let use_package_json = uses_package_json_entries(project_cfg, defaults_cfg, overrides.entries_mode, pkg_json)
+        && (overrides.entries.is_empty()
+            || uses_package_json_entries(project_cfg, defaults_cfg, overrides.entries_mode, None));
 
     let mut only_modules = false;
     let (mut raw_entries, mut source): (BTreeMap<String, String>, ValueSource) = if let Some((path, cfg)) = project_toml
@@ -1021,7 +1022,8 @@ fn collect_exports_entries(
             let is_subpath_map = map.keys().any(|k| k.starts_with('.'));
             if is_subpath_map {
                 for (key, val) in map {
-                    if key == "./package.json" {
+                    // `./package.json` is metadata, and a `null` target is an exclusion: neither is a subpath to map.
+                    if key == "./package.json" || is_excluded_export(val) {
                         continue;
                     }
                     if key.contains('*') {
@@ -1029,7 +1031,7 @@ fn collect_exports_entries(
                         continue;
                     }
                     if let Some(mapped) = map_export_value_to_source(project_root, val, rel_out_dir, rel_root_dir) {
-                        entries.insert(export_key_to_entry_name(key), mapped);
+                        insert_export_entry(entries, export_key_to_entry_name(key), mapped);
                     } else {
                         unmapped.push(key.clone());
                     }
@@ -1046,6 +1048,31 @@ fn collect_exports_entries(
     }
 }
 
+/// Adds a derived entry unless another subpath already maps to the same source, as `"."` and `"./index.js"` aliases
+/// do: one barrel is written once, under the shorter entry name.
+fn insert_export_entry(entries: &mut BTreeMap<String, Utf8PathBuf>, name: String, source: Utf8PathBuf) {
+    let existing = entries.iter().find(|(_, path)| **path == source).map(|(existing, _)| existing.clone());
+    match existing {
+        Some(existing) if (existing.len(), existing.as_str()) <= (name.len(), name.as_str()) => {}
+        Some(existing) => {
+            entries.remove(&existing);
+            entries.insert(name, source);
+        }
+        None => {
+            entries.insert(name, source);
+        }
+    }
+}
+
+/// Whether an `exports` value hides its subpath: `null`, or conditions that are all `null`, as Node and tsc read it.
+fn is_excluded_export(value: &JsonValue) -> bool {
+    match value {
+        JsonValue::Null => true,
+        JsonValue::Object(map) => !map.is_empty() && map.values().all(is_excluded_export),
+        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) => false,
+    }
+}
+
 fn export_key_to_entry_name(key: &str) -> String {
     if key == "." { "index".to_owned() } else { key.strip_prefix("./").unwrap_or(key).to_owned() }
 }
@@ -1059,14 +1086,15 @@ fn map_export_value_to_source(
     match value {
         JsonValue::String(target) => map_target_to_source(project_root, target, rel_out_dir, rel_root_dir),
         JsonValue::Object(map) => {
-            for condition in ["types", "import", "default"] {
-                if let Some(nested) = map.get(condition)
-                    && let Some(mapped) = map_export_value_to_source(project_root, nested, rel_out_dir, rel_root_dir)
-                {
-                    return Some(mapped);
-                }
-            }
-            None
+            // `types`, `import` and `default` point closest to the source; any other condition (`require`, `node`,
+            // a custom one) still names a file Node resolves, so it is tried next, in key order.
+            let preferred = ["types", "import", "default"];
+            let others = map.iter().filter(|(condition, _)| !preferred.contains(&condition.as_str()));
+            preferred
+                .iter()
+                .filter_map(|condition| map.get(*condition))
+                .chain(others.map(|(_, nested)| nested))
+                .find_map(|nested| map_export_value_to_source(project_root, nested, rel_out_dir, rel_root_dir))
         }
         JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) => None,
     }

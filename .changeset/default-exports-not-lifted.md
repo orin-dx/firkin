@@ -1,5 +1,5 @@
 ---
-"cargo/firkin": minor
+"cargo/orin-firkin": minor
 ---
 
 **`export default` is counted, not silently dropped:** a member file's default export is never lifted into a barrel, and each one now shows as `export default` in the summary's `exports left out` count.

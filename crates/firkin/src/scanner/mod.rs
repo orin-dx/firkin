@@ -460,10 +460,15 @@ fn explain_unrecorded_file_decision(plan: &ProjectPlan, rel: Utf8PathBuf) -> Fil
         }
     }
 
-    explain_file_level_exclusion(plan, rel, &abs)
+    explain_file_level_exclusion(plan, rel, &rel_from_src, &abs)
 }
 
-fn explain_file_level_exclusion(plan: &ProjectPlan, rel: Utf8PathBuf, abs: &Utf8Path) -> FileDecision {
+fn explain_file_level_exclusion(
+    plan: &ProjectPlan,
+    rel: Utf8PathBuf,
+    rel_from_src: &Utf8Path,
+    abs: &Utf8Path,
+) -> FileDecision {
     if !is_ts_source_file(abs) {
         return FileDecision {
             path: rel,
@@ -486,13 +491,9 @@ fn explain_file_level_exclusion(plan: &ProjectPlan, rel: Utf8PathBuf, abs: &Utf8
 
     let mut ignored_diags = Vec::new();
     let user_matchers = compile_user_globs(&plan.settings.exclude.value, &mut ignored_diags);
-    if let Some(pattern) = match_user_exclude(&user_matchers, &rel) {
-        return FileDecision {
-            path: rel,
-            entry: None,
-            excluded_by: Some(exclude_reason(&plan.settings.exclude.source)),
-            detail: Some(pattern.to_owned()),
-        };
+    let reason = exclude_reason(&plan.settings.exclude.source);
+    if let Some(pattern) = match_user_exclude(&user_matchers, exclude_match_path(&reason, &rel, rel_from_src)) {
+        return FileDecision { path: rel, entry: None, excluded_by: Some(reason), detail: Some(pattern.to_owned()) };
     }
 
     if let Some(ts_path) = &plan.settings.tsconfig_path
@@ -702,7 +703,8 @@ fn evaluate_file(ctx: &EvalContext<'_>, abs_path: &Utf8Path, result: &mut ScanRe
         return;
     }
 
-    if let Some(pattern) = match_user_exclude(ctx.user_matchers, &project_rel) {
+    let match_path = exclude_match_path(&ctx.req.exclude_reason, &project_rel, source_rel_path);
+    if let Some(pattern) = match_user_exclude(ctx.user_matchers, match_path) {
         record_file_exclusion(result, project_rel, ctx.req.exclude_reason.clone(), Some(pattern.to_owned()));
         return;
     }
@@ -740,6 +742,12 @@ fn find_directory_module_index(dir: &Utf8Path) -> Option<Utf8PathBuf> {
 ///
 /// Patterns containing `/` match strictly against `project_rel` (so `utils/**` does not match
 /// `src/utils/**`). Patterns without `/` match file basenames at any depth (e.g., `*.generated.ts`).
+/// The path an `exclude` glob is matched against. A user glob is project-relative; the built-in `internal/` and `_`
+/// convention is matched below the entry's source directory, so an entry rooted inside such a directory keeps its files.
+fn exclude_match_path<'a>(reason: &ExcludeReason, project_rel: &'a Utf8Path, source_rel: &'a Utf8Path) -> &'a Utf8Path {
+    if *reason == ExcludeReason::ConventionInternal { source_rel } else { project_rel }
+}
+
 fn match_user_exclude<'a>(matchers: &'a [CompiledUserGlob], project_rel: &Utf8Path) -> Option<&'a str> {
     let file_name = project_rel.file_name();
     for compiled in matchers {
