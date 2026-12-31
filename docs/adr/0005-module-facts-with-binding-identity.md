@@ -17,7 +17,7 @@ All four were reproduced on `d52c543` (see [11](../spec/11-research-and-decision
 Cache facts, not results, and give every export the identity of its declaration.
 
 - **Facts per module.** A file's cached value is policy-free: each export's name, kind, `@internal` flag and target. Key: `(canonical path, tsconfig)`.
-- **Binding identity.** A binding is `(declaring file, local name)`. Re-exports resolve to bindings by walking export edges only (named, namespace and star re-exports), iteratively, with one memo per run. Star semantics follow ECMA-262: a local export shadows a star export, a name from two star sources with different bindings is ambiguous, `default` never passes through `*`.
+- **Binding identity.** A binding is `(declaring file, local name)`. Re-exports resolve to bindings by walking export edges only (named, namespace and star re-exports), iteratively, with one memo per analyze pass (one entry barrel). Star semantics follow ECMA-262: a local export shadows a star export, a name from two star sources with different bindings is ambiguous, `default` never passes through `*`.
 - **Policy as a projection.** An entry's export list is its scanned files' bindings, filtered by its own barrel, `@internal`, `omit` and convention excludes, with a count per reason. Two files exporting the same binding are not duplicates.
 - **Plans carry their inputs.** `EntryPlan` records every file, directory and config it read. Watch, NAPI and the plugins decide relevance from it and keep no rule of their own.
 - **Peer barrels come from plans.** A re-export of a peer barrel takes the peer's exports from its plan in the same run.

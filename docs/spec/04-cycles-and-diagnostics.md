@@ -14,7 +14,7 @@ Level 1b is the barrel cycle people hit in practice: `components/Button.tsx` imp
 
 ## Level 1: export-star cycle
 
-The star walk is iterative: an explicit stack holds the current path and a per-run memo holds each finished file's star exports. A file met again while it is still on the stack is a cycle. Emit:
+The star walk is iterative: an explicit stack holds the current path and a memo for one analyze pass (one entry barrel) holds each finished file's star exports. A file met again while it is still on the stack is a cycle. Emit:
 
 ```
 [warn] src/hooks/index.ts: export * cycle: src/hooks/index.ts -> src/utils/index.ts -> src/hooks/index.ts

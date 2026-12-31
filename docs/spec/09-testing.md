@@ -75,7 +75,7 @@ Added:
 17. Session equivalence: for any sequence of file edits and config changes, a long-lived `Session` returns the same plan as a fresh one. This is the guard for the parse cache.
 18. Input completeness: editing, adding or removing a file that is not among a plan's inputs leaves the plan unchanged. Watch, NAPI and the plugins depend on this.
 19. One run converges: after one `generate`, `verify` is in sync, including entries whose barrels re-export each other.
-20. Each file is parsed at most once per run (session stats count parses).
+20. Each file is parsed at most once per project in a run (session stats count parses). A workspace plan may parse a file once for each project that reaches it.
 
 Path strategies exclude reserved names (`node_modules`, `dist`, `target`, `index`) and use short lowercase names so collisions occur.
 
@@ -120,7 +120,7 @@ Rust integration tests in `crates/firkin/tests/` drive the real `firkin` binary 
 
 Those numbers are from macOS arm64 (release with LTO). See [docs/benchmarks.md](../benchmarks.md) for full cold CLI and competitor measurements.
 
-Planned groups, added with the performance work in [10](10-implementation-plan.md#m8-correctness-containment-and-speed): `star_chain_500` (500-file `export *` chain), `single_10k` (10,000 files, one entry), and `single_10k_builtins` (the same, with two Node builtin imports per file). The cold CLI on the same shapes is measured with `hyperfine` and recorded in [docs/benchmarks.md](../benchmarks.md).
+Planned groups, added with the performance work in [10](10-implementation-plan.md#m8-correctness-containment-and-speed): `star_chain_500` (500-file `export *` chain), `single_10k` (10,000 files, one entry), and `single_10k_builtins` (the same, with two Node builtin imports per file). The cold CLI on the same shapes is measured with `hyperfine`, reporting user plus system time, and recorded in [docs/benchmarks.md](../benchmarks.md).
 
 Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pull request. A performance change records before and after medians in `docs/benchmarks.md`. Not CI-gated until a stable runner class exists.
 
