@@ -1265,3 +1265,45 @@ fn workspace_skip_name_needs_to_exist_in_one_project_only() {
         "unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index"
     );
 }
+
+#[test]
+fn workspace_skip_name_owned_by_a_failed_project_keeps_that_project_error() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["a", "b"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}\n");
+        write(&root, &format!("packages/{pkg}/src/x.ts"), "export const X = 1;\n");
+    }
+    // Only `a` has an `icons` entry, and its tsconfig does not load.
+    write(&root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "packages/a/tsconfig.json", "{ \"compilerOptions\": [ }\n");
+
+    let run = |extra: &[&str]| {
+        std::fs::remove_file(root.join("packages/b/src/index.ts")).ok();
+        let mut args = vec!["generate", "--workspace", "--format", "json", "--cwd", root.as_str()];
+        args.extend_from_slice(extra);
+        let (code, stdout, stderr) = run_exec(&args);
+        assert_eq!(stderr, "");
+        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let errors: Vec<(String, String)> = parsed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "workspace.project-error")
+            .map(|d| (d["file"].as_str().unwrap().to_owned(), d["fields"]["errorCode"].as_str().unwrap().to_owned()))
+            .collect();
+        assert!(root.join("packages/b/src/index.ts").is_file(), "b is still written");
+        (code, errors)
+    };
+
+    let without_skip = run(&[]);
+    let with_skip = run(&["--skip", "icons"]);
+    assert_eq!(without_skip.0, ExitCode::from(1));
+    assert_eq!(with_skip, without_skip);
+    assert_eq!(with_skip.1, vec![("packages/a".to_owned(), "firkin::tsconfig::load".to_owned())]);
+}

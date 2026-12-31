@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::Parser;
 
-use crate::config::{ProjectOverrides, SkipScope, json_schema_string};
+use crate::config::{ProjectOverrides, json_schema_string};
 use crate::error::FirkinError;
 use crate::file_io::{canonicalize_best_effort, rel_display, resolve_path};
 use crate::output::{
@@ -116,7 +116,6 @@ fn build_overrides(pipeline: &PipelineArgs) -> crate::error::Result<ProjectOverr
         fallback_entries: BTreeMap::new(),
         entry: BTreeMap::new(),
         skip: (!pipeline.skip.is_empty()).then(|| pipeline.skip.clone()),
-        skip_scope: SkipScope::Project,
     })
 }
 

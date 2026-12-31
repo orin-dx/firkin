@@ -6,10 +6,10 @@ use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use rustc_hash::FxHashSet;
 use serde_json::Value as JsonValue;
 
-use super::ProjectOverrides;
 use super::entry_refs::{check_entry_refs, effective_skip};
 use super::firkin_toml::{DefaultsToml, EntriesToml, FirkinToml};
 use super::package_json::PackageJsonInfo;
+use super::{ProjectOverrides, SkipScope};
 use crate::error::{FirkinError, Result};
 use crate::file_io::normalize_lexical;
 use crate::scanner::compute_peer_boundaries;
@@ -128,6 +128,7 @@ pub(super) fn resolve_entries(
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
     pkg_json: Option<&PackageJsonInfo>,
     overrides: &ProjectOverrides,
+    skip_scope: SkipScope,
 ) -> Result<Provenanced<Vec<ResolvedEntry>>> {
     let use_package_json = uses_package_json_entries(
         project_toml.map(|(_, cfg)| cfg),
@@ -165,7 +166,7 @@ pub(super) fn resolve_entries(
     }
 
     let skip = effective_skip(project_toml, overrides);
-    check_entry_refs(&raw_entries, &skip, project_toml, overrides)?;
+    check_entry_refs(&raw_entries, &skip, project_toml, overrides, skip_scope)?;
     let skip_set: FxHashSet<&str> = skip.value.iter().map(String::as_str).collect();
 
     let mut resolved = Vec::with_capacity(raw_entries.len());

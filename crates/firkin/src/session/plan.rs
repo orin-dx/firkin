@@ -10,8 +10,8 @@ use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
     DefaultsToml, FirkinToml, ProjectOverrides, SkipScope, check_workspace_skip, configured_tsconfig,
-    join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json, resolve_project_settings,
-    uses_package_json_entries,
+    join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
+    resolve_project_settings_scoped, uses_package_json_entries,
 };
 use crate::error::Result;
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
@@ -113,6 +113,18 @@ impl Session {
         explicit_config: Option<&Utf8Path>,
         overrides: &ProjectOverrides,
     ) -> Result<ProjectPlan> {
+        self.plan_project_scoped(project_root, workspace_defaults, explicit_config, overrides, SkipScope::Project)
+    }
+
+    /// [`Self::plan_project`] with the scope in which override `skip` names are checked.
+    fn plan_project_scoped(
+        &self,
+        project_root: &Utf8Path,
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        explicit_config: Option<&Utf8Path>,
+        overrides: &ProjectOverrides,
+        skip_scope: SkipScope,
+    ) -> Result<ProjectPlan> {
         let project_root = canonicalize_utf8(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let (config_path, project_toml): (Utf8PathBuf, Option<FirkinToml>) = if let Some(path) = explicit_config {
             (path.to_path_buf(), Some(load_explicit_firkin_toml(path)?))
@@ -141,13 +153,13 @@ impl Session {
         let root_dir = loaded_tsconfig.as_ref().and_then(|t| t.0.root_dir.as_deref());
         let pkg_json = read_package_json(&project_root, out_dir, root_dir)?;
 
-        let settings = resolve_project_settings(
+        let settings = resolve_project_settings_scoped(
             &project_root,
             project_toml.as_ref().map(|c| (config_path.as_path(), c)),
             workspace_defaults,
             loaded_tsconfig.as_ref().map(|t| &t.0),
             pkg_json.as_ref(),
-            overrides,
+            (overrides, skip_scope),
         )?;
 
         let mut project_diagnostics = collect_project_diagnostics(
@@ -296,10 +308,10 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<Vec<ProjectPlan>> {
-        let overrides = &workspace_overrides(overrides);
+        // Any failed project returns here, so the union check below always sees every project's entries.
         let mut plans = projects
             .par_iter()
-            .map(|root| self.plan_project(root, workspace_defaults, None, overrides))
+            .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
             .collect::<Result<Vec<_>>>()?;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
         check_workspace_skip(overrides, plan_entry_names(&plans))?;
@@ -315,10 +327,11 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<WorkspacePlanResult> {
-        let overrides = &workspace_overrides(overrides);
         let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = projects
             .par_iter()
-            .map(|root| (root, self.plan_project(root, workspace_defaults, None, overrides)))
+            .map(|root| {
+                (root, self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+            })
             .collect();
 
         let mut plans = Vec::with_capacity(results.len());
@@ -344,17 +357,16 @@ impl Session {
             }
         }
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
-        check_workspace_skip(overrides, plan_entry_names(&plans))?;
+        // A failed project's entry names are unknown, so a `--skip` name may belong to it; its own error already
+        // fails the run, and the union check would only replace that error with a misleading one.
+        if diagnostics.is_empty() {
+            check_workspace_skip(overrides, plan_entry_names(&plans))?;
+        }
         check_output_collisions(&plans)?;
         Diagnostic::sort_deterministic(&mut diagnostics);
         diagnostics.dedup();
         Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
     }
-}
-
-/// Copies `overrides` so that override `skip` names are checked across the workspace, not per project.
-fn workspace_overrides(overrides: &ProjectOverrides) -> ProjectOverrides {
-    ProjectOverrides { skip_scope: SkipScope::Workspace, ..overrides.clone() }
 }
 
 fn plan_entry_names(plans: &[ProjectPlan]) -> impl Iterator<Item = &str> {

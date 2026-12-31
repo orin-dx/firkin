@@ -19,6 +19,7 @@ pub use self::firkin_toml::{
 pub use self::package_json::{PackageJsonInfo, read_nearest_package_type, read_package_json};
 pub(crate) use self::package_json::{find_nearest_package_json_path, package_json_workspaces_globs};
 pub use self::settings::resolve_project_settings;
+pub(crate) use self::settings::resolve_project_settings_scoped;
 pub(crate) use self::settings::{configured_tsconfig, join_configured_tsconfig};
 
 /// In-memory per-entry scanning override supplied via CLI or programmatic options.
@@ -62,16 +63,13 @@ pub struct ProjectOverrides {
     pub entry: BTreeMap<String, EntryOverride>,
     /// Entry names skipped via `--skip` or programmatic `skip`. When set, replaces the project file's `skip`.
     pub skip: Option<Vec<String>>,
-    /// Where each name in [`skip`](Self::skip) must exist as an entry.
-    pub skip_scope: SkipScope,
 }
 
 /// Where an override `skip` name must name an entry. File `skip` lists and `[entry.<name>]` tables are always
 /// checked against their own project.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SkipScope {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkipScope {
     /// Every name must be an entry of the planned project.
-    #[default]
     Project,
     /// A name only has to be an entry of some project in the run; a project without it skips nothing. Workspace
     /// planning sets this and checks the names against the union of entry names.

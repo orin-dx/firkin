@@ -34,10 +34,11 @@ pub(super) fn check_entry_refs<V>(
     skip: &Provenanced<&[String]>,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     overrides: &ProjectOverrides,
+    skip_scope: SkipScope,
 ) -> Result<()> {
     let entries: Vec<&str> = entries.keys().map(String::as_str).collect();
     let entries = entries.as_slice();
-    let checked_by_workspace = overrides.skip.is_some() && overrides.skip_scope == SkipScope::Workspace;
+    let checked_by_workspace = overrides.skip.is_some() && skip_scope == SkipScope::Workspace;
     if !checked_by_workspace {
         for name in skip.value {
             ensure_known(entries, EntryRefKey::Skip, name, &skip.source)?;

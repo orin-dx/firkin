@@ -2,10 +2,10 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use super::ProjectOverrides;
 use super::entries::resolve_entries;
 use super::firkin_toml::{DefaultsToml, FirkinToml};
 use super::package_json::{PackageJsonInfo, read_nearest_package_type};
+use super::{ProjectOverrides, SkipScope};
 use crate::error::Result;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
@@ -22,6 +22,25 @@ pub fn resolve_project_settings(
     pkg_json: Option<&PackageJsonInfo>,
     overrides: &ProjectOverrides,
 ) -> Result<ProjectSettings> {
+    resolve_project_settings_scoped(
+        project_root,
+        project_toml,
+        workspace_defaults,
+        tsconfig,
+        pkg_json,
+        (overrides, SkipScope::Project),
+    )
+}
+
+/// [`resolve_project_settings`] with the scope in which override `skip` names are checked.
+pub(crate) fn resolve_project_settings_scoped(
+    project_root: &Utf8Path,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    tsconfig: Option<&LoadedTsconfig>,
+    pkg_json: Option<&PackageJsonInfo>,
+    (overrides, skip_scope): (&ProjectOverrides, SkipScope),
+) -> Result<ProjectSettings> {
     let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
     let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults, tsconfig);
     let specifier_extension =
@@ -29,7 +48,7 @@ pub fn resolve_project_settings(
     let cycles = resolve_cycles(overrides, project_toml, workspace_defaults);
     let header = resolve_header(overrides, project_toml, workspace_defaults);
     let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
-    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides)?;
+    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides, skip_scope)?;
 
     Ok(ProjectSettings {
         project_root: project_root.to_owned(),

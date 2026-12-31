@@ -83,7 +83,7 @@ Lists replace, they never merge. `exclude` in a project `firkin.toml` replaces `
 
 Every name in `skip` and every `[entry.<name>]` table must name an entry of its project. Entries come from `[entries]`, `--entry`, plugin `entries`, `package.json` exports, bundler-derived entries (Vite `build.lib.entry`, Rolldown `input`), or the default `index`. Otherwise firkin stops with `firkin::config::unknown_entry`, naming the closest entry.
 
-In a workspace run (`--workspace`), a `--skip` name only has to be an entry of one project: `firkin generate --workspace --skip icons` skips `icons` where it exists and skips nothing elsewhere. A `--skip` name that no project has is still `firkin::config::unknown_entry`, with suggestions from every project's entry names. `skip` lists and `[entry.<name>]` tables in `firkin.toml` are still checked per project.
+In a workspace run (`--workspace`), a `--skip` name only has to be an entry of one project: `firkin generate --workspace --skip icons` skips `icons` where it exists and skips nothing elsewhere. A `--skip` name that no project has is still `firkin::config::unknown_entry`, with suggestions from every project's entry names. When a project fails to plan, its entry names are unknown, so this check is skipped and that project's own error is reported. `skip` lists and `[entry.<name>]` tables in `firkin.toml` are still checked per project.
 
 ### Editor completion (Taplo / VS Code)
 
