@@ -38,8 +38,8 @@ Implemented in Rust integration tests and fixtures. Each has a tsconfig that mak
 | `monorepo-moon` | Three projects, a shared types package, a moon workspace marker, one project with two entries |
 | `star-chain-deep` | A 2,000-file `export *` chain completes, exports the last file's names, and parses each file once |
 | `tsconfig-extends-too-deep` | A 65-deep `extends` chain is `firkin::tsconfig::extends_depth`, not an abort |
-| `symlinked-src` | A symlinked `src` that resolves outside the project is `firkin::config::entry_escape`, and nothing is written outside |
-| `case-collision` | `src/a/index.ts` and `src/A/index.ts` entries are `firkin::workspace::output_collision` on a case-insensitive file system |
+| `symlinked-src` | A symlinked `src` that resolves outside the project root is `firkin::config::entry_escape` naming the resolved target, and no directory or file is created outside |
+| `case-collision` | `src/a/index.ts` and `src/A/index.ts` entries are `firkin::workspace::output_collision` (exit code 1) on every file system, Linux included, because the whole canonical path is case-folded |
 | `peer-barrels-converge` | Two entries whose barrels re-export each other: one `generate`, then `verify` exits 0 |
 | `type-reexport-identity` | `b.ts` re-exports `a.ts`'s type alias without `type`; the barrel has `export type { T } from "./a"`, no duplicate warning, and `tsc --noEmit` passes under `isolatedModules` |
 | `files-only-tsconfig` | A `files`-only tsconfig that matches no scanned files refuses to overwrite a non-empty barrel (`firkin::write::empty_barrel`) |

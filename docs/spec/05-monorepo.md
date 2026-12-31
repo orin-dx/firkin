@@ -72,7 +72,8 @@ Distribution for proto users: a TOML plugin pointing at GitHub release assets, a
 Peer-entry exclusion ([02](02-baseline-behavior.md#entries-and-peer-boundaries)) applies inside one project. Across projects:
 
 - A project's scan never enters a nested project's directory (a directory with its own `package.json` and `tsconfig.json`). Skipped with an info line naming it.
-- No two entries write the same file, within a project or across projects. Two outputs collide when their canonical parent directories and case-folded file names match, so `src/a/index.ts` and `src/A/index.ts` collide on case-insensitive file systems. Detected up front before any writes; raises fatal `FirkinError::OutputCollision` (`firkin::workspace::output_collision`) naming the output path and both entries.
+- No two entries write the same file, within a project or across projects. Two outputs collide when their whole canonical paths match after case folding. The whole path is folded, not only the file name, because canonicalization cannot fold case for directories that do not exist yet. So `src/a/index.ts` and `src/A/index.ts` collide on every file system, Linux included. Detected up front before any writes; raises fatal `FirkinError::OutputCollision` (`firkin::workspace::output_collision`, exit code 1) naming the output path and both entries.
+- Write containment is checked against each project's own root, never the workspace root ([02](02-baseline-behavior.md#writer)).
 
 ## Watch
 

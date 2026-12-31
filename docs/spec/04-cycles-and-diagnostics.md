@@ -48,7 +48,7 @@ The predecessor lost information in places the source spec shows. Each is surfac
 | `export * from "./missing"` | Empty list | warn `star.missing-target` with the specifier and the resolved path tried |
 | Star re-export cycle | Empty list | `cycle.export-star` (above) |
 | Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields when the two files export different bindings. The same binding reached through two files is not a duplicate |
-| `skip` name or `[entry.<name>]` table that names no entry | Ignored | error `firkin::config::unknown_entry` naming the name and the closest entry |
+| `skip` name or `[entry.<name>]` table that names no entry | Ignored | error `firkin::config::unknown_entry` naming the name and the closest entry. File lists and tables are checked per project. In a `--workspace` run a CLI or programmatic `skip` name needs to exist in only one project, and the suggestion comes from the union of entry names ([06](06-config.md#files-and-precedence)) |
 | Skipped files (defaults, patterns, tsconfig) | Not counted | `explain` reports counts per reason; `generate` prints the total skipped count |
 | Invalid exclude pattern | Warn | warn `scan.invalid-pattern` |
 

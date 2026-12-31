@@ -114,4 +114,9 @@ files: 214 matched, 31 excluded (default-floor 21, tsconfig 10)
 
 ## Errors
 
-User-facing errors derive `miette::Diagnostic` with a code and a fix, as in `callisto`. In `--format json` and `--format toon`, CLI errors are rendered as structured `michi` error responses carrying code, message, and hint so scripts and coding agents parse failures without scraping terminal text. Library errors use one `thiserror` enum `FirkinError` composed with `#[from]` and `#[source]`. File I/O failures are a structured `FileIoError` variant, not a string.
+User-facing errors derive `miette::Diagnostic` with a code and a fix, as in `callisto`. In `--format json` and `--format toon`, CLI errors are structured so scripts and coding agents parse failures without scraping terminal text:
+
+- `--format toon` renders michi's `DomainError` block: `error: <class>` (`invalid_input`, `conflict` or `external_failure`), `message: "[<firkin code>] <message>"`, `exit_code: <real process code>` and `help[1]: …`.
+- `--format json` keeps firkin's own `{error:{code,message,help}}` envelope.
+
+Library errors use one `thiserror` enum `FirkinError` composed with `#[from]` and `#[source]`. File I/O failures are a structured `FileIoError` variant, not a string.

@@ -13,7 +13,7 @@ Canonical format: `firkin.toml`. Decision and trade-offs in [ADR 0002](../adr/00
 | tsconfig-derived values | See [03](03-tsconfig.md) |
 | Built-in defaults | Lowest |
 
-Project keys replace workspace defaults per key. Lists (`exclude`, `skip`, `omit`) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. A CLI or plugin list replaces the file's list the same way. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
+Project keys replace workspace defaults per key. Lists (`exclude`, `skip`, and the planned `omit`, which the code does not have yet) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. A CLI or plugin list replaces the file's list the same way. In a `--workspace` run, a CLI or programmatic `skip` name only has to exist in at least one project; a project without it skips nothing. A name in no project is `firkin::config::unknown_entry`, with a suggestion from the union of entry names. File `skip` lists and `[entry.<name>]` tables are checked per project. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
 
 Allowed keys under `[defaults]` (workspace root `firkin.toml` only): `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, and `entries`. Allowed keys under `[workspace]`: `entries` (`"config"` or `"package-json"`). Setting `enabled = false` is per-project only.
 
