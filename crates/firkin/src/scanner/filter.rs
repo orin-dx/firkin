@@ -209,8 +209,9 @@ pub(super) fn evaluate_file(ctx: &EvalContext<'_>, abs_path: &Utf8Path, result: 
         return;
     }
 
-    if let Some(pattern) = match_user_exclude(ctx.user_matchers, &project_rel) {
-        record_file_exclusion(result, project_rel, ExcludeReason::UserExclude, Some(pattern.to_owned()));
+    let match_path = exclude_match_path(&ctx.req.exclude_reason, &project_rel, source_rel_path);
+    if let Some(pattern) = match_user_exclude(ctx.user_matchers, match_path) {
+        record_file_exclusion(result, project_rel, ctx.req.exclude_reason.clone(), Some(pattern.to_owned()));
         return;
     }
 
@@ -241,6 +242,16 @@ pub(super) fn find_directory_module_index(dir: &Utf8Path) -> Option<Utf8PathBuf>
         }
     }
     None
+}
+
+/// The path an `exclude` glob is matched against. A user glob is project-relative; the built-in `internal/` and `_`
+/// convention is matched below the entry's source directory, so an entry rooted inside such a directory keeps its files.
+pub(super) fn exclude_match_path<'a>(
+    reason: &ExcludeReason,
+    project_rel: &'a Utf8Path,
+    source_rel: &'a Utf8Path,
+) -> &'a Utf8Path {
+    if *reason == ExcludeReason::ConventionInternal { source_rel } else { project_rel }
 }
 
 /// Matches user exclude globs against `project_rel`.

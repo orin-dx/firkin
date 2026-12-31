@@ -14,11 +14,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::cache::ParseCacheKey;
 use super::memo::FileFacts;
 use super::node::{StarItem, StarNode};
-use super::parse::{RecordedImport, StarExport, sorted_export_items};
-use super::resolve::{format_rel_path, normalize_path, resolve_barrel_target, resolve_star_target};
+use super::parse::{Binding, BindingMap, OriginRef, ParsedExport, RecordedImport, StarExport, sorted_bindings};
+use super::resolve::{
+    format_rel_path, is_in_node_modules, is_relative_specifier, normalize_path, resolve_barrel_target,
+    resolve_relative_fallback, resolve_star_target,
+};
 use super::{PerFileOutcome, SharedEnv};
-use crate::file_io::{ContentHash, FileStamp, normalize_lexical};
-use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportKind, FileExports, RelativePath};
+use crate::file_io::{ContentHash, FileStamp, into_utf8_path, normalize_lexical};
+use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
 
 /// Classification of a star re-export target lookup.
 pub(super) enum StarResolution {
@@ -54,7 +57,7 @@ pub(super) fn analyze_one_file(
         node
     } else {
         match env.memo.facts(&norm_path, allocator, env.ctx) {
-            Ok(facts) => StarWalk::new(allocator, env).run(norm_path, facts),
+            Ok(facts) => StarWalk::new(allocator, env).run(norm_path.clone(), facts),
             Err(err) => {
                 let file_rel = format_rel_path(&norm_path, &env.norm_root);
                 let diag = Diagnostic::new(
@@ -64,10 +67,12 @@ pub(super) fn analyze_one_file(
                     Some(file_rel),
                 );
                 return PerFileOutcome {
+                    norm_path,
                     file_exports: FileExports {
                         rel_path: rel_path.clone(),
                         abs_path: abs_path.to_owned(),
                         exports: Vec::new(),
+                        internal_omitted: 0,
                     },
                     diagnostics: vec![diag],
                     star_cycles: Vec::new(),
@@ -82,10 +87,12 @@ pub(super) fn analyze_one_file(
     }
 
     PerFileOutcome {
+        norm_path,
         file_exports: FileExports {
             rel_path: rel_path.clone(),
             abs_path: abs_path.to_owned(),
-            exports: sorted_export_items(node.exports.clone()),
+            exports: sorted_bindings(node.exports.clone()),
+            internal_omitted: node.internal_omitted,
         },
         diagnostics,
         star_cycles: node.star_cycles(),
@@ -107,7 +114,7 @@ struct Frame {
     next_star: usize,
     /// Shallowest path position a cycle cut at or below this file led to.
     low: usize,
-    exports: FxHashMap<String, ExportKind>,
+    exports: BindingMap,
     items: Vec<StarItem>,
     dir_deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
     skipped_barrel: Option<Utf8PathBuf>,
@@ -118,7 +125,6 @@ struct Frame {
 impl Frame {
     fn open(path: Utf8PathBuf, facts: Arc<FileFacts>, depth: usize, via_type: bool, norm_root: &Utf8Path) -> Self {
         let mut items = Vec::new();
-        let mut exports = FxHashMap::default();
         let parse = &facts.parse;
         if parse.parse_errors.is_empty() {
             if parse.has_export_assignment {
@@ -129,7 +135,6 @@ impl Frame {
                     Some(format_rel_path(&path, norm_root)),
                 )));
             }
-            exports.clone_from(&parse.exports);
         } else {
             let joined = parse.parse_errors.join("; ");
             items.push(StarItem::Diagnostic(Diagnostic::new(
@@ -146,7 +151,7 @@ impl Frame {
             via_type,
             next_star: 0,
             low: depth,
-            exports,
+            exports: BindingMap::default(),
             items,
             dir_deps: FxHashMap::default(),
             skipped_barrel: None,
@@ -187,6 +192,7 @@ impl Frame {
             path: self.path,
             pass,
             exports: self.exports,
+            internal_omitted: self.facts.parse.internal_omitted,
             imports,
             dir_deps,
             items: self.items,
@@ -247,7 +253,56 @@ impl<'w, 'e> StarWalk<'w, 'e> {
         let depth = self.path.len();
         self.on_path.insert(path.clone(), depth);
         self.path.push(path.clone());
-        Frame::open(path, facts, depth, via_type, &self.env.norm_root)
+        let mut frame = Frame::open(path, facts, depth, via_type, &self.env.norm_root);
+        if frame.parsed() {
+            let facts = Arc::clone(&frame.facts);
+            frame.exports = self.bind_parsed_exports(&mut frame, &facts.parse.exports);
+        }
+        frame
+    }
+
+    /// Turns one file's exports into bindings, resolving each re-export or import target to a file.
+    fn bind_parsed_exports(&self, frame: &mut Frame, parsed: &FxHashMap<String, ParsedExport>) -> BindingMap {
+        let mut targets: FxHashMap<&str, Option<Utf8PathBuf>> = FxHashMap::default();
+        let mut bindings = BindingMap::default();
+        for (export_name, ParsedExport { kind, origin }) in parsed {
+            let origin = match origin {
+                OriginRef::Local(local) => Some(ExportOrigin { module: frame.path.clone(), name: local.clone() }),
+                OriginRef::Module { specifier, name } => {
+                    let target = if let Some(resolved) = targets.get(specifier.as_str()) {
+                        resolved.clone()
+                    } else {
+                        let resolved = self.resolve_origin_module(frame, specifier);
+                        targets.insert(specifier, resolved.clone());
+                        resolved
+                    };
+                    target.map(|module| ExportOrigin { module, name: name.clone() })
+                }
+                OriginRef::Unknown => None,
+            };
+            bindings.insert(export_name.clone(), Binding { kind: *kind, origin });
+        }
+        bindings
+    }
+
+    /// Resolves a named re-export or import target without the retrying and diagnostics `export *` needs, since an
+    /// unresolved origin only means the export cannot be matched with another one.
+    fn resolve_origin_module(&self, frame: &mut Frame, specifier: &str) -> Option<Utf8PathBuf> {
+        let resolved = if let Some(resolver) = self.env.ctx.resolver
+            && let Ok(res) = resolver.resolve_file(frame.path.as_std_path(), specifier)
+            && let Ok(utf8) = into_utf8_path(res.into_path_buf())
+        {
+            Some(normalize_path(&utf8))
+        } else if is_relative_specifier(specifier) {
+            resolve_relative_fallback(&frame.path, specifier)
+        } else {
+            None
+        };
+        let target = resolved?;
+        if target.starts_with(&self.env.norm_root) && !is_in_node_modules(&target, &self.env.norm_root) {
+            self.record_star_dir_stamps(frame, &target);
+        }
+        Some(target)
     }
 
     /// Takes a finished file off the path and publishes its result when no path-dependent cut shaped it.
@@ -405,21 +460,17 @@ impl<'w, 'e> StarWalk<'w, 'e> {
     }
 }
 
-fn merge_star_child_exports(
-    exports: &mut FxHashMap<String, ExportKind>,
-    child_exports: &FxHashMap<String, ExportKind>,
-    is_type: bool,
-) {
-    for (name, &kind) in child_exports {
+fn merge_star_child_exports(exports: &mut BindingMap, child_exports: &BindingMap, is_type: bool) {
+    for (name, child) in child_exports {
         // ECMA-262 specifies that `export *` never forwards `default`.
         if name == "default" {
             continue;
         }
-        let effective_kind = if is_type { ExportKind::Type } else { kind };
+        let kind = if is_type { ExportKind::Type } else { child.kind };
         exports
             .entry(name.clone())
-            .and_modify(|existing| *existing = existing.merge(effective_kind))
-            .or_insert(effective_kind);
+            .and_modify(|existing| existing.kind = existing.kind.merge(kind))
+            .or_insert_with(|| Binding { kind, origin: child.origin.clone() });
     }
 }
 

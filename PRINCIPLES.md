@@ -6,7 +6,7 @@ What firkin believes, and why. See [ARCHITECTURE.md](ARCHITECTURE.md) for how th
 
 **Parse once.** Each file is parsed once per run (or once per process in watch and NAPI use). Later stages read the owned analysis and never re-parse.
 
-**The compiler config is the config.** If `tsconfig.json` already says it (file set, `stripInternal`, module resolution, `paths`), firkin reads it and does not ask again. Every derived value can be explained with `firkin explain`.
+**The compiler config is the config.** If `tsconfig.json` already says it (file set, module resolution, `paths`), firkin reads it and does not ask again. Every derived value can be explained with `firkin explain`.
 
 **Determinism.** Same input, same bytes, on any machine and any thread count. Files, exports and diagnostics are sorted before they are emitted. Serialized maps are `BTreeMap`.
 

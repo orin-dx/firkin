@@ -175,7 +175,8 @@ fn parity_type_only_and_enum_package() {
 
 #[test]
 fn parity_reexports_and_star_reexport_dedup() {
-    // Re-export alias and type re-export deduplication (first file wins).
+    // Re-export alias and type re-export deduplication: `BaseProps` in facade.ts is the same binding as in base.ts, so
+    // base.ts keeps it without an `export.duplicate` warning.
     let (_dir_re, re_root) = temp_root();
     write(
         &re_root,
@@ -197,17 +198,13 @@ fn parity_reexports_and_star_reexport_dedup() {
          export type { BaseProps } from \"./base\";\n\
          export { Alias } from \"./facade\";\n"
     );
-    assert_eq!(re_plan.entries[0].diagnostics.len(), 1);
-    assert_eq!(re_plan.entries[0].diagnostics[0].level, DiagnosticLevel::Warn);
-    assert_eq!(re_plan.entries[0].diagnostics[0].code, "export.duplicate");
-    assert_eq!(re_plan.entries[0].diagnostics[0].fields.get("symbol").map(String::as_str), Some("BaseProps"));
-    assert_eq!(re_plan.entries[0].diagnostics[0].fields.get("winning").map(String::as_str), Some("base.ts"));
-    assert_eq!(re_plan.entries[0].diagnostics[0].fields.get("losing").map(String::as_str), Some("facade.ts"));
+    assert_eq!(re_plan.entries[0].diagnostics, Vec::new());
 
     let _written = session.generate_project(&re_plan, false).unwrap();
     assert_tsc_no_emit(&re_root);
 
-    // Star re-export facade sorts before helpers, so facade claims helper exports and helpers is dropped.
+    // Star re-export facade sorts before helpers, so facade claims helper exports and helpers is dropped. Both name the
+    // same bindings, so no `export.duplicate` is reported.
     let (_dir_star, star_root) = temp_root();
     write(
         &star_root,
@@ -223,20 +220,7 @@ fn parity_reexports_and_star_reexport_dedup() {
         "export { helperA, ownValue } from \"./facade\";\n\
          export type { HelperB } from \"./facade\";\n"
     );
-    let dup_symbols: Vec<(&str, &str, &str)> = star_plan.entries[0]
-        .diagnostics
-        .iter()
-        .map(|diag| {
-            assert_eq!(diag.level, DiagnosticLevel::Warn);
-            assert_eq!(diag.code, "export.duplicate");
-            (
-                diag.fields.get("symbol").map(String::as_str).unwrap(),
-                diag.fields.get("winning").map(String::as_str).unwrap(),
-                diag.fields.get("losing").map(String::as_str).unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(dup_symbols, vec![("HelperB", "facade.ts", "helpers.ts"), ("helperA", "facade.ts", "helpers.ts")]);
+    assert_eq!(star_plan.entries[0].diagnostics, Vec::new());
 
     let _written_star = session.generate_project(&star_plan, false).unwrap();
     assert_tsc_no_emit(&star_root);
@@ -264,7 +248,7 @@ fn parity_minimal_tsconfig_defaults() {
     let session = Session::new();
     let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
     assert_eq!(plan.settings.type_format.value, TypeFormat::Declaration);
-    assert!(!plan.settings.strip_internal.value);
+    assert!(plan.settings.strip_internal.value);
     assert_eq!(plan.settings.specifier_extension.value, ResolvedExtension::None);
     assert!(plan.settings.header.value);
     assert_eq!(plan.entries.len(), 1);
@@ -1095,5 +1079,92 @@ fn tsconfig_extends_too_deep_fixture_is_an_extends_depth_error_not_an_abort() {
     write(&root, "configs/c62.json", "{}");
     let plan = Session::new().plan_project(&root, None, None, &no_header()).unwrap();
     assert_eq!(plan.entries[0].content, "export { a } from \"./a\";\n");
+    assert_tsc_no_emit(&root);
+}
+
+#[test]
+fn export_intent_defaults_publish_only_the_declared_api_and_compile() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "package.json",
+        r#"{
+  "name": "@acme/intent",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/index.js",
+    "./hash": "./dist/hash.js",
+    "./forms": "./dist/forms/index.js"
+  }
+}"#,
+    );
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "strict": true, "noEmit": true, "skipLibCheck": true, "outDir": "dist", "rootDir": "src" } }"#,
+    );
+    write(&root, "firkin.toml", "header = false\nomit = [\"legacy\", \"typo\"]\n");
+    write(&root, "src/hash.ts", "export function hash(): number { return 1; }\n");
+    write(&root, "src/array/chunk.ts", "export function chunk(): number[] { return []; }\n");
+    write(
+        &root,
+        "src/compat.ts",
+        "export { chunk } from \"./array/chunk\";\nexport function legacy(): void {}\nexport default function compat(): void {}\n",
+    );
+    write(&root, "src/flags.ts", "export const flag = 1;\n/** @internal */\nexport const hidden = 2;\n");
+    write(&root, "src/internal/secret.ts", "export const secret = 1;\n");
+    write(&root, "src/_util.ts", "export const util = 1;\n");
+    write(&root, "src/forms/input.ts", "export const Input = 1;\n");
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &CliOverrides::default()).unwrap();
+
+    let entries: Vec<(&str, &str)> =
+        plan.entries.iter().map(|entry| (entry.name.as_str(), entry.content.as_str())).collect();
+    assert_eq!(
+        entries,
+        vec![
+            ("forms", "export { Input } from \"./input\";\n"),
+            (
+                "index",
+                "export { chunk } from \"./array/chunk\";\n\
+                 export { flag } from \"./flags\";\n\
+                 export { hash } from \"./hash\";\n"
+            ),
+        ]
+    );
+    let index = &plan.entries[1];
+    assert_eq!(
+        index.omitted_exports,
+        std::collections::BTreeMap::from([
+            (firkin::types::OmitReason::DefaultExport, 1),
+            (firkin::types::OmitReason::Internal, 1),
+            (firkin::types::OmitReason::Configured, 1),
+        ])
+    );
+    assert_eq!(index.excluded_counts.get(&firkin::types::ExcludeReason::ConventionInternal), Some(&2));
+    assert_eq!(index.diagnostics, Vec::<Diagnostic>::new());
+
+    let project_diags: Vec<(DiagnosticLevel, &str, Option<&str>)> = plan
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.code != "derived.specifier-extension")
+        .map(|diag| {
+            (diag.level, diag.code.as_str(), diag.fields.get("name").or(diag.fields.get("entry")).map(String::as_str))
+        })
+        .collect();
+    assert_eq!(
+        project_diags,
+        vec![
+            (DiagnosticLevel::Warn, "config.unmatched-omit", Some("typo")),
+            (DiagnosticLevel::Info, "entries.module-target", Some("hash")),
+        ]
+    );
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/hash.ts")).unwrap(),
+        "export function hash(): number { return 1; }\n"
+    );
     assert_tsc_no_emit(&root);
 }

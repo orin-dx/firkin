@@ -2,7 +2,7 @@
 
 use super::diagnostic::Diagnostic;
 use super::options::{CyclePolicy, DepthMode, Provenanced, ResolvedExtension, TypeFormat};
-use super::{ExportItem, RelativePath};
+use super::{ExportItem, OmitReason, RelativePath};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -19,6 +19,8 @@ pub enum ExcludeReason {
     Tsconfig,
     /// Excluded by user `exclude` glob pattern.
     UserExclude,
+    /// Excluded by the built-in `exclude` default: under an `internal/` directory or `_`-prefixed.
+    ConventionInternal,
     /// Excluded by entry-level `exclude_dirs`.
     EntryExcludeDir,
     /// Excluded because it belongs to a peer entry's subtree or output file.
@@ -40,6 +42,7 @@ impl fmt::Display for ExcludeReason {
             Self::DenyDir => f.write_str("denied directory"),
             Self::Tsconfig => f.write_str("tsconfig include/exclude"),
             Self::UserExclude => f.write_str("firkin.toml exclude"),
+            Self::ConventionInternal => f.write_str("internal/ or _-prefixed path"),
             Self::EntryExcludeDir => f.write_str("entry exclude_dirs"),
             Self::PeerBoundary => f.write_str("peer entry boundary"),
             Self::SelfOutput => f.write_str("entry output file"),
@@ -93,6 +96,8 @@ pub struct FileExports {
     pub abs_path: Utf8PathBuf,
     /// Exported symbols sorted deterministically.
     pub exports: Vec<ExportItem>,
+    /// Exports this file declares but left out because they are tagged `@internal`.
+    pub internal_omitted: usize,
 }
 
 /// Planned barrel generation output for a single entry (pure computation, no disk writes).
@@ -106,6 +111,8 @@ pub struct EntryPlan {
     pub content: String,
     /// Number of exported symbols in the generated barrel.
     pub export_count: usize,
+    /// Counts of exports left out of the barrel keyed by reason.
+    pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Relative paths of files included in this entry.
     pub matched_files: Vec<Utf8PathBuf>,
     /// Counts of excluded files keyed by exclusion reason.
@@ -135,8 +142,10 @@ pub struct ProjectSettings {
     pub cycles: Provenanced<CyclePolicy>,
     /// Whether generated files include the header comment.
     pub header: Provenanced<bool>,
-    /// User exclude glob patterns (project-relative).
+    /// Exclude glob patterns (project-relative); the built-in default is [`DEFAULT_EXCLUDE`](super::DEFAULT_EXCLUDE).
     pub exclude: Provenanced<Vec<String>>,
+    /// Export names left out of every barrel in the project.
+    pub omit: Provenanced<Vec<String>>,
     /// Resolved entries (including skipped entries for peer boundaries).
     pub entries: Provenanced<Vec<ResolvedEntry>>,
 }
@@ -167,6 +176,8 @@ pub struct EntryGenerateResult {
     pub changed: bool,
     /// Number of exported symbols.
     pub export_count: usize,
+    /// Counts of exports left out of the barrel keyed by reason.
+    pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Excluded file counts by reason.
     pub excluded_counts: BTreeMap<ExcludeReason, usize>,
     /// Diagnostics emitted for this entry.

@@ -7,8 +7,8 @@ use michi::{AgentResponse, OutputFormat as MichiFormat, Section};
 
 use super::wire::{WireDiagnostic, WireExplainReport, WireExplainWorkspaceReport, to_pretty_json};
 use super::{
-    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, push_line, render_text_diagnostics,
-    render_text_truncation_hint,
+    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, count_breakdown, push_line,
+    render_text_diagnostics, render_text_truncation_hint,
 };
 use crate::error::Result;
 use crate::file_io::rel_display;
@@ -66,15 +66,11 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
                     entry_window.limit_guidance(),
                 );
             }
+            if !report.omitted_exports.is_empty() {
+                resp = resp.section(Section::kv("omittedExports", count_kv(&report.omitted_exports)));
+            }
             if !report.excluded_files.is_empty() {
-                let excluded_kv: Vec<KvItem> = report
-                    .excluded_files
-                    .iter()
-                    .map(|(reason, count)| {
-                        KvItem::new(reason.clone(), KvValue::Int(i64::try_from(*count).unwrap_or(i64::MAX)))
-                    })
-                    .collect();
-                resp = resp.section(Section::kv("excluded", excluded_kv));
+                resp = resp.section(Section::kv("excluded", count_kv(&report.excluded_files)));
             }
             if let Some(fq) = &report.file_query {
                 let mut kv = vec![
@@ -192,6 +188,14 @@ pub fn render_explain_workspace(
     }
 }
 
+/// One `reason: count` item per entry, in key order.
+fn count_kv(counts: &std::collections::BTreeMap<String, usize>) -> Vec<KvItem> {
+    counts
+        .iter()
+        .map(|(reason, count)| KvItem::new(reason.clone(), KvValue::Int(i64::try_from(*count).unwrap_or(i64::MAX))))
+        .collect()
+}
+
 fn render_explain_text(report: &ExplainReport, limit: usize) -> String {
     let mut out = String::new();
     if let Some(fq) = &report.file_query {
@@ -245,13 +249,24 @@ fn render_explain_text(report: &ExplainReport, limit: usize) -> String {
         .collect();
     push_line(&mut out, &format!("entries: {} ({})", entry_desc.join(", "), report.entries_source));
     let total_excluded: usize = report.excluded_files.values().sum();
-    let reasons: Vec<String> = report.excluded_files.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    if reasons.is_empty() {
+    if total_excluded == 0 {
         push_line(&mut out, &format!("files: {} matched, 0 excluded", report.matched_files));
     } else {
         push_line(
             &mut out,
-            &format!("files: {} matched, {} excluded ({})", report.matched_files, total_excluded, reasons.join(", ")),
+            &format!(
+                "files: {} matched, {} excluded ({})",
+                report.matched_files,
+                total_excluded,
+                count_breakdown(&report.excluded_files)
+            ),
+        );
+    }
+    let total_omitted: usize = report.omitted_exports.values().sum();
+    if total_omitted > 0 {
+        push_line(
+            &mut out,
+            &format!("exports: {total_omitted} left out ({})", count_breakdown(&report.omitted_exports)),
         );
     }
     out

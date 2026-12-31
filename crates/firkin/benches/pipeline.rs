@@ -98,6 +98,7 @@ fn bench_scanner(c: &mut Criterion) {
                 entry: &small_entry,
                 user_exclude_globs: &user_excludes,
                 tsconfig_filter: Some(&small_filter),
+                exclude_reason: firkin::types::ExcludeReason::UserExclude,
             };
             black_box(scan_entry(&req).unwrap())
         });
@@ -123,6 +124,7 @@ fn bench_scanner(c: &mut Criterion) {
                 entry: &large_entry,
                 user_exclude_globs: &user_excludes,
                 tsconfig_filter: Some(&large_filter),
+                exclude_reason: firkin::types::ExcludeReason::UserExclude,
             };
             black_box(scan_entry(&req).unwrap())
         });
@@ -137,17 +139,20 @@ fn bench_generator(c: &mut Criterion) {
                 .map(|j| ExportItem {
                     name: format!("Sym_{i}_{j}"),
                     kind: if j % 2 == 0 { ExportKind::Value } else { ExportKind::Type },
+                    origin: None,
                 })
                 .collect();
             // Add cross-file duplicates and Type->Value upgrades to exercise the dedup hot path.
             exports.push(ExportItem {
                 name: format!("Shared_{}", i % 8),
                 kind: if i < 20 { ExportKind::Type } else { ExportKind::Value },
+                origin: None,
             });
             FileExports {
                 abs_path: Utf8PathBuf::from(format!("/proj/src/{rel}")),
                 rel_path: RelativePath::new(rel),
                 exports,
+                internal_omitted: 0,
             }
         })
         .collect();
@@ -155,17 +160,22 @@ fn bench_generator(c: &mut Criterion) {
     for group in 0..10 {
         let rel = format!("mod_{group:02}/index.ts");
         let exports = (0..3)
-            .map(|k| ExportItem { name: format!("Sym_{}_{k}", group + k * 10), kind: ExportKind::Value })
+            .map(|k| ExportItem { name: format!("Sym_{}_{k}", group + k * 10), kind: ExportKind::Value, origin: None })
             .collect();
         files.push(FileExports {
             abs_path: Utf8PathBuf::from(format!("/proj/src/{rel}")),
             rel_path: RelativePath::new(rel),
             exports,
+            internal_omitted: 0,
         });
     }
 
-    let opts =
-        GenerateOptions { type_format: TypeFormat::Declaration, extension: ResolvedExtension::None, header: true };
+    let opts = GenerateOptions {
+        type_format: TypeFormat::Declaration,
+        extension: ResolvedExtension::None,
+        header: true,
+        omit: &[],
+    };
     c.bench_function("generator_dedup_hot", |b| {
         b.iter(|| black_box(generate_barrel(black_box(&files), &opts)));
     });

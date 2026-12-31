@@ -6,9 +6,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::memo::RunMemo;
-use super::parse::RecordedImport;
+use super::parse::{BindingMap, RecordedImport};
 use crate::file_io::{ContentHash, FileStamp};
-use crate::types::{Diagnostic, ExportKind};
+use crate::types::Diagnostic;
 
 /// What a file's `export *` declarations produced, in the order the walk met them.
 #[derive(Debug)]
@@ -29,7 +29,9 @@ pub(super) struct StarNode {
     pub(super) pass: u64,
     pub(super) stamp: FileStamp,
     pub(super) hash: ContentHash,
-    pub(super) exports: FxHashMap<String, ExportKind>,
+    pub(super) exports: BindingMap,
+    /// `@internal` exports this file's own declarations dropped.
+    pub(super) internal_omitted: usize,
     /// This file's own imports and re-exports; targets hold theirs.
     pub(super) imports: Vec<RecordedImport>,
     /// Directories whose listing decided where this file's `export *` specifiers resolved, sorted by path.

@@ -13,6 +13,7 @@ fn node(name: &str, items: Vec<StarItem>) -> StarNode {
         stamp: FileStamp { mtime: None, len: 0 },
         hash: ContentHash::of(b""),
         exports: FxHashMap::default(),
+        internal_omitted: 0,
         imports: Vec::new(),
         dir_deps: Vec::new(),
         items,
