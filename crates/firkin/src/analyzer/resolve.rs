@@ -126,16 +126,29 @@ pub(super) fn relative_target_path(from_file: &Utf8Path, specifier: &str) -> Opt
     from_file.parent().map(|dir| normalize_path(&dir.join(cleaned_spec)))
 }
 
-/// Resolves a relative `specifier` to a peer barrel planned in this run, which may not exist on disk yet.
+/// Resolves `specifier` to a peer barrel planned in this run, which may not exist on disk yet: a relative specifier
+/// by the paths it could name, and any other by the tsconfig `paths` or `baseUrl` substitutions `resolver` applies.
 pub(super) fn resolve_planned_peer(
     from_file: &Utf8Path,
     specifier: &str,
+    resolver: Option<&Resolver>,
     peer_plans: &[(Utf8PathBuf, String)],
 ) -> Option<Utf8PathBuf> {
-    if peer_plans.is_empty() || !is_relative_specifier(specifier) {
+    if peer_plans.is_empty() {
         return None;
     }
-    relative_candidate_paths(from_file, specifier)
+    let candidates = if is_relative_specifier(specifier) {
+        relative_candidate_paths(from_file, specifier)
+    } else {
+        let tsconfig = resolver.and_then(|resolver| resolver.find_tsconfig(from_file.as_std_path()).ok().flatten())?;
+        tsconfig
+            .resolve_path_alias_or_base_url(specifier)
+            .into_iter()
+            .filter_map(|path| Utf8PathBuf::from_path_buf(path).ok())
+            .flat_map(|base| candidate_paths(&normalize_lexical(&base)))
+            .collect()
+    };
+    candidates
         .iter()
         .map(|candidate| normalize_path(candidate))
         .find(|candidate| peer_plans.iter().any(|(peer, _)| peer == candidate))
@@ -155,7 +168,13 @@ fn relative_candidate_paths(from_file: &Utf8Path, specifier: &str) -> Vec<Utf8Pa
         return Vec::new();
     };
     let cleaned = strip_query_fragment(specifier);
-    let base = normalize_lexical(&parent.join(cleaned));
+    candidate_paths(&normalize_lexical(&parent.join(cleaned)))
+}
+
+/// The files a module path without its resolution may name: TypeScript sources for a `.js`-style extension, the path
+/// with each source extension, and its `index` files.
+fn candidate_paths(base: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let base = base.to_path_buf();
     let base_str = base.as_str();
 
     let mut candidates = Vec::new();

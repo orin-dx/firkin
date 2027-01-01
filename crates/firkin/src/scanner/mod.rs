@@ -83,7 +83,8 @@ pub struct ScanResult {
     pub file_decisions: Vec<FileDecision>,
     /// Deterministically sorted diagnostics emitted during scanning.
     pub diagnostics: Vec<Diagnostic>,
-    /// Directories whose listings the walk read, the source directory first, then sorted.
+    /// Directories whose listings the walk read, including pruned nested projects and directory modules whose
+    /// contents decided the pruning; the source directory first, then sorted.
     pub directories: Vec<Utf8PathBuf>,
 }
 
@@ -328,6 +329,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
 
     let (dir_counts, dir_diagnostics, boundary_files) = {
         let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+        result.directories.append(&mut guard.probed_dirs);
         (
             std::mem::take(&mut guard.excluded_counts),
             std::mem::take(&mut guard.diagnostics),

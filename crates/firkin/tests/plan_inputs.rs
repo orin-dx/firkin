@@ -75,6 +75,55 @@ fn entry_inputs_list_every_path_the_plan_read() {
     );
 }
 
+/// A pruned directory whose contents decided the pruning is an input, so removing a nested project's marker or adding
+/// a directory module's `index.tsx` is a change inside an input directory.
+#[test]
+fn nested_projects_and_directory_modules_are_input_directories() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "firkin.toml", "header = false\n\n[entry.index]\ndepth = \"directory-modules\"\n");
+    write(&root, "src/a.ts", "export const a = 1;\n");
+    write(&root, "src/pkg/package.json", "{}\n");
+    write(&root, "src/pkg/tsconfig.json", "{}\n");
+    write(&root, "src/pkg/p.ts", "export const p = 1;\n");
+    write(&root, "src/button/index.ts", "export const Button = 1;\n");
+
+    let before = plan(&root, &CliOverrides::default());
+    let inputs: Vec<&str> =
+        before.entries[0].inputs.iter().map(|path| path.strip_prefix(&root).unwrap().as_str()).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            "firkin.toml",
+            "package.json",
+            "src",
+            "src/a.ts",
+            "src/button",
+            "src/button/index.ts",
+            "src/pkg",
+            "tsconfig.json",
+        ]
+    );
+
+    std::fs::remove_file(root.join("src/pkg/package.json")).unwrap();
+    assert_eq!(plan(&root, &CliOverrides::default()).entries[0].export_names, vec!["Button", "a", "p"]);
+}
+
+/// A peer barrel named through a tsconfig `paths` alias is taken from its plan before its file exists.
+#[test]
+fn a_peer_barrel_named_through_a_paths_alias_converges_in_one_generate() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }"#);
+    write(&root, "src/a/via-b.ts", "export * from \"@/b\";\n");
+    write(&root, "src/a/x.ts", "export const x = 1;\n");
+    write(&root, "src/b/y.ts", "export const y = 2;\n");
+    let overrides = entries(&[("a", "src/a/index.ts"), ("b", "src/b/index.ts")]);
+
+    let planned = plan(&root, &overrides);
+    assert_eq!(planned.entries[0].content, "export { y } from \"./via-b\";\nexport { x } from \"./x\";\n");
+    assert_eq!(generate_then_verify(&root, &overrides), vec![("a".to_owned(), true), ("b".to_owned(), true)]);
+}
+
 /// `verify` takes the expected names from the plan, not from parsing the planned text.
 #[test]
 fn verify_compares_the_planned_export_names() {

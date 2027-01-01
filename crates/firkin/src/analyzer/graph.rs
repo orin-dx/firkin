@@ -354,8 +354,8 @@ impl<'w, 'e> StarWalk<'w, 'e> {
         {
             Some(normalize_resolved(&utf8, &self.env.norm_files))
         } else if is_relative_specifier(specifier) {
-            let found = resolve_relative_fallback(&frame.path, specifier)
-                .or_else(|| resolve_planned_peer(&frame.path, specifier, self.env.ctx.peer_plans));
+            let found =
+                resolve_relative_fallback(&frame.path, specifier).or_else(|| self.planned_peer(&frame.path, specifier));
             if found.is_none()
                 && let Some(named) = relative_target_path(&frame.path, specifier)
             {
@@ -363,8 +363,13 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             }
             found
         } else {
-            None
+            self.planned_peer(&frame.path, specifier)
         }
+    }
+
+    /// A peer barrel planned in this run that `specifier` names from `from`, when the file is not on disk yet.
+    fn planned_peer(&self, from: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
+        resolve_planned_peer(from, specifier, self.env.ctx.resolver, self.env.ctx.peer_plans)
     }
 
     /// Takes a finished file off the path and publishes its result when no path-dependent cut shaped it.
@@ -392,11 +397,15 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             ) {
                 StarResolution::Resolved(target) => target,
                 StarResolution::ExternalPackage | StarResolution::UnresolvedBare => {
-                    self.push_unresolved_bare_diag(from, specifier);
-                    return Step::Done;
+                    if let Some(peer) = self.planned_peer(&from.path, specifier) {
+                        peer
+                    } else {
+                        self.push_unresolved_bare_diag(from, specifier);
+                        return Step::Done;
+                    }
                 }
                 StarResolution::MissingTarget { tried } => {
-                    if let Some(peer) = resolve_planned_peer(&from.path, specifier, self.env.ctx.peer_plans) {
+                    if let Some(peer) = self.planned_peer(&from.path, specifier) {
                         peer
                     } else {
                         if let Some(tried) = &tried {

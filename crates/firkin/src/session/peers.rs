@@ -31,7 +31,7 @@ impl Session {
         }
 
         let mut unsettled: Vec<String> = Vec::new();
-        for _ in 0..=entries.len() {
+        for _ in 0..entries.len() {
             unsettled.clear();
             for index in dependency_order(&planned, &outputs) {
                 let peer_plans: Vec<(Utf8PathBuf, String)> = outputs
@@ -53,7 +53,7 @@ impl Session {
         }
 
         add_peer_inputs(&mut planned, &outputs);
-        let warning = (!unsettled.is_empty()).then(|| unsettled_diagnostic(unsettled, entries.len() + 1));
+        let warning = (!unsettled.is_empty()).then(|| unsettled_diagnostic(unsettled, entries.len()));
         Ok((planned, warning))
     }
 }
