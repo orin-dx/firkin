@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_016ep12Qn7rae48LyffmNev5",
+  "agent_id": "a0c162136340571c3",
+  "task_description": "Release 0.1.0 readiness",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 92001,
+    "cache_read_tokens": 3922854,
+    "output_tokens": 17661,
+    "api_call_count": 48
+  },
+  "started_at": "2026-12-31T16:41:14.603134-08:00",
+  "completed_at": "2026-12-31T16:50:00.395393-08:00"
+}

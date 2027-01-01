@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7BPTKARR6N9R1ZEBRM9R94",
+  "strategy": "manual-commit",
+  "branch": "feat/m9-1-facts",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/config-honesty.md",
+    "README.md",
+    "crates/firkin/src/config/entry_refs.rs",
+    "docs/guide.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 1137,
+    "cache_read_tokens": 329896,
+    "output_tokens": 82,
+    "api_call_count": 1,
+    "subagent_tokens": {
+      "input_tokens": 48,
+      "cache_creation_tokens": 37826,
+      "cache_read_tokens": 3095856,
+      "output_tokens": 17785,
+      "api_call_count": 23
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1370,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1367,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "87d51949cc022434ed1f843eaf13bcddc39d3c07"
+  ]
+}

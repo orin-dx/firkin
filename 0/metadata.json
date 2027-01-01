@@ -1,0 +1,160 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7BPTKARR6N9R1ZEBRM9R94",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T00:52:14.926027Z",
+  "branch": "feat/m9-1-facts",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    ".changeset/config-honesty.md",
+    "README.md",
+    "crates/firkin/src/config/entry_refs.rs",
+    "docs/guide.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "f5d656199236",
+  "previous_checkpoint_id": "01MB7BHETSYT397PXSYE94XTGH",
+  "checkpoint_transcript_start": 22089,
+  "transcript_lines_at_start": 22089,
+  "compact_transcript_start": 1489,
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 1137,
+    "cache_read_tokens": 329896,
+    "output_tokens": 82,
+    "api_call_count": 1,
+    "subagent_tokens": {
+      "input_tokens": 48,
+      "cache_creation_tokens": 37826,
+      "cache_read_tokens": 3095856,
+      "output_tokens": 17785,
+      "api_call_count": 23
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 2122,
+    "cache_creation_tokens": 4687767,
+    "cache_read_tokens": 231829431,
+    "output_tokens": 536880,
+    "api_call_count": 1046,
+    "subagent_tokens": {
+      "input_tokens": 6234,
+      "cache_creation_tokens": 14550463,
+      "cache_read_tokens": 454865527,
+      "output_tokens": 1821085,
+      "api_call_count": 3087
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1370,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1367,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 161
+  },
+  "summary": {
+    "intent": "Coordinate parallel agent lanes for the firkin project (release 0.1.0 readiness, M9.1, M9.2 prep, mutation gaps) and make config-honesty related doc and code changes.",
+    "outcome": "Only interim progress: the release-readiness agent stopped while waiting on its own background work and none of the four lanes had reported. Files touched were a changeset, README, guide docs, and config/entry_refs.rs.",
+    "learnings": {
+      "repo": [
+        "Project uses changesets (.changeset/*.md) for release notes, including a config-honesty changeset.",
+        "Agent lanes run in isolated git worktrees under .claude/worktrees/agent-<id> on branches named worktree-agent-<id>.",
+        "Config entry reference handling lives in crates/firkin/src/config/entry_refs.rs within a Rust workspace (crates/firkin)."
+      ],
+      "code": [],
+      "workflow": [
+        "A subagent can complete with status 'completed' while still waiting on its own background work; its result is interim and it re-notifies under the same task-id when done.",
+        "Don't report lane results as done until each agent delivers its final report via SubagentHandback."
+      ]
+    },
+    "friction": [
+      "The release-readiness agent returned no usable result because it was blocked on its own background work (48 tool uses, ~527s).",
+      "All four parallel lanes were still unreported, so nothing could be verified."
+    ],
+    "open_items": [
+      "Await final reports from the release 0.1.0 readiness, M9.1, M9.2 prep, and mutation gaps lanes.",
+      "Verify the config-honesty changes (changeset, README, docs/guide.md, entry_refs.rs) once lane results come in.",
+      "Complete the 0.1.0 release once readiness is confirmed."
+    ]
+  }
+}
