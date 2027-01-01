@@ -14,6 +14,10 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Test only: exports `panicForTest` and `panicForTestAsync`, which panic on purpose. Never in a published addon.
+panic-trigger = []
+
 [dependencies]
 camino.workspace = true
 firkin = { package = "orin-firkin", path = "../firkin", version = "0.1.0", default-features = false }
