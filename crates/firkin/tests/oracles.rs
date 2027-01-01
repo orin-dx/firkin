@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1167,4 +1169,56 @@ fn export_intent_defaults_publish_only_the_declared_api_and_compile() {
         "export function hash(): number { return 1; }\n"
     );
     assert_tsc_no_emit(&root);
+}
+
+/// Runs tsc where it must fail and returns its stdout, which carries the diagnostics.
+fn run_tsc_failing(tsc: &Path, project_dir: &Utf8Path, args: &[&str]) -> String {
+    let output =
+        Command::new(tsc).args(args).current_dir(project_dir.as_std_path()).stdin(Stdio::null()).output().unwrap();
+    assert!(!output.status.success(), "tsc {args:?} passed in {project_dir}, expected it to fail");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+const ISOLATED_BARREL_CHECK: [&str; 4] = ["--noEmit", "--isolatedModules", "-p", "tsconfig.isolated.json"];
+
+#[test]
+fn type_reexport_identity_golden_passes_tsc_under_isolated_modules() {
+    let Some(tsc) = find_tsc() else {
+        return;
+    };
+    let (_dir, root) = common::copy_fixture("type-reexport-identity");
+    let golden = std::fs::read_to_string(root.join("expected/index.ts")).unwrap();
+
+    // The fixture's own sources type-check; only the barrel is held to `isolatedModules`, because `facade.ts`
+    // re-exports a type without `type`, which is legal in a project that does not set it.
+    write(&root, "src/index.ts", &golden);
+    let _project = run_tsc(&tsc, &root, &["--noEmit", "-p", "tsconfig.json"]);
+    let _isolated = run_tsc(&tsc, &root, &ISOLATED_BARREL_CHECK);
+
+    // Taking `Shape` from the re-exporting file, as a first-file-wins barrel does, pulls `facade.ts` into the program.
+    // Even `export type` from there fails, so the barrel must name the declaring file.
+    for naive in ["export { Shape } from \"./facade\";\n", "export type { Shape } from \"./facade\";\n"] {
+        write(&root, "src/index.ts", naive);
+        let mut errors: Vec<String> =
+            run_tsc_failing(&tsc, &root, &ISOLATED_BARREL_CHECK).lines().map(str::to_owned).collect();
+        let mut expected = vec![
+            "src/facade.ts(3,10): error TS1205: Re-exporting a type when 'isolatedModules' is enabled requires using \
+             'export type'."
+                .to_owned(),
+        ];
+        if naive.starts_with("export {") {
+            expected.push(
+                "src/index.ts(1,10): error TS1205: Re-exporting a type when 'isolatedModules' is enabled requires \
+                 using 'export type'."
+                    .to_owned(),
+            );
+        }
+        errors.sort();
+        assert_eq!(errors, expected, "barrel: {naive}");
+    }
+
+    // tsc cannot arbitrate the ambiguous star: after the `@ts-expect-error` in `hub.ts` it resolves `color` to the first
+    // star, so re-exporting it from `hub` type-checks. Leaving it out is asserted by the pipeline test instead.
+    write(&root, "src/index.ts", "export { color } from \"./hub\";\n");
+    let _ambiguous = run_tsc(&tsc, &root, &ISOLATED_BARREL_CHECK);
 }
