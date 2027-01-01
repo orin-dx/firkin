@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_0156Ah6fJuV7FVCuDvqTxvdP",
+  "agent_id": "a866ede0df6c2afc4",
+  "task_description": "Fix type re-export emitted as value",
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 134702,
+    "cache_read_tokens": 4679001,
+    "output_tokens": 36914,
+    "api_call_count": 45
+  },
+  "started_at": "2026-12-31T17:18:03.890023-08:00",
+  "completed_at": "2026-12-31T17:36:53.785916-08:00"
+}
