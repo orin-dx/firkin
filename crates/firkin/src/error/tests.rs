@@ -74,6 +74,12 @@ fn every_error_variant_has_code_help_and_exit_classification() {
             false,
         ),
         (
+            FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("tsconfig.json"), limit: 64 },
+            "firkin::tsconfig::extends_depth",
+            false,
+        ),
+        (FirkinError::PlanningThreads { source: thread_pool_build_error() }, "firkin::threads", false),
+        (
             FirkinError::PackageJsonParse { path: Utf8PathBuf::from("package.json"), reason: "bad".to_owned() },
             "firkin::package_json::parse",
             false,
@@ -113,8 +119,30 @@ fn every_error_variant_has_code_help_and_exit_classification() {
         assert!(!err.help_text().is_empty(), "missing help_text for {expected_code}");
     }
 
+    let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/p/tsconfig.json"), limit: 64 };
+    assert_eq!(too_deep.to_string(), "tsconfig `extends` chain from /p/tsconfig.json is deeper than 64 configs");
+    assert_eq!(too_deep.help_text(), "shorten the `extends` chain; real chains are a handful of configs deep");
+
     let non_barrel = FirkinError::NonBarrelTarget { path: Utf8PathBuf::from("src/index.ts") };
     assert_eq!(non_barrel.to_string(), "refusing to overwrite non-barrel file src/index.ts");
+}
+
+/// A real build failure: the second global pool initialization is always refused.
+fn thread_pool_build_error() -> rayon::ThreadPoolBuildError {
+    let first = rayon::ThreadPoolBuilder::new().build_global();
+    match first {
+        Err(err) => err,
+        Ok(()) => rayon::ThreadPoolBuilder::new().build_global().unwrap_err(),
+    }
+}
+
+#[test]
+fn planning_threads_error_names_the_build_failure() {
+    let source = thread_pool_build_error();
+    let detail = source.to_string();
+    let err = FirkinError::PlanningThreads { source };
+    assert_eq!(err.to_string(), format!("failed to start the planning thread pool: {detail}"));
+    assert_eq!(std::error::Error::source(&err).map(ToString::to_string), Some(detail));
 }
 
 #[test]

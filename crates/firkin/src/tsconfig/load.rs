@@ -8,6 +8,7 @@ use oxc_resolver::{ResolveOptions, Resolver, TsConfig, TsconfigDiscovery, Tsconf
 use rustc_hash::FxHashSet;
 
 use super::LoadedTsconfig;
+use super::extends_depth::check_extends_depth;
 use super::file_set::{
     SymlinkRemap, absolutize_path, compile_exclude_matchers, compile_include_globs, compute_symlink_remap,
     detect_case_insensitive, remap_canonical_to_logical, resolve_tsconfig_path,
@@ -77,6 +78,11 @@ pub fn find_nearest_tsconfig(start_dir: &Utf8Path) -> Option<Utf8PathBuf> {
 ///
 /// Returns the resolved [`LoadedTsconfig`] alongside the shared [`Resolver`] bound to that config.
 ///
+/// # Errors
+///
+/// [`FirkinError::TsconfigExtendsDepth`] when an `extends` chain holds more than 64 configs, checked before the chain
+/// is loaded; [`FirkinError::TsconfigLoad`] when the config cannot be read or resolved.
+///
 /// # Examples
 /// ```no_run
 /// # use camino::Utf8Path;
@@ -86,6 +92,7 @@ pub fn find_nearest_tsconfig(start_dir: &Utf8Path) -> Option<Utf8PathBuf> {
 /// ```
 pub fn load_tsconfig(path: &Utf8Path) -> Result<(LoadedTsconfig, Arc<Resolver>)> {
     let abs_path = absolutize_path(path)?;
+    check_extends_depth(&abs_path)?;
     let resolver = Arc::new(build_resolver(Some(&abs_path)));
     let tsconfig = resolver
         .resolve_tsconfig(abs_path.as_std_path())

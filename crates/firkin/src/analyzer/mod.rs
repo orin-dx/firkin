@@ -17,12 +17,15 @@ use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, ExportOrigin
 mod cache;
 mod facts;
 mod graph;
+mod memo;
+mod node;
 mod parse;
 mod resolve;
 
 pub use self::cache::ParseCache;
 use self::facts::{declared_export, export_declaration_spans};
 use self::graph::{analyze_one_file, emit_star_cycle_diagnostics};
+use self::memo::RunMemo;
 use self::parse::{OriginRef, local_origin, parse_module, record_export_entry, sorted_export_items};
 use self::resolve::{normalize_path, source_type_for_path};
 
@@ -81,12 +84,14 @@ struct SharedEnv<'a> {
     norm_root: Utf8PathBuf,
     norm_own_barrel: Option<Utf8PathBuf>,
     norm_barrels: FxHashSet<Utf8PathBuf>,
+    memo: RunMemo,
 }
 
 /// Per-file parallel worker outcome before deterministic aggregation.
 struct PerFileOutcome {
     norm_path: Utf8PathBuf,
     file_exports: FileExports,
+    /// The diagnostics of this file's walk that no other file's outcome in the pass carries.
     diagnostics: Vec<Diagnostic>,
     star_cycles: Vec<Vec<Utf8PathBuf>>,
 }
@@ -119,7 +124,13 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     if let Some(own) = &norm_own_barrel {
         norm_barrels.insert(own.clone());
     }
-    let env = SharedEnv { ctx, norm_root: normalize_path(ctx.project_root), norm_own_barrel, norm_barrels };
+    let env = SharedEnv {
+        ctx,
+        norm_root: normalize_path(ctx.project_root),
+        norm_own_barrel,
+        norm_barrels,
+        memo: RunMemo::default(),
+    };
 
     let mut per_file: Vec<PerFileOutcome> = files
         .par_iter()
