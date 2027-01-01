@@ -5,6 +5,7 @@ use globset::GlobSet;
 
 use crate::types::Diagnostic;
 
+mod extends_depth;
 mod file_set;
 mod inherit;
 mod load;

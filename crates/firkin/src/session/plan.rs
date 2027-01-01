@@ -7,6 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use rayon::prelude::*;
 
 use super::Session;
+use super::threads::on_planning_threads;
 use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
@@ -187,6 +188,8 @@ fn collect_project_diagnostics(
 
 impl Session {
     /// Computes a pure, side-effect-free [`ProjectPlan`] for a single project directory.
+    ///
+    /// Runs on the planning thread pool, whose threads have a stack deep enough for pathologically nested sources.
     pub fn plan_project(
         &self,
         project_root: &Utf8Path,
@@ -194,10 +197,12 @@ impl Session {
         explicit_config: Option<&Utf8Path>,
         overrides: &ProjectOverrides,
     ) -> Result<ProjectPlan> {
-        self.plan_project_scoped(project_root, workspace_defaults, explicit_config, overrides, SkipScope::Project)
+        on_planning_threads(|| {
+            self.plan_project_scoped(project_root, workspace_defaults, explicit_config, overrides, SkipScope::Project)
+        })?
     }
 
-    /// [`Self::plan_project`] with the scope in which override `skip` names are checked.
+    /// [`Self::plan_project`] on the calling thread, with the scope in which override `skip` names are checked.
     fn plan_project_scoped(
         &self,
         project_root: &Utf8Path,
@@ -391,10 +396,12 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<Vec<ProjectPlan>> {
-        let mut plans = projects
-            .par_iter()
-            .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
-            .collect::<Result<Vec<_>>>()?;
+        let mut plans = on_planning_threads(|| {
+            projects
+                .par_iter()
+                .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                .collect::<Result<Vec<_>>>()
+        })??;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
         check_skip_union(overrides, &plans)?;
         check_output_collisions(&plans)?;
@@ -439,8 +446,10 @@ impl Session {
         }
         // Without override `skip` names there is nothing to check across projects; a member that failed above is
         // planned again here so its own error is returned.
-        self.plan_project_scoped(member, workspace_defaults, None, overrides, SkipScope::Workspace)
-            .map(|plan| MemberPlan::Planned(Box::new(plan)))
+        on_planning_threads(|| {
+            self.plan_project_scoped(member, workspace_defaults, None, overrides, SkipScope::Workspace)
+        })?
+        .map(|plan| MemberPlan::Planned(Box::new(plan)))
     }
 
     /// Plans every project in parallel with workspace scope, isolating per-project failures as diagnostics.
@@ -450,12 +459,14 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<WorkspacePlanResult> {
-        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = projects
-            .par_iter()
-            .map(|root| {
-                (root, self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
-            })
-            .collect();
+        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = on_planning_threads(|| {
+            projects
+                .par_iter()
+                .map(|root| {
+                    (root, self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                })
+                .collect()
+        })?;
 
         let mut plans = Vec::with_capacity(results.len());
         let mut diagnostics = Vec::new();

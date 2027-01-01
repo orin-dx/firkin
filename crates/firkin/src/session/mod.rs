@@ -14,6 +14,7 @@ pub use crate::scanner::explain_file_decision;
 mod plan;
 mod run;
 mod target;
+mod threads;
 mod tsconfig_cache;
 
 #[cfg(feature = "cli")]

@@ -174,6 +174,26 @@ fn resolve_direct_bases(resolver: &Resolver, tsconfig: &TsConfig) -> Vec<Arc<TsC
 }
 
 fn resolve_package_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -> Option<PathBuf> {
+    let candidates = package_extends_candidates(dir, spec);
+    let canon_candidates: Vec<Utf8PathBuf> = candidates.iter().map(|c| canonicalize_best_effort(c)).collect();
+    for ext in extended {
+        if let Some(ext_utf8) = Utf8Path::from_path(ext) {
+            let ext_norm = normalize_lexical(ext_utf8);
+            if candidates.iter().any(|candidate| candidate == &ext_norm) {
+                return Some(ext.clone());
+            }
+            let ext_canon = canonicalize_best_effort(ext_utf8);
+            if canon_candidates.iter().any(|candidate| candidate == &ext_canon) {
+                return Some(ext.clone());
+            }
+        }
+    }
+    candidates.into_iter().next().map(Utf8PathBuf::into_std_path_buf)
+}
+
+/// Paths a package-style `extends` specifier may name, most likely first: the specifier as written, then with
+/// `.json`, then as a directory holding `tsconfig.json`.
+pub(super) fn package_extends_candidates(dir: &Path, spec: &str) -> Vec<Utf8PathBuf> {
     let options = ResolveOptions {
         extensions: vec![".json".to_owned()],
         main_files: vec!["tsconfig".to_owned()],
@@ -197,30 +217,23 @@ fn resolve_package_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -
             }
         }
     }
-    let canon_candidates: Vec<Utf8PathBuf> = candidates.iter().map(|c| canonicalize_best_effort(c)).collect();
-    for ext in extended {
-        if let Some(ext_utf8) = Utf8Path::from_path(ext) {
-            let ext_norm = normalize_lexical(ext_utf8);
-            if candidates.iter().any(|candidate| candidate == &ext_norm) {
-                return Some(ext.clone());
-            }
-            let ext_canon = canonicalize_best_effort(ext_utf8);
-            if canon_candidates.iter().any(|candidate| candidate == &ext_canon) {
-                return Some(ext.clone());
-            }
-        }
-    }
-    candidates.into_iter().next().map(Utf8PathBuf::into_std_path_buf)
+    candidates
 }
 
-fn find_relative_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -> Option<PathBuf> {
-    let utf8_dir = Utf8Path::from_path(dir)?;
-    let base = normalize_lexical(&utf8_dir.join(spec));
+/// Paths a relative `extends` specifier may name, in the order they are tried.
+pub(super) fn relative_extends_candidates(dir: &Utf8Path, spec: &str) -> Vec<Utf8PathBuf> {
+    let base = normalize_lexical(&dir.join(spec));
     let mut candidates = vec![base.clone()];
     if !base.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
         candidates.push(Utf8PathBuf::from(format!("{base}.json")));
     }
     candidates.push(base.join("tsconfig.json"));
+    candidates
+}
+
+fn find_relative_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -> Option<PathBuf> {
+    let utf8_dir = Utf8Path::from_path(dir)?;
+    let candidates = relative_extends_candidates(utf8_dir, spec);
     let canon_candidates: Vec<Utf8PathBuf> = candidates.iter().map(|c| canonicalize_best_effort(c)).collect();
 
     for ext in extended {
@@ -239,17 +252,23 @@ fn find_relative_extends_match(dir: &Path, spec: &str, extended: &[PathBuf]) -> 
     None
 }
 
-fn parse_extra_fields_from_file(path: &Utf8Path) -> std::result::Result<ExtraFields, String> {
+/// Reads a JSONC config file into a JSON value; `None` for a file that is empty after comments are stripped.
+pub(super) fn read_jsonc_value(path: &Utf8Path) -> std::result::Result<Option<Value>, String> {
     let raw = fs::read_to_string(path.as_std_path()).map_err(|err| err.to_string())?;
     let without_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
     let mut stripped = String::with_capacity(without_bom.len().max(32) + 1);
     StripComments::new(without_bom.as_bytes()).read_to_string(&mut stripped).map_err(|err| err.to_string())?;
 
     if stripped.trim().is_empty() {
-        return Ok(ExtraFields::default());
+        return Ok(None);
     }
+    serde_json::from_str(&stripped).map(Some).map_err(|err| err.to_string())
+}
 
-    let value: Value = serde_json::from_str(&stripped).map_err(|err| err.to_string())?;
+fn parse_extra_fields_from_file(path: &Utf8Path) -> std::result::Result<ExtraFields, String> {
+    let Some(value) = read_jsonc_value(path)? else {
+        return Ok(ExtraFields::default());
+    };
     let compiler_options = value.get("compilerOptions").and_then(Value::as_object);
     let declaring_dir = path.parent().unwrap_or(Utf8Path::new("."));
 

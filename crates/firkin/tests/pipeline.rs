@@ -390,3 +390,69 @@ fn workspace_planning_checks_override_skip_against_all_projects_and_file_skip_pe
         format!("unknown entry `icons` in `skip` ({core_toml}); entries are: index")
     );
 }
+
+fn no_header() -> CliOverrides {
+    CliOverrides { header: Some(false), ..CliOverrides::default() }
+}
+
+/// Nesting the planning threads' stack must survive and a default 2 MiB thread does not: an unoptimized OXC parser
+/// spends about 4.5 KiB of stack per level, an optimized one about 0.5 KiB.
+const SURVIVABLE_NESTING: usize = if cfg!(debug_assertions) { 1_000 } else { 20_000 };
+
+#[test]
+fn planning_survives_a_deeply_nested_source() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", r#"{ "include": ["src"] }"#);
+    let depth = SURVIVABLE_NESTING;
+    write(&root, "src/deep.ts", &format!("export const deep = {}1{};\n", "(".repeat(depth), ")".repeat(depth)));
+    // The existing barrel is parsed too, by `generate`'s overwrite guard and by `verify`.
+    write(&root, "src/index.ts", &format!("export const nested = {}1{};\n", "(".repeat(depth), ")".repeat(depth)));
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    assert_eq!(plan.entries[0].content, "export { deep } from \"./deep\";\n");
+    let verified = session.verify_project(&plan).unwrap();
+    assert!(!verified[0].in_sync);
+    let refused = session.generate_project(&plan, false).unwrap_err();
+    assert_eq!(refused.code(), "firkin::write::non_barrel_target");
+}
+
+#[test]
+fn planning_parses_each_file_at_most_once_per_run() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", r#"{ "include": ["src"] }"#);
+    // A chain, a diamond onto the chain, a three-file ring with a tail into the chain, and a type-only edge.
+    for i in 0..50 {
+        let body = if i + 1 < 50 {
+            format!("export * from \"./c{:02}\";\n", i + 1)
+        } else {
+            "export const tail = 1;\n".to_owned()
+        };
+        write(&root, &format!("src/c{i:02}.ts"), &body);
+    }
+    write(&root, "src/left.ts", "export * from \"./c10\";\nexport const left = 1;\n");
+    write(&root, "src/right.ts", "export type * from \"./c10\";\nexport const right = 1;\n");
+    write(&root, "src/top.ts", "export * from \"./left\";\nexport * from \"./right\";\n");
+    write(&root, "src/ra.ts", "export * from \"./rb\";\nexport const ra = 1;\n");
+    write(&root, "src/rb.ts", "export * from \"./rc\";\nexport * from \"./c40\";\n");
+    write(&root, "src/rc.ts", "export * from \"./ra\";\nexport const rc = 1;\n");
+
+    let session = Session::new();
+    let baseline = session.stats();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let stats = session.stats_since(&baseline);
+    assert_eq!((stats.files_scanned, stats.files_parsed, stats.cache_hits), (56, 56, 0));
+    let cycles: Vec<&str> = plan.entries[0]
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "cycle.export-star")
+        .map(|d| d.fields["chain"].as_str())
+        .collect();
+    assert_eq!(cycles, vec!["src/ra.ts -> src/rb.ts -> src/rc.ts -> src/ra.ts"]);
+
+    let baseline = session.stats();
+    let replanned = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let stats = session.stats_since(&baseline);
+    assert_eq!((stats.files_parsed, stats.cache_hits), (0, 56));
+    assert_eq!(replanned, plan);
+}

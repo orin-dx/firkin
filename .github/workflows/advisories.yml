@@ -21,3 +21,15 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo deny check advisories
+
+  advisories-js:
+    name: JS dependency advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: orin-dx/actions/setup-proto-node-pnpm@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
+        with:
+          cache: "false"
+      - run: pnpm audit --prod --audit-level high

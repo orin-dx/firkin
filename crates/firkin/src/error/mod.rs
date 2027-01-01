@@ -127,6 +127,37 @@ pub enum FirkinError {
         reason: String,
     },
 
+    /// A `tsconfig.json` `extends` chain holds more configs than firkin follows.
+    #[error("tsconfig `extends` chain from {path} is deeper than {limit} configs")]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::tsconfig::extends_depth),
+            help("shorten the `extends` chain; real chains are a handful of configs deep")
+        )
+    )]
+    TsconfigExtendsDepth {
+        /// The chain's first config: the one firkin was asked to load.
+        path: Utf8PathBuf,
+        /// Most configs one chain may hold.
+        limit: usize,
+    },
+
+    /// The thread pool that planning runs on could not be started.
+    #[error("failed to start the planning thread pool: {source}")]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::threads),
+            help("check the process thread and memory limits (`ulimit -u`, `ulimit -v`)")
+        )
+    )]
+    PlanningThreads {
+        /// Underlying thread pool build failure.
+        #[source]
+        source: rayon::ThreadPoolBuildError,
+    },
+
     /// A `package.json` could not be parsed.
     #[error("failed to parse package.json at {path}: {reason}")]
     #[cfg_attr(
@@ -270,6 +301,8 @@ impl FirkinError {
             Self::UnknownEntry { .. } => "firkin::config::unknown_entry",
             Self::Usage { .. } => "firkin::usage",
             Self::TsconfigLoad { .. } => "firkin::tsconfig::load",
+            Self::TsconfigExtendsDepth { .. } => "firkin::tsconfig::extends_depth",
+            Self::PlanningThreads { .. } => "firkin::threads",
             Self::PackageJsonParse { .. } => "firkin::package_json::parse",
             Self::NonBarrelTarget { .. } => "firkin::write::non_barrel_target",
             Self::EmptyBarrel { .. } => "firkin::write::empty_barrel",
@@ -302,6 +335,10 @@ impl FirkinError {
             }
             Self::Usage { .. } => "run `firkin --help` to inspect command usage",
             Self::TsconfigLoad { .. } => "check the tsconfig path and JSONC syntax",
+            Self::TsconfigExtendsDepth { .. } => {
+                "shorten the `extends` chain; real chains are a handful of configs deep"
+            }
+            Self::PlanningThreads { .. } => "check the process thread and memory limits (`ulimit -u`, `ulimit -v`)",
             Self::PackageJsonParse { .. } => "fix the JSON syntax in package.json",
             Self::NonBarrelTarget { .. } => {
                 "move hand-written code to a separate module, skip this entry, or re-run with --force"
@@ -348,6 +385,8 @@ impl FirkinError {
             | Self::Usage { .. } => true,
             Self::Io(_)
             | Self::TsconfigLoad { .. }
+            | Self::TsconfigExtendsDepth { .. }
+            | Self::PlanningThreads { .. }
             | Self::PackageJsonParse { .. }
             | Self::NonBarrelTarget { .. }
             | Self::EmptyBarrel { .. }
