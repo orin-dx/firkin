@@ -594,3 +594,39 @@ fn an_ambiguous_star_name_stays_out_upstream_and_is_reported_once() {
         vec![[Some("export.duplicate"), Some("src/hub.ts"), Some("src/_red.ts"), Some("src/_blue.ts")]]
     );
 }
+
+/// A type re-exported through an intermediate file without `type` is still a type in the barrel: named, aliased,
+/// through `export *`, through an import re-exported by name, and through an intermediate `export type`. A value, a
+/// type merged with a value, and a namespace object stay values.
+#[test]
+fn type_reexport_kind_follows_the_chain_to_the_declaration() {
+    let (_dir, root) = common::copy_fixture("type-reexport-kind");
+    let golden = std::fs::read_to_string(root.join("expected/index.ts")).unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.content, golden);
+    assert_eq!(entry.diagnostics, Vec::new());
+
+    // The kind is settled on every pass, so a declaration that becomes a value reaches the re-exports of a cached file.
+    write(
+        &root,
+        "src/base.ts",
+        "export interface Point { x: number }\nexport const Shape = 1;\nexport const origin = 0;\nexport const Both = 1;\n",
+    );
+    let replanned = session.plan_project(&root, None, None, &no_header()).unwrap();
+    assert_eq!(
+        replanned.entries[0].content,
+        "export { Both, origin, Shape } from \"./base\";\n\
+         export type { Point } from \"./base\";\n\
+         export { facadeOrigin, FacadeShape } from \"./facade\";\n\
+         export { ImportedShape } from \"./imported\";\n\
+         export { shapes } from \"./ns\";\n\
+         export type { TypedPoint, TypedShape } from \"./typed\";\n\
+         export { nsAgain } from \"./via-ns\";\n\
+         export { StarBoth } from \"./via-star\";\n\
+         export type { StarPoint } from \"./via-star\";\n\
+         export type { ChainPoint, ChainShape } from \"./via-typed\";\n"
+    );
+}

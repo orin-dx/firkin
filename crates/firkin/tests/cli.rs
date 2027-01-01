@@ -1124,6 +1124,9 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
     use std::io::Read;
     use std::time::{Duration, Instant};
 
+    // Reports normally arrive within a second; the margin covers FSEvents delivery on a loaded machine.
+    const REPORT_TIMEOUT: Duration = Duration::from_secs(30);
+
     let (_dir, root) = temp_root();
     write(&root, "tsconfig.json", "{}\n");
     write(&root, "src/a.ts", "export const Alpha = 1;\n");
@@ -1154,12 +1157,12 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
         }
         collected
     });
-    assert!(first_output_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "watch subprocess printed no initial report");
+    assert!(first_output_rx.recv_timeout(REPORT_TIMEOUT).is_ok(), "watch subprocess printed no initial report");
     let barrel = root.join("src/index.ts");
     assert!(barrel.is_file(), "watch subprocess did not generate initial barrel");
 
     write(&root, "src/b.ts", "export const Beta = 2;\n");
-    let deadline2 = Instant::now() + Duration::from_secs(5);
+    let deadline2 = Instant::now() + REPORT_TIMEOUT;
     while Instant::now() < deadline2 {
         if std::fs::read_to_string(&barrel).is_ok_and(|c| c.contains("Beta")) {
             break;

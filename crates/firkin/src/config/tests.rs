@@ -1061,3 +1061,61 @@ fn explicit_override_entries_replace_entries_implied_by_package_json_exports() {
         vec![("index".to_owned(), root.join("src/index.ts")), ("utils".to_owned(), root.join("src/utils/index.ts"))]
     );
 }
+
+#[test]
+fn ts_source_export_target_maps_when_only_its_directory_exists() {
+    let (_dir, root) = temp_utf8_dir();
+    fs::create_dir_all(root.join("src")).unwrap();
+    assert_eq!(super::entries::map_target_to_source(&root, "./src/new.ts", None, None), Some(root.join("src/new.ts")));
+    assert_eq!(super::entries::map_target_to_source(&root, "./missing/new.ts", None, None), None);
+}
+
+#[test]
+fn workspace_entries_mode_becomes_the_default_when_no_defaults_table_exists() {
+    let (_dir, root) = temp_utf8_dir();
+    fs::write(root.join("firkin.toml"), "[workspace]\nentries = \"package-json\"\n").unwrap();
+    let (path, defaults) = load_workspace_defaults(&root).unwrap().unwrap();
+    assert_eq!(path, root.join("firkin.toml"));
+    assert_eq!(
+        defaults,
+        DefaultsToml { entries: Some(crate::types::EntriesMode::PackageJson), ..DefaultsToml::default() }
+    );
+}
+
+#[test]
+fn closest_key_keeps_the_first_of_equally_close_candidates() {
+    assert_eq!(find_closest_key("omit", &["omit1", "omit2"]), Some("omit1"));
+}
+
+#[test]
+fn package_json_type_keeps_only_module_or_commonjs() {
+    let (_dir, root) = temp_utf8_dir();
+    for (raw, expected) in [("module", Some("module")), ("commonjs", Some("commonjs")), ("bogus", None)] {
+        fs::write(root.join("package.json"), format!(r#"{{ "type": "{raw}" }}"#)).unwrap();
+        let info = read_package_json(&root, None, None).unwrap().unwrap();
+        assert_eq!(info.module_type.as_deref(), expected, "type = {raw}");
+    }
+}
+
+#[test]
+fn package_json_entry_source_that_cannot_be_read_is_an_io_error() {
+    let (_dir, root) = temp_utf8_dir();
+    fs::create_dir_all(root.join("src/entry.ts")).unwrap();
+    fs::write(root.join("package.json"), r#"{ "exports": "./src/entry.ts" }"#).unwrap();
+    let err = read_package_json(&root, None, None).unwrap_err();
+    let FirkinError::Io(io_err) = err else {
+        panic!("expected an I/O error, got {err:?}");
+    };
+    assert_eq!(io_err.path, root.join("src/entry.ts"));
+}
+
+#[test]
+fn a_project_workspace_table_picks_the_entry_source() {
+    let with_exports = PackageJsonInfo { has_exports: true, ..PackageJsonInfo::default() };
+    let workspace = |mode: EntriesMode| FirkinToml {
+        workspace: Some(WorkspaceToml { entries: Some(mode) }),
+        ..FirkinToml::default()
+    };
+    assert!(uses_package_json_entries(Some(&workspace(EntriesMode::PackageJson)), None, None, None));
+    assert!(!uses_package_json_entries(Some(&workspace(EntriesMode::Config)), None, None, Some(&with_exports)));
+}

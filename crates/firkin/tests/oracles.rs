@@ -1223,3 +1223,38 @@ fn type_reexport_identity_golden_passes_tsc_under_isolated_modules() {
     write(&root, "src/index.ts", "export { color } from \"./hub\";\n");
     let _ambiguous = run_tsc(&tsc, &root, &ISOLATED_BARREL_CHECK);
 }
+
+#[test]
+fn type_reexport_kind_barrel_passes_tsc_under_isolated_modules() {
+    let Some(tsc) = find_tsc() else {
+        return;
+    };
+    let (_dir, root) = common::copy_fixture("type-reexport-kind");
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let barrel = &plan.entries[0];
+    assert_eq!(barrel.output_path, root.join("src/index.ts"));
+    write(&root, "src/index.ts", &barrel.content);
+    let _project = run_tsc(&tsc, &root, &["--noEmit", "-p", "tsconfig.json"]);
+
+    // The intermediate files re-export types without `type`, which `isolatedModules` rejects in them; the barrel
+    // itself must add no error.
+    let mut errors: Vec<String> =
+        run_tsc_failing(&tsc, &root, &ISOLATED_BARREL_CHECK).lines().map(str::to_owned).collect();
+    errors.sort();
+    let ts1205 = "error TS1205: Re-exporting a type when 'isolatedModules' is enabled requires using 'export type'.";
+    let intermediates = [
+        "src/facade.ts(2,10)",
+        "src/imported.ts(2,10)",
+        "src/via-star.ts(1,10)",
+        "src/via-typed.ts(2,10)",
+        "src/via-typed.ts(2,36)",
+    ];
+    let expected: Vec<String> = intermediates.iter().map(|at| format!("{at}: {ts1205}")).collect();
+    assert_eq!(errors, expected);
+
+    // The same check rejects a type re-exported from an intermediate file as a value in the barrel.
+    write(&root, "src/index.ts", "export { FacadeShape } from \"./facade\";\n");
+    let errors: Vec<String> = run_tsc_failing(&tsc, &root, &ISOLATED_BARREL_CHECK).lines().map(str::to_owned).collect();
+    assert_eq!(errors, vec![format!("src/facade.ts(2,10): {ts1205}"), format!("src/index.ts(1,10): {ts1205}")]);
+}
