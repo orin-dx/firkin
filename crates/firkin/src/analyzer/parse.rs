@@ -10,9 +10,10 @@ use oxc_syntax::module_record::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::binding::{Binding, BindingMap};
 use super::facts::{analyze_program_semantics, declared_export};
 use super::resolve::source_type_for_path;
-use crate::types::{ExportItem, ExportKind, ExportOrigin};
+use crate::types::{ExportItem, ExportKind};
 
 /// Recorded module specifier import or re-export used for barrel self-import detection.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -84,15 +85,6 @@ impl SingleFileParse {
         Published { exports, internal_omitted }
     }
 }
-
-/// Kind and declaring binding of one export while a file's `export *` chain is walked.
-#[derive(Debug, Clone)]
-pub(super) struct Binding {
-    pub(super) kind: ExportKind,
-    pub(super) origin: Option<ExportOrigin>,
-}
-
-pub(super) type BindingMap = FxHashMap<String, Binding>;
 
 /// Owned `export *` / `export type *` specifier extracted from a module record.
 #[derive(Debug, PartialEq, Eq)]

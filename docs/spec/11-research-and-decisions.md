@@ -208,6 +208,16 @@ M9.1 builds the facts half of [ADR 0005](../adr/0005-module-facts-with-binding-i
 - **Own barrel count** ([02](02-baseline-behavior.md#facts-and-policy)). Gap: the spec asked for a count for the own-barrel step but named none. Fix: an `export *` of the entry's own barrel counts once as `own barrel`, like a tagged `export *` counts once as `@internal`. The own barrel file itself was already counted as a skipped file (`SelfOutput`), and the convention excludes as `ConventionInternal`.
 - **C2 on `main`.** M8.1 had already stopped the reproduction by refusing cached results walked under another entry barrel. That check is gone with the policy-free cache; the C2 tests now guard the new design.
 
+## Bindings, M9.2 (2026-12-31)
+
+M9.2 builds the binding half of [ADR 0005](../adr/0005-module-facts-with-binding-identity.md) (Proposed). What the spec said and what changed:
+
+- **Emitting file** ([02](02-baseline-behavior.md#facts-and-policy)). Gap: with no scanned declaring file, the spec took the first file in sorted order, which can be an `export type { X }` re-export of a value and would erase it at runtime. Fix: the first file that exports the binding as a value, otherwise the first.
+- **Named re-export targets** ([02](02-baseline-behavior.md#analyzer)). Gap: the spec said a named re-export binds to "the binding it names in the target" but not which targets are read. Resolving only through scanned files left a chain through an excluded `internal/` file with the wrong kind. Fix: the walk follows a named re-export's target by the rule `export *` uses (relative specifier, or a project file outside `node_modules`), reads it for resolution only, and reports nothing about it.
+- **Named cycles** ([04](04-cycles-and-diagnostics.md)). Two files that re-export each other's names are legal, so a cut on a named edge is not `cycle.export-star`; the cut re-export keeps its target as origin, which for a root's own exports is the declaring file.
+- **Ambiguity upstream** ([02](02-baseline-behavior.md#facts-and-policy)). ECMA-262 keeps a name ambiguous in every module that reaches it through `export *`. The diagnostic is raised once, on the file whose stars conflict; files above it leave the name out silently, as the same conflict would otherwise repeat once per level.
+- **Duplicates by path shape.** Removed. The generator's re-export-chain heuristic (an `index` file and its sibling or descendant) suppressed real clashes between different declarations whose paths looked related. Binding equality replaces it; an export whose origin is unknown is its own binding and can warn.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

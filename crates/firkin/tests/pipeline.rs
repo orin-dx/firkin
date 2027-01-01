@@ -507,7 +507,6 @@ fn shared_session_reuses_facts_across_strip_internal_settings() {
 /// once, from its declaring file, with the declaration's kind; a name two stars bind differently is left out of that
 /// module; a named re-export shadows a star.
 #[test]
-#[ignore = "binding identity lands with M9.2"]
 fn type_reexport_identity_barrel_follows_bindings() {
     let (_dir, root) = common::copy_fixture("type-reexport-identity");
     let golden = std::fs::read_to_string(root.join("expected/index.ts")).unwrap();
@@ -528,4 +527,70 @@ fn type_reexport_identity_barrel_follows_bindings() {
         })
         .collect();
     assert_eq!(diagnostics, vec![(DiagnosticLevel::Warn, "export.duplicate", Some("src/hub.ts"), Some("color"))]);
+}
+
+/// Named re-exports resolve through files outside the entry, such as an excluded `internal/` directory, so the kind and
+/// the emitting file follow the declaration even when no member declares it.
+#[test]
+fn named_reexports_resolve_through_files_outside_the_entry() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/internal/shape.ts", "export type Shape = { n: number };\nexport const unit = 1;\n");
+    write(&root, "src/internal/relay.ts", "export { Shape, unit } from \"./shape\";\n");
+    write(&root, "src/a.ts", "export { Shape, unit } from \"./internal/relay\";\n");
+    write(&root, "src/b.ts", "import { Shape } from \"./internal/relay\";\nexport { Shape };\n");
+
+    let plan = Session::new().plan_project(&root, None, None, &no_header()).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.content, "export { unit } from \"./a\";\nexport type { Shape } from \"./a\";\n");
+    assert_eq!(entry.diagnostics, Vec::new());
+}
+
+/// Files that re-export each other's names by name are legal and resolve without a cycle report; an `export *` cycle
+/// is still reported.
+#[test]
+fn named_reexport_cycles_resolve_quietly() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export { b } from \"./b\";\nexport const a = 1;\n");
+    write(&root, "src/b.ts", "export { a } from \"./a\";\nexport const b = 2;\n");
+
+    let plan = Session::new().plan_project(&root, None, None, &no_header()).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.content, "export { a } from \"./a\";\nexport { b } from \"./b\";\n");
+    assert_eq!(entry.diagnostics, Vec::new());
+}
+
+/// A name a file leaves out as ambiguous stays out of every file that reaches it through `export *`, and is reported
+/// once, on the file whose stars conflict.
+#[test]
+fn an_ambiguous_star_name_stays_out_upstream_and_is_reported_once() {
+    let (_dir, root) = temp_root();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(&root).unwrap()).unwrap();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/_red.ts", "export const color = \"red\";\nexport const red = 1;\n");
+    write(&root, "src/_blue.ts", "export const color = \"blue\";\n");
+    write(&root, "src/hub.ts", "export * from \"./_red\";\nexport * from \"./_blue\";\n");
+    write(&root, "src/outer.ts", "export * from \"./hub\";\n");
+
+    let plan = Session::new().plan_project(&root, None, None, &no_header()).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.content, "export { red } from \"./hub\";\n");
+    let reported: Vec<[Option<&str>; 4]> = entry
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let file = d.file.as_deref().and_then(|f| f.strip_prefix(&root).ok()).map(Utf8Path::as_str);
+            [
+                Some(d.code.as_str()),
+                file,
+                d.fields.get("first").map(String::as_str),
+                d.fields.get("second").map(String::as_str),
+            ]
+        })
+        .collect();
+    assert_eq!(
+        reported,
+        vec![[Some("export.duplicate"), Some("src/hub.ts"), Some("src/_red.ts"), Some("src/_blue.ts")]]
+    );
 }

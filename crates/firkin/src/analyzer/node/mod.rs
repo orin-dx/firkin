@@ -1,15 +1,16 @@
-//! The star walk's result for one file: owned, shared between the files that reach it, and reported per root.
+//! The export walk's result for one file: owned, shared between the files that reach it, and reported per root.
 
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::binding::ResolvedExports;
 use super::memo::RunMemo;
-use super::parse::{BindingMap, RecordedImport};
+use super::parse::RecordedImport;
 use crate::types::Diagnostic;
 
-/// What a file's `export *` declarations produced, in the order the walk met them.
+/// What following a file's re-exports produced, in the order the walk met them.
 #[derive(Debug)]
 pub(super) enum StarItem {
     /// A diagnostic about this file.
@@ -18,13 +19,15 @@ pub(super) enum StarItem {
     Cycle(Vec<Utf8PathBuf>),
     /// A followed `export *` target.
     Child(Arc<StarNode>),
+    /// A file a named re-export names, walked only to resolve the binding; its diagnostics are not this file's.
+    Named(Arc<StarNode>),
 }
 
-/// One file's star-walk result under one pass's policy: its exports merged with those of every followed target.
+/// One file's walk result under one pass's policy: its exports resolved to bindings through every followed target.
 #[derive(Debug)]
 pub(super) struct StarNode {
     pub(super) path: Utf8PathBuf,
-    pub(super) exports: BindingMap,
+    pub(super) bindings: ResolvedExports,
     /// `@internal` exports this file's own declarations dropped.
     pub(super) internal_omitted: usize,
     /// `export *` declarations of this file that name the entry's own barrel and were not followed.
@@ -32,7 +35,7 @@ pub(super) struct StarNode {
     /// This file's own imports and re-exports; targets hold theirs.
     pub(super) imports: Vec<RecordedImport>,
     pub(super) items: Vec<StarItem>,
-    /// Whether a cycle was cut here or below.
+    /// Whether a cycle, of `export *` or of named re-exports, was cut here or below.
     pub(super) cyclic: bool,
     /// Whether this result is the same from every path that reaches the file: no cycle cut below it led to a file
     /// above it.
@@ -55,7 +58,7 @@ fn take_children(items: &mut Vec<StarItem>) -> Vec<Arc<StarNode>> {
     std::mem::take(items)
         .into_iter()
         .filter_map(|item| match item {
-            StarItem::Child(child) => Some(child),
+            StarItem::Child(child) | StarItem::Named(child) => Some(child),
             StarItem::Diagnostic(_) | StarItem::Cycle(_) => None,
         })
         .collect()
@@ -83,7 +86,7 @@ impl StarNode {
                 StarItem::Child(child) if child.cyclic && (!child.shareable || seen.insert(&child.path)) => {
                     stack.push((child, 0));
                 }
-                StarItem::Child(_) | StarItem::Diagnostic(_) => {}
+                StarItem::Child(_) | StarItem::Named(_) | StarItem::Diagnostic(_) => {}
             }
         }
         cycles
@@ -104,7 +107,7 @@ impl StarNode {
                 match item {
                     StarItem::Diagnostic(diag) => diagnostics.push(diag.clone()),
                     StarItem::Child(child) if first(child) => stack.push(child),
-                    StarItem::Child(_) | StarItem::Cycle(_) => {}
+                    StarItem::Child(_) | StarItem::Named(_) | StarItem::Cycle(_) => {}
                 }
             }
         }
@@ -127,10 +130,10 @@ impl StarNode {
         false
     }
 
-    /// The followed targets, in walk order.
+    /// The followed targets, `export *` and named, in walk order.
     pub(super) fn children(&self) -> impl Iterator<Item = &Arc<Self>> {
         self.items.iter().filter_map(|item| match item {
-            StarItem::Child(child) => Some(child),
+            StarItem::Child(child) | StarItem::Named(child) => Some(child),
             StarItem::Diagnostic(_) | StarItem::Cycle(_) => None,
         })
     }

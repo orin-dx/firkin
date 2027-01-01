@@ -205,8 +205,8 @@ fn parity_reexports_and_star_reexport_dedup() {
     let _written = session.generate_project(&re_plan, false).unwrap();
     assert_tsc_no_emit(&re_root);
 
-    // Star re-export facade sorts before helpers, so facade claims helper exports and helpers is dropped. Both name the
-    // same bindings, so no `export.duplicate` is reported.
+    // `facade.ts` reaches `helpers.ts`'s bindings through `export *`: they are emitted once, from the declaring file,
+    // with no `export.duplicate`.
     let (_dir_star, star_root) = temp_root();
     write(
         &star_root,
@@ -219,8 +219,9 @@ fn parity_reexports_and_star_reexport_dedup() {
     let star_plan = session.plan_project(&star_root, None, None, &no_header()).unwrap();
     assert_eq!(
         star_plan.entries[0].content,
-        "export { helperA, ownValue } from \"./facade\";\n\
-         export type { HelperB } from \"./facade\";\n"
+        "export { ownValue } from \"./facade\";\n\
+         export { helperA } from \"./helpers\";\n\
+         export type { HelperB } from \"./helpers\";\n"
     );
     assert_eq!(star_plan.entries[0].diagnostics, Vec::new());
 

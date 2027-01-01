@@ -1,27 +1,32 @@
-//! Per-file analysis that follows transitive `export *` chains, plus cycle and barrel self-import diagnostics.
+//! Per-file analysis that follows export edges to each export's binding, plus cycle and barrel self-import diagnostics.
 //!
-//! The walk applies the entry's policy to each file's cached facts: it drops `@internal` exports and `export *`
-//! declarations when stripping is on, and never follows an `export *` into the entry's own barrel, counting both. It
-//! keeps the current path on an explicit stack, so chain depth is bounded by memory, never by the thread stack. A
-//! target still on the path is a cycle and is cut there. A finished file's result is shared through the pass's memo
-//! whenever no cut below it reached a file above it, so each file's star exports are computed once per pass.
+//! The walk follows `export *` targets and the files named re-exports name, so every export resolves to the file that
+//! declares it. It applies the entry's policy to each file's cached facts: it drops `@internal` exports and `export *`
+//! declarations when stripping is on, and never follows an export edge into the entry's own barrel, counting the
+//! skipped `export *`. It keeps the current path on an explicit stack, so chain depth is bounded by memory, never by
+//! the thread stack. A target still on the path is a cycle and is cut there; only an `export *` cycle is reported,
+//! since modules may legally re-export each other's names. A finished file's result is shared through the pass's memo
+//! whenever no cut below it reached a file above it, so each file's exports are computed once per pass.
 
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_allocator::Allocator;
-use rustc_hash::{FxHashMap, FxHashSet};
+use oxc_span::SourceType;
+use rustc_hash::FxHashMap;
 
+use super::binding::{Binding, BindingMap, ExportTable, ResolvedExports};
+use super::diagnose::{ambiguous_star_diagnostic, barrel_import_diagnostics};
 use super::memo::FileFacts;
 use super::node::{StarItem, StarNode};
-use super::parse::{Binding, BindingMap, OriginRef, RecordedImport, StarExport, sorted_bindings};
+use super::parse::{OriginRef, StarExport, sorted_bindings};
 use super::resolve::{
-    format_rel_path, is_relative_specifier, normalize_resolved, normalize_scanned, resolve_barrel_target,
+    format_rel_path, is_in_node_modules, is_relative_specifier, normalize_resolved, normalize_scanned,
     resolve_relative_fallback, resolve_star_target,
 };
 use super::{PerFileOutcome, SharedEnv};
 use crate::file_io::into_utf8_path;
-use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
+use crate::types::{Diagnostic, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
 
 /// Classification of a star re-export target lookup.
 pub(super) enum StarResolution {
@@ -53,10 +58,10 @@ pub(super) fn analyze_one_file(
                     Some(file_rel),
                 );
                 return PerFileOutcome {
-                    norm_path,
                     file_exports: FileExports {
                         rel_path: rel_path.clone(),
                         abs_path: abs_path.to_owned(),
+                        module: norm_path,
                         exports: Vec::new(),
                         internal_omitted: 0,
                         own_barrel_skipped: 0,
@@ -74,11 +79,11 @@ pub(super) fn analyze_one_file(
     }
 
     PerFileOutcome {
-        norm_path,
         file_exports: FileExports {
             rel_path: rel_path.clone(),
             abs_path: abs_path.to_owned(),
-            exports: sorted_bindings(node.exports.clone()),
+            module: norm_path,
+            exports: sorted_bindings(node.bindings.exports.clone()),
             internal_omitted: node.internal_omitted,
             own_barrel_skipped: node.own_barrel_skipped,
         },
@@ -87,18 +92,29 @@ pub(super) fn analyze_one_file(
     }
 }
 
+/// The export edge that led the walk to a file.
+#[derive(Clone, Copy)]
+enum Edge {
+    /// `export *`, or `export type *` when `type_only`.
+    Star { type_only: bool },
+    /// A named re-export, followed only to resolve its binding.
+    Named,
+}
+
 /// One file on the walk's current path, accumulating its result.
 struct Frame {
     path: Utf8PathBuf,
     facts: Arc<FileFacts>,
     /// Position on the path; the root is 0.
     depth: usize,
-    /// Whether the `export *` that led here was `export type *`.
-    via_type: bool,
+    edge: Edge,
     next_star: usize,
+    /// Files this file's named re-exports name, sorted; `next_named` is the next one to follow.
+    named_targets: Vec<Utf8PathBuf>,
+    next_named: usize,
     /// Shallowest path position a cycle cut at or below this file led to.
     low: usize,
-    exports: BindingMap,
+    table: ExportTable,
     internal_omitted: usize,
     own_barrel_skipped: usize,
     items: Vec<StarItem>,
@@ -106,7 +122,7 @@ struct Frame {
 }
 
 impl Frame {
-    fn open(path: Utf8PathBuf, facts: Arc<FileFacts>, depth: usize, via_type: bool, norm_root: &Utf8Path) -> Self {
+    fn open(path: Utf8PathBuf, facts: Arc<FileFacts>, depth: usize, edge: Edge, norm_root: &Utf8Path) -> Self {
         let mut items = Vec::new();
         let parse = &facts.parse;
         if parse.parse_errors.is_empty() {
@@ -131,10 +147,12 @@ impl Frame {
             path,
             facts,
             depth,
-            via_type,
+            edge,
             next_star: 0,
+            named_targets: Vec::new(),
+            next_named: 0,
             low: depth,
-            exports: BindingMap::default(),
+            table: ExportTable::default(),
             internal_omitted: 0,
             own_barrel_skipped: 0,
             items,
@@ -161,17 +179,51 @@ impl Frame {
         }
     }
 
-    fn adopt(&mut self, child: Arc<StarNode>, via_type: bool) {
-        merge_star_child_exports(&mut self.exports, &child.exports, via_type);
+    /// The next file a named re-export names that the walk has not yet followed from here.
+    fn next_named(&mut self) -> Option<Utf8PathBuf> {
+        let target = self.named_targets.get(self.next_named)?.clone();
+        self.next_named += 1;
+        Some(target)
+    }
+
+    /// Whether `target`'s result is already held, from an `export *` of it or an earlier named re-export.
+    fn holds(&self, target: &Utf8Path) -> bool {
+        self.items.iter().any(|item| match item {
+            StarItem::Child(child) | StarItem::Named(child) => child.path == target,
+            StarItem::Diagnostic(_) | StarItem::Cycle(_) => false,
+        })
+    }
+
+    fn adopt(&mut self, child: Arc<StarNode>, edge: Edge, norm_root: &Utf8Path) {
         self.cyclic |= child.cyclic;
-        self.items.push(StarItem::Child(child));
+        match edge {
+            Edge::Star { type_only } => {
+                for conflict in self.table.merge_star(&child.bindings, type_only) {
+                    let diag = ambiguous_star_diagnostic(&self.path, &conflict, norm_root);
+                    self.items.push(StarItem::Diagnostic(diag));
+                }
+                self.items.push(StarItem::Child(child));
+            }
+            Edge::Named => self.items.push(StarItem::Named(child)),
+        }
     }
 
     fn into_node(self) -> StarNode {
         let imports = if self.parsed() { self.facts.parse.imports.clone() } else { Vec::new() };
+        let mut targets: FxHashMap<Utf8PathBuf, &ResolvedExports> = FxHashMap::default();
+        for item in &self.items {
+            match item {
+                StarItem::Child(child) | StarItem::Named(child) => {
+                    targets.insert(child.path.clone(), &child.bindings);
+                }
+                StarItem::Diagnostic(_) | StarItem::Cycle(_) => {}
+            }
+        }
+        let bindings = self.table.finish(&targets);
+        drop(targets);
         StarNode {
             path: self.path,
-            exports: self.exports,
+            bindings,
             internal_omitted: self.internal_omitted,
             own_barrel_skipped: self.own_barrel_skipped,
             imports,
@@ -187,10 +239,10 @@ enum Step {
     /// The target was handled in place: a diagnostic, a cycle cut, or a result already known.
     Done,
     /// The target must be walked next.
-    Descend { target: Utf8PathBuf, facts: Arc<FileFacts>, via_type: bool },
+    Descend { target: Utf8PathBuf, facts: Arc<FileFacts>, edge: Edge },
 }
 
-/// Iterative `export *` walk from one root file.
+/// Iterative export-edge walk from one root file.
 struct StarWalk<'w, 'e> {
     allocator: &'w mut Allocator,
     env: &'w SharedEnv<'e>,
@@ -206,45 +258,60 @@ impl<'w, 'e> StarWalk<'w, 'e> {
     }
 
     fn run(mut self, root_path: Utf8PathBuf, facts: Arc<FileFacts>) -> Arc<StarNode> {
-        let mut root = self.open(root_path, facts, false);
+        let mut root = self.open(root_path, facts, Edge::Star { type_only: false });
         let mut frames: Vec<Frame> = Vec::new();
         loop {
             let top = frames.last_mut().unwrap_or(&mut root);
             let strip_internal = self.env.ctx.strip_internal;
-            if let Some(star) = top.next_star(strip_internal).map(|star| (star.specifier.clone(), star.is_type)) {
-                if let Step::Descend { target, facts, via_type } = self.follow(top, &star.0, star.1) {
-                    frames.push(self.open(target, facts, via_type));
-                }
+            let step = if let Some((specifier, is_type)) =
+                top.next_star(strip_internal).map(|star| (star.specifier.clone(), star.is_type))
+            {
+                self.follow(top, &specifier, is_type)
+            } else if let Some(target) = top.next_named() {
+                self.follow_named(top, target)
+            } else {
+                let Some(done) = frames.pop() else {
+                    return self.close(root);
+                };
+                let (low, edge) = (done.low, done.edge);
+                let node = self.close(done);
+                let parent = frames.last_mut().unwrap_or(&mut root);
+                parent.low = parent.low.min(low);
+                parent.adopt(node, edge, &self.env.norm_root);
                 continue;
-            }
-            let Some(done) = frames.pop() else {
-                return self.close(root);
             };
-            let (low, via_type) = (done.low, done.via_type);
-            let node = self.close(done);
-            let parent = frames.last_mut().unwrap_or(&mut root);
-            parent.low = parent.low.min(low);
-            parent.adopt(node, via_type);
+            if let Step::Descend { target, facts, edge } = step {
+                frames.push(self.open(target, facts, edge));
+            }
         }
     }
 
-    fn open(&mut self, path: Utf8PathBuf, facts: Arc<FileFacts>, via_type: bool) -> Frame {
+    fn open(&mut self, path: Utf8PathBuf, facts: Arc<FileFacts>, edge: Edge) -> Frame {
         let depth = self.path.len();
         self.on_path.insert(path.clone(), depth);
         self.path.push(path.clone());
-        let mut frame = Frame::open(path, facts, depth, via_type, &self.env.norm_root);
+        let mut frame = Frame::open(path, facts, depth, edge, &self.env.norm_root);
         if frame.parsed() {
             let facts = Arc::clone(&frame.facts);
             let published = facts.parse.published(self.env.ctx.strip_internal);
             frame.internal_omitted = published.internal_omitted;
-            frame.exports = self.bind_parsed_exports(&frame, &published.exports);
+            let (own, named_targets) = self.bind_parsed_exports(&frame, &published.exports);
+            frame.table = ExportTable::new(own);
+            frame.named_targets = named_targets;
         }
         frame
     }
 
-    /// Turns one file's published exports into bindings, resolving each re-export or import target to a file.
-    fn bind_parsed_exports(&self, frame: &Frame, published: &FxHashMap<&str, (ExportKind, &OriginRef)>) -> BindingMap {
+    /// Turns one file's published exports into bindings whose origin is the next hop, resolving each re-export or
+    /// import target to a file, and lists the targets the walk follows to resolve those hops: project files, and files a
+    /// relative specifier names, as `export *` follows them.
+    fn bind_parsed_exports(
+        &self,
+        frame: &Frame,
+        published: &FxHashMap<&str, (ExportKind, &OriginRef)>,
+    ) -> (BindingMap, Vec<Utf8PathBuf>) {
         let mut targets: FxHashMap<&str, Option<Utf8PathBuf>> = FxHashMap::default();
+        let mut followed: Vec<Utf8PathBuf> = Vec::new();
         let mut bindings = BindingMap::default();
         for (export_name, (kind, origin)) in published {
             let origin = match origin {
@@ -254,6 +321,9 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                         resolved.clone()
                     } else {
                         let resolved = self.resolve_origin_module(frame, specifier);
+                        if let Some(module) = resolved.as_ref().filter(|module| self.walkable(specifier, module)) {
+                            followed.push(module.clone());
+                        }
                         targets.insert(specifier, resolved.clone());
                         resolved
                     };
@@ -263,7 +333,16 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             };
             bindings.insert((*export_name).to_owned(), Binding { kind: *kind, origin });
         }
-        bindings
+        followed.sort();
+        followed.dedup();
+        followed.retain(|module| module != &frame.path);
+        (bindings, followed)
+    }
+
+    /// Whether a named re-export's target is followed: the rule `export *` uses, limited to files OXC parses.
+    fn walkable(&self, specifier: &str, module: &Utf8Path) -> bool {
+        let in_project = module.starts_with(&self.env.norm_root) && !is_in_node_modules(module, &self.env.norm_root);
+        (is_relative_specifier(specifier) || in_project) && SourceType::from_path(module.as_std_path()).is_ok()
     }
 
     /// Resolves a named re-export or import target without the retrying and diagnostics `export *` needs, since an
@@ -331,13 +410,14 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 return Step::Done;
             }
 
+            let edge = Edge::Star { type_only: is_type };
             if let Some(known) = self.known_result(&target) {
-                from.adopt(known, is_type);
+                from.adopt(known, edge, &self.env.norm_root);
                 return Step::Done;
             }
 
             if let Ok(facts) = self.env.memo.facts(&target, self.allocator, self.env.ctx) {
-                return Step::Descend { target, facts, via_type: is_type };
+                return Step::Descend { target, facts, edge };
             }
             // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
             // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
@@ -348,6 +428,27 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             }
             self.push_missing_target_diag(from, specifier, Some(&target));
             return Step::Done;
+        }
+    }
+
+    /// Follows one file a named re-export names. Nothing is reported on the way: a target that cannot be walked, or
+    /// the entry's own barrel, leaves the re-export's next hop as its origin; a target on the path is cut there.
+    fn follow_named(&mut self, from: &mut Frame, target: Utf8PathBuf) -> Step {
+        if self.env.norm_own_barrel.as_deref() == Some(target.as_path()) || from.holds(&target) {
+            return Step::Done;
+        }
+        if let Some(&start) = self.on_path.get(&target) {
+            from.low = from.low.min(start);
+            from.cyclic = true;
+            return Step::Done;
+        }
+        if let Some(known) = self.known_result(&target) {
+            from.adopt(known, Edge::Named, &self.env.norm_root);
+            return Step::Done;
+        }
+        match self.env.memo.facts(&target, self.allocator, self.env.ctx) {
+            Ok(facts) => Step::Descend { target, facts, edge: Edge::Named },
+            Err(_) => Step::Done,
         }
     }
 
@@ -400,134 +501,4 @@ impl<'w, 'e> StarWalk<'w, 'e> {
         }
         from.items.push(StarItem::Diagnostic(diag));
     }
-}
-
-fn merge_star_child_exports(exports: &mut BindingMap, child_exports: &BindingMap, is_type: bool) {
-    for (name, child) in child_exports {
-        // ECMA-262 specifies that `export *` never forwards `default`.
-        if name == "default" {
-            continue;
-        }
-        let kind = if is_type { ExportKind::Type } else { child.kind };
-        exports
-            .entry(name.clone())
-            .and_modify(|existing| existing.kind = existing.kind.merge(kind))
-            .or_insert_with(|| Binding { kind, origin: child.origin.clone() });
-    }
-}
-
-pub(super) fn emit_star_cycle_diagnostics(
-    cycles: Vec<Vec<Utf8PathBuf>>,
-    policy: CyclePolicy,
-    norm_root: &Utf8Path,
-    seen_cycles: &mut FxHashSet<Vec<Utf8PathBuf>>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let level = match policy {
-        CyclePolicy::Warn => DiagnosticLevel::Warn,
-        CyclePolicy::Error => DiagnosticLevel::Error,
-        CyclePolicy::Off => return,
-    };
-
-    for chain in cycles {
-        let Some((_, ring)) = chain.split_last() else {
-            continue;
-        };
-        if ring.is_empty() {
-            continue;
-        }
-
-        let mut rel_ring: Vec<Utf8PathBuf> = ring.iter().map(|p| format_rel_path(p, norm_root)).collect();
-        let min_idx = rel_ring.iter().enumerate().min_by(|(_, a), (_, b)| a.cmp(b)).map_or(0, |(idx, _)| idx);
-        rel_ring.rotate_left(min_idx);
-
-        let mut key = rel_ring.clone();
-        key.sort();
-        key.dedup();
-        if !seen_cycles.insert(key) {
-            continue;
-        }
-
-        let Some(first) = rel_ring.first().cloned() else {
-            continue;
-        };
-        rel_ring.push(first.clone());
-        let chain_str = rel_ring.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" -> ");
-        diagnostics.push(
-            Diagnostic::new(
-                level,
-                "cycle.export-star",
-                format!("export * cycle: {chain_str}; no exports are collected beyond the cycle cut point"),
-                Some(first),
-            )
-            .with_field("chain", chain_str),
-        );
-    }
-}
-
-/// Reports each of `file_path`'s imports that resolves to the entry's own barrel or a peer barrel.
-fn barrel_import_diagnostics(file_path: &Utf8Path, imports: &[RecordedImport], env: &SharedEnv<'_>) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    let runtime_level = match env.ctx.cycle_policy {
-        CyclePolicy::Warn => DiagnosticLevel::Warn,
-        CyclePolicy::Error => DiagnosticLevel::Error,
-        CyclePolicy::Off => return diagnostics,
-    };
-    if env.norm_barrels.is_empty() {
-        return diagnostics;
-    }
-
-    let mut imports = imports.to_vec();
-    imports.sort();
-    imports.dedup();
-    for import in &imports {
-        let Some(barrel_path) =
-            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels, &env.norm_files)
-        else {
-            continue;
-        };
-
-        let file_rel = format_rel_path(file_path, &env.norm_root);
-        let barrel_rel = format_rel_path(&barrel_path, &env.norm_root);
-        let is_own_barrel = env.norm_own_barrel.as_ref().is_none_or(|own| own == &barrel_path);
-
-        // Type-only imports are erased at emit and cannot create a runtime cycle; runtime imports of any barrel,
-        // own or peer, report at the configured severity.
-        let level = if import.is_type_only { DiagnosticLevel::Info } else { runtime_level };
-        let spec = &import.specifier;
-        let (code, message) = match (is_own_barrel, import.is_type_only) {
-            (true, true) => (
-                "cycle.barrel-self-import",
-                format!(
-                    "type-only import of barrel {barrel_rel} (specifier `{spec}`); erased at emit, prefer importing the source module directly"
-                ),
-            ),
-            (true, false) => (
-                "cycle.barrel-self-import",
-                format!(
-                    "imports barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
-                ),
-            ),
-            (false, true) => (
-                "cycle.peer-barrel-import",
-                format!("type-only import of peer barrel {barrel_rel} (specifier `{spec}`); erased at emit"),
-            ),
-            (false, false) => (
-                "cycle.peer-barrel-import",
-                format!(
-                    "imports peer barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
-                ),
-            ),
-        };
-
-        let mut diag = Diagnostic::new(level, code, message, Some(file_rel.clone()))
-            .with_field("file", file_rel.as_str())
-            .with_field("barrel", barrel_rel.as_str())
-            .with_field("specifier", import.specifier.as_str());
-        if import.is_type_only {
-            diag = diag.with_field("type_only", "true");
-        }
-        diagnostics.push(diag);
-    }
-    diagnostics
 }

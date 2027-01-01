@@ -6,6 +6,7 @@ fn make_file(rel: &str, exports: &[(&str, ExportKind)]) -> FileExports {
     FileExports {
         rel_path: RelativePath::new(rel),
         abs_path: Utf8PathBuf::from(format!("/pkg/src/{rel}")),
+        module: Utf8PathBuf::from(format!("/pkg/src/{rel}")),
         exports: exports.iter().map(|&(name, kind)| ExportItem { name: name.to_owned(), kind, origin: None }).collect(),
         internal_omitted: 0,
         own_barrel_skipped: 0,
@@ -270,41 +271,87 @@ fn default_exports_internal_counts_and_omit_names_are_left_out_and_counted() {
     assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
 }
 
+/// A re-export of `name` from `declaring`, as the analyzer reports it: the origin names the declaring file.
+fn reexport(rel: &str, name: &str, declaring: &str) -> FileExports {
+    with_origin(make_file(rel, &[(name, ExportKind::Value)]), name, &format!("/pkg/src/{declaring}"), name)
+}
+
+/// The declaration of `name` in `rel`.
+fn declaration(rel: &str, name: &str) -> FileExports {
+    reexport(rel, name, rel)
+}
+
 #[test]
-fn reexport_chains_suppress_duplicate_warning() {
+fn one_binding_is_emitted_once_from_its_declaring_file_whatever_the_paths() {
     let cases = [
-        // Same parent directory where one file is `index.*`.
         (
-            make_file("components/button.ts", &[("Button", ExportKind::Value)]),
-            make_file("components/index.ts", &[("Button", ExportKind::Value)]),
+            reexport("components/index.ts", "Button", "components/button.ts"),
+            declaration("components/button.ts", "Button"),
         ),
-        // Directory prefix from parent index to nested implementation.
         (
-            make_file("icons/index.ts", &[("VisaIcon", ExportKind::Value)]),
-            make_file("icons/payments/visa.ts", &[("VisaIcon", ExportKind::Value)]),
+            reexport("icons/index.ts", "VisaIcon", "icons/payments/visa.ts"),
+            declaration("icons/payments/visa.ts", "VisaIcon"),
         ),
-        // Module file whose stem matches the directory prefix of a nested file.
-        (
-            make_file("icons.ts", &[("VisaIcon", ExportKind::Value)]),
-            make_file("icons/visa.ts", &[("VisaIcon", ExportKind::Value)]),
-        ),
-        // Root `index.ts` re-exporting from a nested module.
-        (
-            make_file("index.ts", &[("Helper", ExportKind::Value)]),
-            make_file("nested/helper.ts", &[("Helper", ExportKind::Value)]),
-        ),
+        (reexport("icons.ts", "VisaIcon", "icons/visa.ts"), declaration("icons/visa.ts", "VisaIcon")),
+        (reexport("index.ts", "Helper", "nested/helper.ts"), declaration("nested/helper.ts", "Helper")),
+        // Paths that look unrelated are no different: the origin decides.
+        (reexport("a.ts", "Shared", "z/deep/shared.ts"), declaration("z/deep/shared.ts", "Shared")),
     ];
 
     let options = opts(TypeFormat::Declaration, ResolvedExtension::None, false);
-    for (first, second) in cases {
-        let barrel = generate_barrel(&[first, second], &options);
-        assert_eq!(barrel.export_count, 1);
-        assert_eq!(
-            barrel.diagnostics,
-            Vec::<Diagnostic>::new(),
-            "expected re-export chain to suppress duplicate warning"
-        );
+    for (reexporting, declaring) in cases {
+        let name = reexporting.exports[0].name.clone();
+        let spec = format_specifier(&declaring.rel_path, ResolvedExtension::None);
+        let barrel = generate_barrel(&[reexporting, declaring], &options);
+        assert_eq!(barrel.content, format!("export {{ {name} }} from \"{spec}\";\n"));
+        assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
     }
+}
+
+#[test]
+fn a_reexport_looking_path_with_unknown_origins_is_a_duplicate() {
+    let files = vec![
+        make_file("components/button.ts", &[("Button", ExportKind::Value)]),
+        make_file("components/index.ts", &[("Button", ExportKind::Value)]),
+    ];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.content, "export { Button } from \"./components/button\";\n");
+    let clashes: Vec<(&str, Option<&str>, Option<&str>)> = barrel
+        .diagnostics
+        .iter()
+        .map(|d| {
+            (d.code.as_str(), d.fields.get("winning").map(String::as_str), d.fields.get("losing").map(String::as_str))
+        })
+        .collect();
+    assert_eq!(clashes, vec![("export.duplicate", Some("components/button.ts"), Some("components/index.ts"))]);
+}
+
+#[test]
+fn a_binding_no_member_declares_is_emitted_from_the_first_file_exporting_it_as_a_value() {
+    let mut typed = reexport("a.ts", "Thing", "outside/thing.ts");
+    typed.exports[0].kind = ExportKind::Type;
+    let files =
+        vec![typed, reexport("b.ts", "Thing", "outside/thing.ts"), reexport("c.ts", "Thing", "outside/thing.ts")];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.content, "export { Thing } from \"./b\";\n");
+    assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
+}
+
+#[test]
+fn a_value_binding_beats_an_earlier_type_binding_and_every_other_binding_reports() {
+    let mut typed = declaration("a.ts", "Shared");
+    typed.exports[0].kind = ExportKind::Type;
+    let mut typed_again = reexport("c.ts", "Shared", "a.ts");
+    typed_again.exports[0].kind = ExportKind::Type;
+    let files = vec![typed, declaration("b.ts", "Shared"), typed_again, declaration("d.ts", "Shared")];
+
+    let barrel = generate_barrel(&files, &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
+    assert_eq!(barrel.content, "export { Shared } from \"./b\";\n");
+    let losers: Vec<Option<&str>> =
+        barrel.diagnostics.iter().map(|d| d.fields.get("losing").map(String::as_str)).collect();
+    assert_eq!(losers, vec![Some("a.ts"), Some("c.ts"), Some("d.ts")]);
 }
 
 #[test]
@@ -346,7 +393,7 @@ fn within_file_declaration_merging_keeps_value_without_warning() {
 }
 
 #[test]
-fn same_rel_path_duplicate_and_reversed_reexport_chains_and_diagnostic_sorting() {
+fn same_rel_path_duplicate_and_reversed_declaration_order_and_diagnostic_sorting() {
     // Duplicate FileExports for the same rel_path deduplicates silently without warning.
     let same_path =
         vec![make_file("a.ts", &[("Foo", ExportKind::Value)]), make_file("a.ts", &[("Foo", ExportKind::Value)])];
@@ -354,28 +401,23 @@ fn same_rel_path_duplicate_and_reversed_reexport_chains_and_diagnostic_sorting()
     assert_eq!(barrel.export_count, 1);
     assert_eq!(barrel.diagnostics, Vec::<Diagnostic>::new());
 
-    // Reversed re-export chain cases where the index file sorts before or after the sibling/child.
+    // The same binding declared in a file that sorts after the re-exporting one is still emitted from the declaration.
     let reversed_cases = [
+        (declaration("components/zeta.ts", "Zeta"), reexport("components/index.ts", "Zeta", "components/zeta.ts")),
+        (reexport("alpha/helper.ts", "Helper", "index.ts"), declaration("index.ts", "Helper")),
         (
-            make_file("components/index.ts", &[("Zeta", ExportKind::Value)]),
-            make_file("components/zeta.ts", &[("Zeta", ExportKind::Value)]),
+            declaration("icons/arrows/left.ts", "LeftIcon"),
+            reexport("icons/index.ts", "LeftIcon", "icons/arrows/left.ts"),
         ),
-        (
-            make_file("alpha/helper.ts", &[("Helper", ExportKind::Value)]),
-            make_file("index.ts", &[("Helper", ExportKind::Value)]),
-        ),
-        (
-            make_file("icons/arrows/left.ts", &[("LeftIcon", ExportKind::Value)]),
-            make_file("icons/index.ts", &[("LeftIcon", ExportKind::Value)]),
-        ),
-        (
-            make_file("alpha/visa.ts", &[("Visa", ExportKind::Value)]),
-            make_file("alpha.ts", &[("Visa", ExportKind::Value)]),
-        ),
+        (declaration("alpha/visa.ts", "Visa"), reexport("alpha.ts", "Visa", "alpha/visa.ts")),
     ];
     for (first, second) in reversed_cases {
+        let declaring =
+            if first.exports[0].origin.as_ref().is_some_and(|o| o.module == first.module) { &first } else { &second };
+        let spec = format_specifier(&declaring.rel_path, ResolvedExtension::None);
+        let name = first.exports[0].name.clone();
         let res = generate_barrel(&[first, second], &opts(TypeFormat::Declaration, ResolvedExtension::None, false));
-        assert_eq!(res.export_count, 1);
+        assert_eq!(res.content, format!("export {{ {name} }} from \"{spec}\";\n"));
         assert_eq!(res.diagnostics, Vec::<Diagnostic>::new());
     }
 
