@@ -207,6 +207,40 @@ fn render_error_toon_classes_unknown_entry_as_invalid_input() {
 }
 
 #[test]
+fn render_error_toon_classes_write_containment_errors() {
+    let empty = FirkinError::EmptyBarrel {
+        entry: "index".to_owned(),
+        path: Utf8PathBuf::from("/proj/src/index.ts"),
+        existing_exports: 2,
+    };
+    assert_eq!(
+        render_error(&empty, RenderFormat::Toon).unwrap(),
+        "error: conflict\nmessage: \"[firkin::write::empty_barrel] refusing to replace /proj/src/index.ts (2 existing exports) with an empty barrel: entry `index` matched no exports\"\nexit_code: 1\nhelp[1]: \"the tsconfig file set may match no scanned files (for example a `files`-only tsconfig); run `firkin explain`, or re-run with --force\""
+    );
+    let collision = FirkinError::OutputCollision {
+        output: Utf8PathBuf::from("/proj/src/index.ts"),
+        first_entry: "a".to_owned(),
+        first_project: Utf8PathBuf::from("/proj"),
+        second_entry: "b".to_owned(),
+        second_project: Utf8PathBuf::from("/proj/nested"),
+    };
+    assert_eq!(
+        render_error(&collision, RenderFormat::Toon).unwrap(),
+        "error: conflict\nmessage: \"[firkin::workspace::output_collision] output collision at /proj/src/index.ts: claimed by entry `a` in /proj and entry `b` in /proj/nested\"\nexit_code: 1\nhelp[1]: give each entry a distinct barrel output path"
+    );
+    let escape = FirkinError::EntryPathEscapesRoot {
+        entry: "index".to_owned(),
+        path: Utf8PathBuf::from("/proj/src/index.ts"),
+        resolved: Some(Utf8PathBuf::from("/outside/index.ts")),
+        root: Utf8PathBuf::from("/proj"),
+    };
+    assert_eq!(
+        render_error(&escape, RenderFormat::Toon).unwrap(),
+        "error: invalid_input\nmessage: \"[firkin::config::entry_escape] entry `index` path `/proj/src/index.ts` resolves to `/outside/index.ts` outside project root `/proj`\"\nexit_code: 2\nhelp[1]: keep every entry output path inside the project root"
+    );
+}
+
+#[test]
 fn render_generate_formats_text_json_and_toon_consistently() {
     let base = Utf8PathBuf::from("/proj");
     let entries = vec![

@@ -297,7 +297,9 @@ impl Session {
             project_diagnostics.dedup();
         }
 
-        Ok(ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics })
+        let plan = ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics };
+        check_output_collisions(std::slice::from_ref(&plan))?;
+        Ok(plan)
     }
 
     /// Scans, analyzes and generates one entry of a project, returning the `omit` names its barrel matched.
