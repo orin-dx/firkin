@@ -52,7 +52,7 @@ firkin watch              # regenerate on save using a shared in-memory cache
 firkin --workspace        # run every package in a moon/pnpm/npm monorepo in one process
 ```
 
-`firkin` refuses to overwrite an existing file containing hand-written non-barrel code unless you pass `--force`.
+`firkin` refuses to overwrite an existing file containing hand-written non-barrel code, or to replace a barrel that has exports with an empty one, unless you pass `--force`. It never writes outside the project root, even through a symlinked directory.
 
 ### What it generates
 
