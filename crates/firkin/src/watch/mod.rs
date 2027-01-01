@@ -207,7 +207,8 @@ where
                 pending.reload_target = false;
                 if let Err(err) = refresh_target(&mut target) {
                     last_cycle_had_error = true;
-                    let diag = Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WatchCycleError, err.to_string(), None);
+                    let diag =
+                        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WatchCycleError, err.to_string(), None);
                     on_cycle(&[], &[diag], &RunStats::default());
                     continue;
                 }
@@ -239,7 +240,8 @@ where
                 Err(err) => {
                     let cycle_stats = session.stats_since(&cycle_baseline);
                     last_cycle_had_error = true;
-                    let diag = Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WatchCycleError, err.to_string(), None);
+                    let diag =
+                        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WatchCycleError, err.to_string(), None);
                     on_cycle(&[], &[diag], &cycle_stats);
                 }
             }

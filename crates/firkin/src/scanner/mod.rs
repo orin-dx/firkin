@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 
 use crate::error::Result;
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath, ResolvedEntry, ValueSource,
+    DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath, ResolvedEntry,
+    ValueSource,
 };
 
 mod explain;
@@ -236,6 +237,10 @@ pub fn is_default_floor_excluded(file_name: &str) -> bool {
 /// # Ok(())
 /// # }
 /// ```
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "every caller propagates the `Result`; dropping it is a signature change of its own"
+)]
 pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
     let mut result = ScanResult::default();
     let user_matchers = compile_user_globs(req.user_exclude_globs, &mut result.diagnostics);

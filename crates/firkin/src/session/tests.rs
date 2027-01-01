@@ -484,7 +484,8 @@ fn empty_tsconfig_match_through_files_warns_and_names_files() {
 
 #[test]
 fn discovery_diagnostics_are_returned_for_workspace_targets_only() {
-    let codes: Vec<_> = workspace_target(0, 0).discovery_diagnostics().iter().map(|d| d.code.as_str().to_owned()).collect();
+    let codes: Vec<_> =
+        workspace_target(0, 0).discovery_diagnostics().iter().map(|d| d.code.as_str().to_owned()).collect();
     assert_eq!(codes, vec!["workspace.walk-error".to_owned()]);
 
     let single = ExecutionTarget::Single {

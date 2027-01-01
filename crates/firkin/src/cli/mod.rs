@@ -367,9 +367,14 @@ fn run_pipeline<W: std::io::Write>(
 }
 
 fn workspace_error_diag(project_root: &Utf8Path, err: &FirkinError) -> Diagnostic {
-    Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WorkspaceProjectError, err.to_string(), Some(project_root.to_owned()))
-        .with_field("errorCode", err.code())
-        .with_field("errorClass", if err.is_config_or_usage_error() { "config" } else { "runtime" })
+    Diagnostic::new(
+        DiagnosticLevel::Error,
+        DiagnosticCode::WorkspaceProjectError,
+        err.to_string(),
+        Some(project_root.to_owned()),
+    )
+    .with_field("errorCode", err.code())
+    .with_field("errorClass", if err.is_config_or_usage_error() { "config" } else { "runtime" })
 }
 
 fn workspace_exit_code(stale: bool, has_err: bool, has_config_error: bool) -> ExitCode {

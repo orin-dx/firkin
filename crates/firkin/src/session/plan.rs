@@ -21,7 +21,8 @@ use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, exclude_reason, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
 use crate::types::{
-    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry, ValueSource,
+    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry,
+    ValueSource,
 };
 use crate::workspace::check_output_collisions;
 

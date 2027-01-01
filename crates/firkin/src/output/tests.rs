@@ -5,9 +5,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use super::*;
 use crate::error::FirkinError;
 use crate::types::{
-    CyclePolicy, DepthMode, Diagnostic, DiagnosticCode, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision,
-    OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, RunStats, TypeFormat,
-    ValueSource,
+    CyclePolicy, DepthMode, Diagnostic, DiagnosticCode, EntryGenerateResult, EntryPlan, EntryVerifyResult,
+    ExcludeReason, FileDecision, OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry,
+    ResolvedExtension, RunStats, TypeFormat, ValueSource,
 };
 
 fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_count: usize) -> EntryGenerateResult {
@@ -350,7 +350,12 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
             "cycle detected",
             Some(base.join("src/broken.ts")),
         ),
-        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "derived specifier note", None),
+        Diagnostic::new(
+            DiagnosticLevel::Info,
+            DiagnosticCode::DerivedSpecifierExtension,
+            "derived specifier note",
+            None,
+        ),
         Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::ScanNestedProject, "non-derived note", None),
     ];
     let stats = RunStats { files_scanned: 10, files_parsed: 7, cache_hits: 3, resolvers_created: 2 };
@@ -408,8 +413,13 @@ fn render_generate_json_includes_diagnostics_skipped_files_and_verbose_filtering
     let mut e1 = sample_generate_entry("index", base.join("src/index.ts"), true, 3);
     e1.excluded_counts.insert(ExcludeReason::DefaultFloor, 2);
     e1.diagnostics.push(
-        Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::CycleBarrelSelfImport, "self import", Some(base.join("src/a.ts")))
-            .with_field("target", "src/index.ts"),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::CycleBarrelSelfImport,
+            "self import",
+            Some(base.join("src/a.ts")),
+        )
+        .with_field("target", "src/index.ts"),
     );
 
     let project_diags = vec![
@@ -508,8 +518,18 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
         vec!["OldThing".to_owned()],
     );
     let diags = vec![
-        Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::ExportDuplicate, "warning detail", Some(base.join("src/a.ts"))),
-        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::ParseSyntaxError, "error detail", Some(base.join("src/b.ts"))),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::ExportDuplicate,
+            "warning detail",
+            Some(base.join("src/a.ts")),
+        ),
+        Diagnostic::new(
+            DiagnosticLevel::Error,
+            DiagnosticCode::ParseSyntaxError,
+            "error detail",
+            Some(base.join("src/b.ts")),
+        ),
         Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "derived ext", None),
     ];
 

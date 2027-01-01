@@ -9,8 +9,8 @@ use oxc_syntax::identifier::is_identifier_name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::types::{
-    Diagnostic, DiagnosticCode, DiagnosticLevel, ExportItem, ExportKind, ExportOrigin, FileExports, OmitReason, RelativePath,
-    ResolvedExtension, TypeFormat,
+    Diagnostic, DiagnosticCode, DiagnosticLevel, ExportItem, ExportKind, ExportOrigin, FileExports, OmitReason,
+    RelativePath, ResolvedExtension, TypeFormat,
 };
 
 /// Deterministic header comment prepended to non-empty generated barrels when enabled.

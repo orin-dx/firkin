@@ -52,6 +52,9 @@ lint: typos file-size
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+    # --all-targets pulls in the dev-dependency that enables `internals`; lint the shipped crate-private build too
+    cargo clippy --workspace --lib --bins --locked -- -D warnings
+    cargo clippy --workspace --lib --bins --no-default-features --locked -- -D warnings
 
 # Fail when a non-test Rust source file passes 600 lines; split it by responsibility
 file-size:

@@ -21,7 +21,9 @@ use super::resolve::{
 };
 use super::{PerFileOutcome, SharedEnv};
 use crate::file_io::into_utf8_path;
-use crate::types::{CyclePolicy, Diagnostic, DiagnosticCode, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
+use crate::types::{
+    CyclePolicy, Diagnostic, DiagnosticCode, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath,
+};
 
 /// Classification of a star re-export target lookup.
 pub(super) enum StarResolution {
@@ -393,8 +395,9 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 None,
             ),
         };
-        let mut diag = Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::StarMissingTarget, message, Some(file_rel))
-            .with_field("specifier", specifier);
+        let mut diag =
+            Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::StarMissingTarget, message, Some(file_rel))
+                .with_field("specifier", specifier);
         if let Some(tried_rel) = tried_field {
             diag = diag.with_field("tried", tried_rel.as_str());
         }
