@@ -194,3 +194,44 @@ fn explain_file_in_disabled_project_reports_project_disabled() {
     assert_eq!(fq.excluded_by.as_deref(), Some("project disabled"));
     assert_eq!(fq.detail.as_deref(), Some("enabled = false"));
 }
+
+#[test]
+fn generate_report_has_no_error_when_only_warnings_and_infos_exist() {
+    let base = Utf8PathBuf::from("/proj");
+    let project_diags = vec![
+        Diagnostic::new(DiagnosticLevel::Warn, "project.warn", "warning", None),
+        Diagnostic::new(DiagnosticLevel::Info, "info.note", "note", None),
+    ];
+    let report = GenerateReport::from_results(&base, &[], &project_diags, &RunStats::default(), true);
+    assert_eq!(report.diagnostics.len(), 2);
+    assert!(!report.has_error);
+}
+
+#[test]
+fn explain_file_matches_diagnostics_by_relative_or_canonical_path() {
+    let dir = TempDir::new().unwrap();
+    let real = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap().join("real");
+    let link = real.with_file_name("link");
+    fs::create_dir_all(real.join("src")).unwrap();
+    fs::write(real.join("src/button.ts"), "export const Button = 1;\n").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let session = Session::new();
+    let mut plan = session.plan_project(&link, None, None, &ProjectOverrides::default()).unwrap();
+    plan.diagnostics.push(Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "test.via-link",
+        "via link",
+        Some(link.join("src/button.ts")),
+    ));
+    plan.diagnostics.push(Diagnostic::new(
+        DiagnosticLevel::Warn,
+        "test.via-real",
+        "via real",
+        Some(real.join("src/button.ts")),
+    ));
+
+    let report = ExplainReport::from_plan(&plan, Some(Utf8Path::new("src/button.ts")), false);
+    let codes: Vec<String> = report.file_query.unwrap().file_diagnostics.into_iter().map(|diag| diag.code).collect();
+    assert_eq!(codes, vec!["test.via-link".to_owned(), "test.via-real".to_owned()]);
+}

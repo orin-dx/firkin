@@ -170,3 +170,11 @@ fn shared_path_and_filename_helpers_classify_correctly() {
     std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
     assert!(is_ts_project_dir(&root));
 }
+
+#[test]
+fn rel_display_renders_dot_for_the_base_itself() {
+    let base = Utf8Path::new("/repo/packages/ui");
+    assert_eq!(rel_display(base, base), ".");
+    assert_eq!(rel_display(Utf8Path::new("/repo/packages/ui/src/index.ts"), base), "src/index.ts");
+    assert_eq!(rel_display(Utf8Path::new("/elsewhere/a.ts"), base), "/elsewhere/a.ts");
+}

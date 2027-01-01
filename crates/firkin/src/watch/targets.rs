@@ -219,12 +219,14 @@ impl ActiveWatches {
     }
 }
 
+/// Applies `update` to `watcher` and returns whether it registered new watches.
 pub(super) fn apply_watch_update<F>(
     watcher: &mut RecommendedWatcher,
     watch_state: &mut ActiveWatches,
     update: PendingWatchUpdate,
     on_cycle: &mut F,
-) where
+) -> bool
+where
     F: FnMut(&[EntryGenerateResult], &[Diagnostic], &RunStats),
 {
     // Unwatch removed/deleted paths best-effort so a vanished directory never blocks adding new watches.
@@ -233,10 +235,13 @@ pub(super) fn apply_watch_update<F>(
     }
     if update.watch_ops.is_empty() {
         watch_state.commit(update.next_state);
+        false
     } else if let Err(err) = watcher.update_paths(update.watch_ops) {
         emit_notify_warning(&err.source, on_cycle);
+        false
     } else {
         watch_state.commit(update.next_state);
+        true
     }
 }
 

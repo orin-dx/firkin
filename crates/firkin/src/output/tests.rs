@@ -892,3 +892,117 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
     assert!(toon.contains("projects[1]{project,tsconfig,entries,matched,excluded}:"));
     assert!(toon.contains("diagnostics[1]{level,code,file,message}:"));
 }
+
+fn report_diag(level: DiagnosticLevel, message: &str) -> ReportDiagnostic {
+    ReportDiagnostic {
+        level,
+        code: "test.code".to_owned(),
+        message: message.to_owned(),
+        file: None,
+        fields: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn text_diagnostics_keep_input_order_when_nothing_is_truncated() {
+    let diags = vec![report_diag(DiagnosticLevel::Warn, "first"), report_diag(DiagnosticLevel::Error, "second")];
+    let mut out = String::new();
+    render_text_diagnostics(&mut out, &diags, 2, false);
+    assert_eq!(out, "warn first\nerror second\n");
+}
+
+#[test]
+fn quiet_text_diagnostics_still_hint_at_hidden_errors() {
+    let diags = vec![
+        report_diag(DiagnosticLevel::Error, "one"),
+        report_diag(DiagnosticLevel::Warn, "noise"),
+        report_diag(DiagnosticLevel::Error, "two"),
+        report_diag(DiagnosticLevel::Error, "three"),
+    ];
+    let mut out = String::new();
+    render_text_diagnostics(&mut out, &diags, 2, true);
+    assert_eq!(out, "error one\nerror two\nhelp: showing 2 of 3 diagnostics; pass --limit 3\n");
+}
+
+#[test]
+fn toon_explain_lists_omitted_exports_only_when_some_were_left_out() {
+    let toon_opts = RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() };
+    let mut plan = sample_plan(Some(("tsconfig.json", &[])), false);
+    let without = render_explain(&plan, None, toon_opts).unwrap();
+    assert_eq!(without.lines().last(), Some("  hooks,src/hooks/index.ts,shallow,true"));
+
+    plan.entries[0].omitted_exports = BTreeMap::from([(OmitReason::DefaultExport, 2)]);
+    let with = render_explain(&plan, None, toon_opts).unwrap();
+    assert_eq!(with.lines().last(), Some("\"export default\": 2"));
+}
+
+#[test]
+fn toon_verify_keeps_entry_order_when_nothing_is_truncated() {
+    let base = Utf8PathBuf::from("/proj");
+    let ok = sample_verify_entry("a", base.join("src/a.ts"), true, Vec::new(), Vec::new());
+    let stale = sample_verify_entry("b", base.join("src/b.ts"), false, vec!["B".to_owned()], Vec::new());
+    let toon = RenderOptions { format: RenderFormat::Toon, limit: 2, ..RenderOptions::default() };
+    let rendered = render_verify(&base, &[ok, stale], &[], &RunStats::default(), toon).unwrap();
+    assert_eq!(
+        rendered,
+        concat!(
+            "verify[2]{file,status,missing,extra}:\n",
+            "  src/a.ts,ok,0,0\n",
+            "  src/b.ts,stale,1,0\n",
+            "inSync: false\n",
+            "stale: 1\n",
+            "ok: 1\n",
+            "help[1]: firkin generate to update",
+        )
+    );
+}
+
+#[test]
+fn text_workspace_explain_separates_projects_with_one_blank_line() {
+    let plan = sample_plan(Some(("tsconfig.json", &[])), false);
+    let rendered =
+        render_explain_workspace(Utf8Path::new("/"), &[plan.clone(), plan], &[], RenderOptions::default()).unwrap();
+    let project_block = concat!(
+        "project: proj\n",
+        "tsconfig: tsconfig.json (default)\n",
+        "type_format: declaration (default)\n",
+        "strip_internal: true (workspace defaults (/ws/firkin.toml))\n",
+        "specifier_extension: js (CLI flag)\n",
+        "cycles: warn (default)\n",
+        "header: false (/proj/firkin.toml)\n",
+        "exclude: src/secret.ts (default)\n",
+        "omit: none (default)\n",
+        "enabled: true (default)\n",
+        "entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)\n",
+        "files: 1 matched, 0 excluded\n",
+    );
+    assert_eq!(rendered, format!("{project_block}\n{project_block}"));
+}
+
+#[test]
+fn text_explain_reports_left_out_exports_only_when_some_were() {
+    let mut plan = sample_plan(Some(("tsconfig.json", &[])), false);
+    let without = render_explain(&plan, None, RenderOptions::default()).unwrap();
+    assert_eq!(without.lines().last(), Some("files: 1 matched, 0 excluded"));
+
+    plan.entries[0].omitted_exports = BTreeMap::from([(OmitReason::DefaultExport, 2)]);
+    let with = render_explain(&plan, None, RenderOptions::default()).unwrap();
+    assert_eq!(with.lines().last(), Some("exports: 2 left out (export default 2)"));
+}
+
+#[test]
+fn text_verify_keeps_entry_order_and_shows_the_diff_only_without_export_lists() {
+    let base = Utf8PathBuf::from("/proj");
+    let ok = sample_verify_entry("a", base.join("src/a.ts"), true, Vec::new(), Vec::new());
+    let mut listed = sample_verify_entry("b", base.join("src/b.ts"), false, vec!["B".to_owned()], Vec::new());
+    listed.diff = "+export { B } from \"./b\";".to_owned();
+    let mut diff_only = sample_verify_entry("c", base.join("src/c.ts"), false, Vec::new(), Vec::new());
+    diff_only.diff = "-// header".to_owned();
+
+    let text = RenderOptions { limit: 3, ..RenderOptions::default() };
+    let rendered = render_verify(&base, &[ok, listed, diff_only], &[], &RunStats::default(), text).unwrap();
+    assert_eq!(
+        rendered,
+        "ok src/a.ts\nstale src/b.ts\n  + B\nstale src/c.ts\n  -// header\nhelp: firkin generate to update\n"
+    );
+}

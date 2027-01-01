@@ -1224,6 +1224,41 @@ fn type_reexport_identity_golden_passes_tsc_under_isolated_modules() {
     let _ambiguous = run_tsc(&tsc, &root, &ISOLATED_BARREL_CHECK);
 }
 
+#[test]
+fn type_reexport_kind_barrel_passes_tsc_under_isolated_modules() {
+    let Some(tsc) = find_tsc() else {
+        return;
+    };
+    let (_dir, root) = common::copy_fixture("type-reexport-kind");
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let barrel = &plan.entries[0];
+    assert_eq!(barrel.output_path, root.join("src/index.ts"));
+    write(&root, "src/index.ts", &barrel.content);
+    let _project = run_tsc(&tsc, &root, &["--noEmit", "-p", "tsconfig.json"]);
+
+    // The intermediate files re-export types without `type`, which `isolatedModules` rejects in them; the barrel
+    // itself must add no error.
+    let mut errors: Vec<String> =
+        run_tsc_failing(&tsc, &root, &ISOLATED_BARREL_CHECK).lines().map(str::to_owned).collect();
+    errors.sort();
+    let ts1205 = "error TS1205: Re-exporting a type when 'isolatedModules' is enabled requires using 'export type'.";
+    let intermediates = [
+        "src/facade.ts(2,10)",
+        "src/imported.ts(2,10)",
+        "src/via-star.ts(1,10)",
+        "src/via-typed.ts(2,10)",
+        "src/via-typed.ts(2,36)",
+    ];
+    let expected: Vec<String> = intermediates.iter().map(|at| format!("{at}: {ts1205}")).collect();
+    assert_eq!(errors, expected);
+
+    // The same check rejects a type re-exported from an intermediate file as a value in the barrel.
+    write(&root, "src/index.ts", "export { FacadeShape } from \"./facade\";\n");
+    let errors: Vec<String> = run_tsc_failing(&tsc, &root, &ISOLATED_BARREL_CHECK).lines().map(str::to_owned).collect();
+    assert_eq!(errors, vec![format!("src/facade.ts(2,10): {ts1205}"), format!("src/index.ts(1,10): {ts1205}")]);
+}
+
 /// Entries whose barrels re-export each other around a cycle re-export each name from the member that declares it, so
 /// `tsc` accepts the barrel of the entry that declares it. `tsc` rejects the `export *` cycle the sources close through
 /// `e1` and `e2` whatever those barrels say, which is what `cycle.peer-barrel-import` warns about; this pins that set.
@@ -1266,13 +1301,7 @@ fn oracle_a_cycle_of_peer_barrels_typechecks() {
     let Some(tsc) = find_tsc() else {
         return;
     };
-    let output = Command::new(tsc)
-        .args(["--noEmit", "-p", "tsconfig.json"])
-        .current_dir(root.as_std_path())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_tsc_failing(&tsc, &root, &["--noEmit", "-p", "tsconfig.json"]);
     let errors: Vec<String> = stdout
         .lines()
         .filter_map(|line| line.split_once(": error "))

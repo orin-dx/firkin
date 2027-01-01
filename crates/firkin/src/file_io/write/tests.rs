@@ -164,3 +164,16 @@ fn a_symlink_cycle_stops_after_the_link_limit() {
     std::os::unix::fs::symlink("a", root.join("b")).unwrap();
     assert!(ensure_output_contained(&root, "index", &root.join("a/index.ts")).is_ok());
 }
+
+#[test]
+fn live_symlinks_resolve_physically_not_lexically() {
+    let (_dir, root) = temp_root();
+    let root = canonicalize_best_effort(&root);
+    std::fs::create_dir_all(root.join("real/deep/sub")).unwrap();
+    std::fs::create_dir_all(root.join("real/deep/x")).unwrap();
+    std::os::unix::fs::symlink(root.join("real/deep/sub"), root.join("link_sub")).unwrap();
+    // `link_sub/..` is `real/deep` on disk but `root` when read lexically.
+    std::os::unix::fs::symlink("link_sub/../x", root.join("out")).unwrap();
+
+    assert_eq!(resolve_directory(&root.join("out")), root.join("real/deep/x"));
+}

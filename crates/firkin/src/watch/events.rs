@@ -138,12 +138,26 @@ pub(super) fn record_config_impact(path: &Utf8Path, impact: &mut EventImpact) {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct PendingCycle {
     pub(super) deadline: Option<Instant>,
     pub(super) invalidated_tsconfigs: Vec<Utf8PathBuf>,
     pub(super) clear_all_cache: bool,
     pub(super) reload_target: bool,
+    /// Whether a relevant filesystem event asked for this cycle, as opposed to only a rescan.
+    pub(super) has_event: bool,
+}
+
+impl PendingCycle {
+    /// Schedules a rescan after new watches were registered. The watcher drops events that predate a watch, so a
+    /// change made between the scan that found a directory and the registration of its watch is seen only by
+    /// scanning again.
+    pub(super) fn schedule_rescan(&mut self, debounce: Duration) {
+        self.reload_target = true;
+        if self.deadline.is_none() {
+            self.deadline = Some(Instant::now() + debounce);
+        }
+    }
 }
 
 pub(super) fn apply_event(event: &Event, targets: &WatchTargets, debounce: Duration, pending: &mut PendingCycle) {
@@ -155,6 +169,7 @@ pub(super) fn apply_event(event: &Event, targets: &WatchTargets, debounce: Durat
                 pending.invalidated_tsconfigs.push(ts);
             }
         }
+        pending.has_event = true;
         pending.deadline = Some(Instant::now() + debounce);
     }
 }
