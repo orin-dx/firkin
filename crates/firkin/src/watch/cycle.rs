@@ -5,7 +5,7 @@ use super::events::PendingCycle;
 use crate::config::{ProjectOverrides, load_workspace_defaults};
 use crate::error::Result;
 use crate::session::{ExecutionTarget, LoadedWorkspaceDefaults, Session};
-use crate::types::{Diagnostic, DiagnosticLevel, EntryGenerateResult, ProjectPlan};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, ProjectPlan};
 use crate::workspace::discover_projects;
 
 pub(super) struct CycleOutput {
@@ -51,7 +51,7 @@ pub(super) fn execute_cycle(
                         diagnostics.push(
                             Diagnostic::new(
                                 DiagnosticLevel::Error,
-                                "workspace.project-error",
+                                DiagnosticCode::WorkspaceProjectError,
                                 err.to_string(),
                                 Some(plan.project_root.clone()),
                             )

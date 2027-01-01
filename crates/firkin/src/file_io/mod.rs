@@ -4,7 +4,9 @@ mod read;
 mod write;
 
 pub use read::{read_snapshot, read_stamp};
-pub use write::{atomic_write, write_if_changed};
+pub use write::atomic_write;
+#[cfg(any(test, feature = "internals"))]
+pub use write::write_if_changed;
 pub(crate) use write::{ensure_output_contained, output_identity};
 
 use std::fmt;
@@ -91,6 +93,7 @@ impl ContentHash {
     }
 
     /// Returns the raw 32-byte hash.
+    #[cfg(any(test, feature = "internals"))]
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }

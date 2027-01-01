@@ -6,10 +6,12 @@ use std::fmt;
 
 use camino::Utf8PathBuf;
 
+mod code;
 mod diagnostic;
 mod options;
 mod plan;
 
+pub use self::code::DiagnosticCode;
 pub use self::diagnostic::{Diagnostic, DiagnosticLevel};
 pub use self::options::{
     CyclePolicy, DepthMode, EntriesMode, OverrideSource, Provenanced, ResolvedExtension, SpecifierExtension,

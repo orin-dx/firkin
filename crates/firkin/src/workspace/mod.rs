@@ -18,7 +18,7 @@ use crate::config::{load_firkin_toml, package_json_workspaces_globs};
 use crate::error::{FirkinError, Result};
 use crate::file_io::{is_ts_project_dir, normalize_lexical, output_identity};
 use crate::scanner::DEFAULT_DENY_DIRS;
-use crate::types::{Diagnostic, DiagnosticLevel, ProjectPlan};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ProjectPlan};
 
 /// Monorepo workspace manager detected at a workspace root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,7 +119,7 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
             Err(err) => {
                 diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "workspace.walk-error",
+                    DiagnosticCode::WorkspaceWalkError,
                     format!("failed to read directory during workspace discovery: {err}"),
                     None,
                 ));
@@ -135,7 +135,7 @@ pub fn discover_projects(workspace_root: &Utf8Path, has_workspace_defaults: bool
             Err(raw) => {
                 diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "workspace.non-utf8-path",
+                    DiagnosticCode::WorkspaceNonUtf8Path,
                     format!("skipped non-UTF-8 directory `{}` during workspace discovery", raw.to_string_lossy()),
                     None,
                 ));
@@ -323,7 +323,7 @@ fn build_member_matcher(
             Err(err) => {
                 diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "workspace.invalid-glob",
+                    DiagnosticCode::WorkspaceInvalidGlob,
                     format!("ignoring invalid workspace member glob `{raw}`: {err}"),
                     Some(marker_path.to_owned()),
                 ));

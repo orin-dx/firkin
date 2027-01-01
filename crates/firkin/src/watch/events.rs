@@ -11,7 +11,7 @@ use notify::{Event, EventKind};
 
 use crate::file_io::{canonicalize_best_effort, is_tsconfig_filename, normalize_lexical};
 use crate::scanner::DEFAULT_DENY_DIRS;
-use crate::types::{Diagnostic, DiagnosticLevel, EntryGenerateResult, RunStats};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, RunStats};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct EventImpact {
@@ -191,7 +191,7 @@ where
 {
     let diag = Diagnostic::new(
         DiagnosticLevel::Warn,
-        "watch.notify-error",
+        DiagnosticCode::WatchNotifyError,
         format!("filesystem watcher reported an error: {err}"),
         None,
     );

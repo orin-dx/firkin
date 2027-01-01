@@ -2,9 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
-use firkin::Session;
-use firkin::config::EntryOverride;
 use firkin::types::{CyclePolicy, DepthMode, EntriesMode, OverrideSource, SpecifierExtension, TypeFormat};
+use firkin::{EntryOverride, Session};
 use napi::Status;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;

@@ -12,12 +12,18 @@ mod load;
 mod specifier;
 
 use self::file_set::SymlinkRemap;
-pub use self::load::{build_resolver, find_nearest_tsconfig, load_tsconfig};
+#[cfg(any(test, feature = "internals"))]
+pub use self::load::build_resolver;
+pub use self::load::{find_nearest_tsconfig, load_tsconfig};
 
 const CONFIG_DIR_VAR: &str = "${configDir}";
 
 /// Resolved TypeScript configuration and compiled file-set matchers for a project.
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    not(any(test, feature = "internals")),
+    allow(dead_code, reason = "settings the pipeline does not read yet are kept for `tsc --showConfig` comparison")
+)]
 pub struct LoadedTsconfig {
     /// Absolute path to the loaded `tsconfig.json` file.
     pub path: Utf8PathBuf,

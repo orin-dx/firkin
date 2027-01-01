@@ -14,7 +14,7 @@ use rustc_hash::FxHashSet;
 
 use crate::error::Result;
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath, ResolvedEntry, ValueSource,
+    DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath, ResolvedEntry, ValueSource,
 };
 
 mod explain;
@@ -243,7 +243,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
     if !req.entry.source_dir.is_dir() {
         result.diagnostics.push(Diagnostic::new(
             DiagnosticLevel::Warn,
-            "scan.missing-source-dir",
+            DiagnosticCode::ScanMissingSourceDir,
             format!(
                 "source directory `{}` does not exist; check entry `{}` output path",
                 req.entry.source_dir, req.entry.name
@@ -292,7 +292,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
             Err(err) => {
                 result.diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "scan.walk-error",
+                    DiagnosticCode::ScanWalkError,
                     format!("filesystem walk error: {err}"),
                     None,
                 ));

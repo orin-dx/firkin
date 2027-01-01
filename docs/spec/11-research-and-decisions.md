@@ -208,6 +208,11 @@ M9.1 builds the facts half of [ADR 0005](../adr/0005-module-facts-with-binding-i
 - **Own barrel count** ([02](02-baseline-behavior.md#facts-and-policy)). Gap: the spec asked for a count for the own-barrel step but named none. Fix: an `export *` of the entry's own barrel counts once as `own barrel`, like a tagged `export *` counts once as `@internal`. The own barrel file itself was already counted as a skipped file (`SelfOutput`), and the convention excludes as `ConventionInternal`.
 - **C2 on `main`.** M8.1 had already stopped the reproduction by refusing cached results walked under another entry barrel. That check is gone with the policy-free cache; the C2 tests now guard the new design.
 
+## API hygiene, M10.2 (2026-12-31)
+
+- **Diagnostic catalog** ([04](04-cycles-and-diagnostics.md#implemented-diagnostic-catalog)). Gap: the catalog missed six codes the code already emitted (`config.ignored-defaults`, `project.disabled`, `workspace.invalid-glob`, `workspace.non-utf8-path`, `workspace.skip-unchecked`, `workspace.walk-error`). Fix: they are listed, with `plan.peers-unsettled` from M9.3, and a unit test fails when the catalog and the `DiagnosticCode` enum list different codes.
+- **Tests of internals.** Narrowing the API to `pub(crate)` would cut off the integration tests and benches that drive pipeline stages directly. Fix: an unstable `internals` feature, enabled only by the crate's own dev-dependency on itself, makes those modules public again; release and NAPI builds do not enable it.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

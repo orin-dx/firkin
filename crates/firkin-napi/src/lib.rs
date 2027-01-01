@@ -8,15 +8,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use firkin::Session;
-use firkin::config::{EntryOverride, ProjectOverrides, load_workspace_defaults};
 use firkin::error::FirkinError;
-use firkin::file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, resolve_path};
 use firkin::report::{ExplainReport, GenerateReport, ReportDiagnostic, VerifyReport};
 use firkin::types::{
     CyclePolicy, DepthMode, EntriesMode, OverrideSource, ProjectPlan, RunStats, SpecifierExtension, TypeFormat,
 };
-use firkin::workspace::find_workspace_root;
+use firkin::{
+    EntryOverride, FileIoError, FileIoOp, ProjectOverrides, Session, canonicalize_best_effort, find_workspace_root,
+    into_utf8_path, load_workspace_defaults, resolve_path,
+};
 use napi::{Error as NapiError, Result as NapiResult, Status};
 
 static SESSION: LazyLock<Session> = LazyLock::new(Session::new);

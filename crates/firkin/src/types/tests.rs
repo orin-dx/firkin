@@ -19,10 +19,20 @@ fn relative_path_normalizes_separators_and_dot_prefix() {
 #[test]
 fn diagnostics_sort_by_file_code_message() {
     let mut diags = vec![
-        Diagnostic::new(DiagnosticLevel::Warn, "b.code", "msg", Some(Utf8PathBuf::from("b.ts"))),
-        Diagnostic::new(DiagnosticLevel::Warn, "a.code", "msg2", Some(Utf8PathBuf::from("a.ts"))),
-        Diagnostic::new(DiagnosticLevel::Warn, "a.code", "msg1", Some(Utf8PathBuf::from("a.ts"))),
-        Diagnostic::new(DiagnosticLevel::Info, "derived.x", "info", None),
+        Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::StarUnresolved, "msg", Some(Utf8PathBuf::from("b.ts"))),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::ConfigUnmatchedOmit,
+            "msg2",
+            Some(Utf8PathBuf::from("a.ts")),
+        ),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::ConfigUnmatchedOmit,
+            "msg1",
+            Some(Utf8PathBuf::from("a.ts")),
+        ),
+        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "info", None),
     ];
     Diagnostic::sort_deterministic(&mut diags);
     assert_eq!(diags[0].file, None);
@@ -97,9 +107,54 @@ fn display_implementations_cover_all_domain_types() {
         assert_eq!(reason.to_string(), expected);
     }
 
-    let d_file = Diagnostic::new(DiagnosticLevel::Error, "e.1", "boom", Some(Utf8PathBuf::from("a.ts")));
+    let d_file =
+        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::IoReadError, "boom", Some(Utf8PathBuf::from("a.ts")));
     assert_eq!(d_file.to_string(), "[error] a.ts: boom");
-    let d_no_file = Diagnostic::new(DiagnosticLevel::Info, "derived.x", "note", None);
+    let d_no_file = Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "note", None);
     assert_eq!(d_no_file.to_string(), "[info] note");
     assert!(d_no_file.is_derived_info());
+}
+
+/// Codes listed in the implemented diagnostic catalog, in table order.
+fn catalog_codes() -> Vec<&'static str> {
+    let spec = include_str!("../../../../docs/spec/04-cycles-and-diagnostics.md");
+    let table = spec.split("## Implemented diagnostic catalog").nth(1).unwrap();
+    table
+        .lines()
+        .skip_while(|line| !line.starts_with("| `"))
+        .take_while(|line| line.starts_with("| `"))
+        .map(|line| line.split('`').nth(1).unwrap())
+        .collect()
+}
+
+#[test]
+fn every_diagnostic_code_round_trips_through_its_wire_form() {
+    for &code in DiagnosticCode::ALL {
+        assert_eq!(code.as_str().parse::<DiagnosticCode>().unwrap(), code);
+        assert_eq!(code.to_string(), code.as_str());
+    }
+}
+
+#[test]
+fn diagnostic_catalog_lists_exactly_the_enum_codes() {
+    let mut enum_codes: Vec<&str> = DiagnosticCode::ALL.iter().map(|code| code.as_str()).collect();
+    enum_codes.sort_unstable();
+    let catalog = catalog_codes();
+    let mut sorted = catalog.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), catalog.len(), "catalog lists a code twice");
+    assert_eq!(sorted, enum_codes);
+    for code in catalog {
+        assert_eq!(code.parse::<DiagnosticCode>().unwrap().as_str(), code);
+    }
+}
+
+#[test]
+fn unknown_diagnostic_code_is_rejected_with_the_value() {
+    let err = "cycle.export_star".parse::<DiagnosticCode>().unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid value `cycle.export_star` for `diagnostic code`; expected one of: the dotted codes in the diagnostic catalog"
+    );
 }

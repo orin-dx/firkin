@@ -10,7 +10,8 @@ use camino::Utf8Path;
 use crate::file_io::{canonicalize_best_effort, rel_display};
 use crate::session::{aggregate_excluded_counts, aggregate_omitted_exports, explain_file_decision};
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ProjectPlan, RunStats, ValueSource,
+    DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ProjectPlan,
+    RunStats, ValueSource,
 };
 
 /// Diagnostic projected relative to a presentation base directory.
@@ -34,7 +35,7 @@ impl ReportDiagnostic {
     pub fn from_core(diag: &Diagnostic, base_dir: &Utf8Path) -> Self {
         Self {
             level: diag.level,
-            code: diag.code.clone(),
+            code: diag.code.as_str().to_owned(),
             message: diag.message.clone(),
             file: diag.file.as_deref().map(|path| rel_display(path, base_dir)),
             fields: diag.fields.clone(),
@@ -372,7 +373,7 @@ pub fn project_diagnostics_list(
 }
 
 fn build_file_explanation(plan: &ProjectPlan, query: &Utf8Path, include_derived: bool) -> FileExplanation {
-    let project_disabled = plan.diagnostics.iter().any(|diag| diag.code == "project.disabled");
+    let project_disabled = plan.diagnostics.iter().any(|diag| diag.code == DiagnosticCode::ProjectDisabled);
     let (decision, barrel) = explain_file_decision(plan, query);
     let included = !project_disabled && decision.entry.is_some();
     let queried_rel = decision.path.as_str();

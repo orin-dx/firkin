@@ -6,7 +6,7 @@ use std::io::Write;
 use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::NamedTempFile;
 
-use super::{FileIoError, FileIoOp, canonicalize_best_effort, normalize_lexical, normalize_lf};
+use super::{FileIoError, FileIoOp, canonicalize_best_effort, normalize_lexical};
 use crate::error::FirkinError;
 
 /// Requires the canonical parent directory of `output_path` to lie inside the canonical `project_root`.
@@ -100,10 +100,11 @@ fn follow_dangling_ancestor(path: &Utf8Path) -> Option<Utf8PathBuf> {
 /// Atomically writes `content` to `path` only if the existing LF-normalized content differs.
 ///
 /// Returns `Ok(true)` when the file was written, or `Ok(false)` when existing content already matched.
+#[cfg(any(test, feature = "internals"))]
 pub fn write_if_changed(path: &Utf8Path, content: &str) -> Result<bool, FileIoError> {
     match fs::read_to_string(path) {
         Ok(existing) => {
-            if normalize_lf(&existing) == normalize_lf(content) {
+            if super::normalize_lf(&existing) == super::normalize_lf(content) {
                 return Ok(false);
             }
         }

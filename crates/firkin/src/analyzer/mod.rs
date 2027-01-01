@@ -10,8 +10,6 @@ use oxc_resolver::Resolver;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::error::Result;
-use crate::file_io::read_snapshot;
 use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, ExportOrigin, FileExports, RelativePath};
 
 mod cache;
@@ -303,8 +301,9 @@ pub fn declares_own_exports(source: &str, file_hint: &Utf8Path) -> bool {
 /// assert!(barrel.is_pure_barrel);
 /// # Ok::<(), firkin::FirkinError>(())
 /// ```
-pub fn inspect_existing_barrel(path: &Utf8Path) -> Result<ExistingBarrel> {
-    let snap = read_snapshot(path)?;
+#[cfg(any(test, feature = "internals"))]
+pub fn inspect_existing_barrel(path: &Utf8Path) -> crate::error::Result<ExistingBarrel> {
+    let snap = crate::file_io::read_snapshot(path)?;
     Ok(inspect_barrel_source(&snap.content, path))
 }
 

@@ -10,14 +10,21 @@ mod firkin_toml;
 mod package_json;
 mod settings;
 
-pub use self::entries::{uses_package_json_entries, validate_entry_path};
+pub use self::entries::uses_package_json_entries;
+#[cfg(any(test, feature = "internals"))]
+pub use self::entries::validate_entry_path;
 pub(crate) use self::entry_refs::check_workspace_skip;
 pub use self::firkin_toml::{
-    CommonSettingsToml, DefaultsToml, EntriesToml, EntryOverrideToml, FirkinToml, WorkspaceToml, json_schema_string,
-    load_explicit_firkin_toml, load_firkin_toml, load_workspace_defaults, parse_firkin_toml,
+    CommonSettingsToml, DefaultsToml, FirkinToml, json_schema_string, load_explicit_firkin_toml, load_firkin_toml,
+    load_workspace_defaults,
 };
-pub use self::package_json::{PackageJsonInfo, read_nearest_package_type, read_package_json};
+#[cfg(any(test, feature = "internals"))]
+pub use self::firkin_toml::{EntriesToml, EntryOverrideToml, WorkspaceToml, parse_firkin_toml};
+#[cfg(any(test, feature = "internals"))]
+pub use self::package_json::read_nearest_package_type;
+pub use self::package_json::{PackageJsonInfo, read_package_json};
 pub(crate) use self::package_json::{find_nearest_package_json_path, package_json_workspaces_globs};
+#[cfg(any(test, feature = "internals"))]
 pub use self::settings::resolve_project_settings;
 pub(crate) use self::settings::resolve_project_settings_scoped;
 pub(crate) use self::settings::{configured_tsconfig, join_configured_tsconfig};
@@ -88,6 +95,7 @@ pub(crate) enum SkipScope {
 }
 
 /// Backwards-compatible alias for [`ProjectOverrides`].
+#[cfg(any(test, feature = "internals"))]
 pub type CliOverrides = ProjectOverrides;
 
 #[cfg(test)]

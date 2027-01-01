@@ -57,7 +57,7 @@ fn package_json_exports_define_entries_and_module_subpaths_are_published_as_writ
     let package_diags: Vec<(DiagnosticLevel, &str, String)> = plan
         .diagnostics
         .iter()
-        .filter(|d| d.code.starts_with("entries."))
+        .filter(|d| d.code.as_str().starts_with("entries."))
         .map(|d| (d.level, d.code.as_str(), d.message.clone()))
         .collect();
     assert_eq!(
@@ -100,7 +100,7 @@ fn package_json_exports_define_entries_and_module_subpaths_are_published_as_writ
     assert_eq!(config_plan.settings.entries.source, ValueSource::Default);
     assert_eq!(config_plan.entries.len(), 1);
     assert_eq!(config_plan.entries[0].name, "index");
-    assert_eq!(config_plan.diagnostics.iter().filter(|d| d.code.starts_with("entries.")).count(), 0);
+    assert_eq!(config_plan.diagnostics.iter().filter(|d| d.code.as_str().starts_with("entries.")).count(), 0);
 
     // An explicit `[entries]` table wins over `exports`.
     write_file(&root, "firkin.toml", "[entries]\nall = \"src/all.ts\"\n");

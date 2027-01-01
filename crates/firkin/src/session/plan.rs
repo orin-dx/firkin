@@ -21,7 +21,7 @@ use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, exclude_reason, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
 use crate::types::{
-    Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry, ValueSource,
+    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry, ValueSource,
 };
 use crate::workspace::check_output_collisions;
 
@@ -49,7 +49,7 @@ fn empty_tsconfig_match_diagnostic(
     }
     Some(Diagnostic::new(
         DiagnosticLevel::Warn,
-        "scan.empty-tsconfig-match",
+        DiagnosticCode::ScanEmptyTsconfigMatch,
         format!("tsconfig.json excluded all candidate files in `{source_dir}`; check {}", ts.selection_fields()),
         Some(source_dir.to_owned()),
     ))
@@ -75,7 +75,7 @@ fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched:
         .map(|name| {
             Diagnostic::new(
                 DiagnosticLevel::Warn,
-                "config.unmatched-omit",
+                DiagnosticCode::ConfigUnmatchedOmit,
                 format!("`omit` names `{name}`, which no barrel entry exports; remove it or fix the spelling"),
                 file.clone(),
             )
@@ -103,7 +103,7 @@ fn collect_project_diagnostics(
         if cfg.defaults.is_some() && !is_workspace_root_config {
             diagnostics.push(Diagnostic::new(
                 DiagnosticLevel::Warn,
-                "config.ignored-defaults",
+                DiagnosticCode::ConfigIgnoredDefaults,
                 "[defaults] is only read from a workspace root firkin.toml and is ignored here; set options at the top level instead",
                 Some(config_path.to_owned()),
             ));
@@ -123,7 +123,7 @@ fn collect_project_diagnostics(
                 diagnostics.push(
                     Diagnostic::new(
                         DiagnosticLevel::Warn,
-                        "entries.unmapped",
+                        DiagnosticCode::EntriesUnmapped,
                         format!("package.json export `{key}` could not be mapped unambiguously to a source file"),
                         Some(pkg.path.clone()),
                     )
@@ -134,7 +134,7 @@ fn collect_project_diagnostics(
                 diagnostics.push(
                     Diagnostic::new(
                         DiagnosticLevel::Info,
-                        "entries.unmapped",
+                        DiagnosticCode::EntriesUnmapped,
                         format!("package.json export `{key}` is a wildcard subpath that exposes files directly; no barrel is generated for it"),
                         Some(pkg.path.clone()),
                     )
@@ -150,7 +150,7 @@ fn collect_project_diagnostics(
                     diagnostics.push(
                         Diagnostic::new(
                             DiagnosticLevel::Info,
-                            "entries.module-target",
+                            DiagnosticCode::EntriesModuleTarget,
                             format!(
                                 "package.json export `{name}` maps to `{source}`, which declares its own exports; it is published as written, not generated as a barrel"
                             ),
@@ -165,7 +165,7 @@ fn collect_project_diagnostics(
         if !pkg.side_effects_false {
             diagnostics.push(Diagnostic::new(
                 DiagnosticLevel::Info,
-                "derived.lazy-barrel",
+                DiagnosticCode::DerivedLazyBarrel,
                 "package.json does not set `\"sideEffects\": false`; add it to unlock Rolldown and Rspack lazy barrel skipping",
                 Some(pkg.path.clone()),
             ));
@@ -174,7 +174,7 @@ fn collect_project_diagnostics(
     diagnostics.push(
         Diagnostic::new(
             DiagnosticLevel::Info,
-            "derived.specifier-extension",
+            DiagnosticCode::DerivedSpecifierExtension,
             format!(
                 "specifier_extension={} ({})",
                 settings.specifier_extension.value, settings.specifier_extension.source
@@ -273,7 +273,7 @@ impl Session {
             };
             project_diagnostics.push(Diagnostic::new(
                 DiagnosticLevel::Info,
-                "project.disabled",
+                DiagnosticCode::ProjectDisabled,
                 "project is disabled (`enabled = false`); skipping barrel generation",
                 file,
             ));
@@ -500,7 +500,7 @@ impl Session {
                     diagnostics.push(
                         Diagnostic::new(
                             DiagnosticLevel::Error,
-                            "workspace.project-error",
+                            DiagnosticCode::WorkspaceProjectError,
                             err.to_string(),
                             Some(root.clone()),
                         )
@@ -519,7 +519,7 @@ impl Session {
             diagnostics.push(
                 Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "workspace.skip-unchecked",
+                    DiagnosticCode::WorkspaceSkipUnchecked,
                     format!(
                         "--skip names not checked against every project because a project failed to plan: {}",
                         skip.join(", ")

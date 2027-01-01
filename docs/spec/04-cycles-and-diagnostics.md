@@ -75,12 +75,13 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 
 | Code | Default level | Meaning |
 | --- | --- | --- |
-| `cycle.export-star` | `warn` / `error` | Recursive `export *` loop encountered while following transitive star re-exports |
-| `cycle.barrel-self-import` | `warn` / `error` / `info` | File imports its own entry barrel (`info` for erased `import type`) |
-| `cycle.peer-barrel-import` | `warn` / `error` / `info` | File imports a peer entry's barrel (`info` for erased `import type`) |
-| `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
-| `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
+| `config.ignored-defaults` | `warn` | A `firkin.toml` that is not the workspace root's has a `[defaults]` table, which is ignored |
 | `config.unmatched-omit` | `warn` | A name in the project's own or CLI `omit` matches no export in any of the project's entries; workspace `[defaults]` names are not checked per member |
+| `cycle.barrel-self-import` | `warn` / `error` / `info` | File imports its own entry barrel (`info` for erased `import type`) |
+| `cycle.export-star` | `warn` / `error` | Recursive `export *` loop encountered while following transitive star re-exports |
+| `cycle.peer-barrel-import` | `warn` / `error` / `info` | File imports a peer entry's barrel (`info` for erased `import type`) |
+| `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
+| `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
 | `entries.module-target` | `info` | A `package.json` subpath maps to a file that declares its own exports; it is published as written and is not an entry |
 | `entries.unmapped` | `warn` / `info` | A `package.json` `exports` key could not be mapped unambiguously to a source file when entries come from `package.json` (`info` for wildcard subpaths, which expose files directly) |
 | `export.duplicate` | `warn` | Two scanned files export different bindings under the same name |
@@ -88,6 +89,8 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |
 | `parse.syntax-error` | `error` | OXC parser reported syntax errors in a source file |
+| `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels still changed after one replanning pass per entry and a confirming pass; `entries` lists them, and their barrels are from the last pass |
+| `project.disabled` | `info` | The project sets `enabled = false`, so no barrel is generated |
 | `scan.empty-tsconfig-match` | `warn` | `tsconfig.json` `include`/`files` matched zero files in the entry's source directory |
 | `scan.invalid-pattern` | `warn` | User-supplied exclude glob failed to compile |
 | `scan.missing-source-dir` | `warn` | Entry's source directory does not exist on disk |
@@ -101,5 +104,9 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `tsconfig.diagnostic` | `warn` | Warning or invalid glob reported while loading `tsconfig.json` |
 | `watch.cycle-error` | `error` | Watch rebuild failed for a project |
 | `watch.notify-error` | `warn` | File-watcher backend reported an error event |
+| `workspace.invalid-glob` | `warn` | A workspace member glob failed to compile and is ignored |
+| `workspace.non-utf8-path` | `warn` | Workspace discovery skipped a directory whose path is not valid UTF-8 |
 | `workspace.project-error` | `error` | One workspace project failed to plan or execute; sibling projects continue |
+| `workspace.skip-unchecked` | `warn` | `--skip` names were not checked against every project because a project failed to plan; `names` lists them |
 | `workspace.skipped-projects` | `info` | Summary count of projects skipped during workspace discovery (`enabled = false` or non-library heuristic) |
+| `workspace.walk-error` | `warn` | Filesystem walk error encountered during workspace discovery; discovery continues |

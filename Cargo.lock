@@ -1334,6 +1334,7 @@ dependencies = [
  "michi-core",
  "miette",
  "notify",
+ "orin-firkin",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

@@ -9,7 +9,7 @@ use oxc_syntax::identifier::is_identifier_name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::types::{
-    Diagnostic, DiagnosticLevel, ExportItem, ExportKind, ExportOrigin, FileExports, OmitReason, RelativePath,
+    Diagnostic, DiagnosticCode, DiagnosticLevel, ExportItem, ExportKind, ExportOrigin, FileExports, OmitReason, RelativePath,
     ResolvedExtension, TypeFormat,
 };
 
@@ -500,7 +500,7 @@ fn duplicate_export_diagnostic(
     let (losing, winning) = (losing.as_str(), winning.as_str());
     Diagnostic::new(
         DiagnosticLevel::Warn,
-        "export.duplicate",
+        DiagnosticCode::ExportDuplicate,
         format!("Duplicate export \"{name}\" from \"{losing}\", already exported from \"{winning}\""),
         Some(file),
     )
@@ -512,7 +512,7 @@ fn duplicate_export_diagnostic(
 fn specifier_collision_diagnostic(spec: &str, first: &RelativePath, second: &FileExports) -> Diagnostic {
     Diagnostic::new(
         DiagnosticLevel::Warn,
-        "export.specifier-collision",
+        DiagnosticCode::ExportSpecifierCollision,
         format!(
             "Module specifier \"{spec}\" is ambiguous between \"{}\" and \"{}\"; rename one file or use `specifier_extension = \"ts\"`",
             first.as_str(),
