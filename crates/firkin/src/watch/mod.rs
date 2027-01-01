@@ -116,6 +116,11 @@ pub fn is_relevant_change(path: &Utf8Path, territories: &[Utf8PathBuf], barrel_o
 /// workspace projects on manifest/config changes, and invoke `on_cycle` whenever a barrel changed,
 /// a non-derived diagnostic was emitted, or a previous cycle error cleared.
 ///
+/// Whenever new directories are watched, including at startup, one more cycle runs after the
+/// debounce window, so a change made between the scan that found a directory and its watch taking
+/// effect is not lost. That rescan invokes `on_cycle` only when it changed a barrel or cleared an
+/// error, never to repeat diagnostics.
+///
 /// # Examples
 /// ```no_run
 /// # use std::sync::atomic::AtomicBool;
@@ -161,17 +166,17 @@ where
     let mut watcher =
         RecommendedWatcher::new(tx, watcher_config).map_err(|err| map_notify_error(&fallback_path, &err))?;
 
+    let mut pending = PendingCycle::default();
     let mut watch_state = ActiveWatches::default();
     let initial_plan = watch_state.plan_update(&targets);
     if !initial_plan.watch_ops.is_empty() {
         watcher.update_paths(initial_plan.watch_ops).map_err(|err| map_update_paths_error(&fallback_path, &err))?;
+        pending.schedule_rescan(request.options.debounce);
     }
     watch_state.commit(initial_plan.next_state);
 
     let mut last_cycle_had_error = has_error_diagnostic(&initial.results, &initial.diagnostics);
     on_cycle(&initial.results, &initial.diagnostics, &initial_stats);
-
-    let mut pending = PendingCycle::default();
 
     while !stop.load(Ordering::Relaxed) {
         let timeout = next_poll_timeout(pending.deadline);
@@ -195,6 +200,7 @@ where
             && Instant::now() >= deadline
         {
             pending.deadline = None;
+            let rescan_only = !std::mem::take(&mut pending.has_event);
             apply_pending_invalidation(session, &mut pending);
 
             if pending.reload_target {
@@ -213,15 +219,18 @@ where
                     let cycle_stats = session.stats_since(&cycle_baseline);
                     targets = WatchTargets::from_plans(&cycle.plans, &target);
                     let update = watch_state.plan_update(&targets);
-                    apply_watch_update(&mut watcher, &mut watch_state, update, &mut on_cycle);
+                    if apply_watch_update(&mut watcher, &mut watch_state, update, &mut on_cycle) {
+                        pending.schedule_rescan(request.options.debounce);
+                    }
 
                     let current_has_error = has_error_diagnostic(&cycle.results, &cycle.diagnostics);
                     let recovered_from_error = last_cycle_had_error && !current_has_error;
                     last_cycle_had_error = current_has_error;
 
+                    // A rescan that changed nothing would only repeat the diagnostics of the cycle before it.
                     let any_changed = cycle.results.iter().any(|entry| entry.changed);
                     if any_changed
-                        || has_non_derived_diagnostics(&cycle.results, &cycle.diagnostics)
+                        || (!rescan_only && has_non_derived_diagnostics(&cycle.results, &cycle.diagnostics))
                         || recovered_from_error
                     {
                         on_cycle(&cycle.results, &cycle.diagnostics, &cycle_stats);
