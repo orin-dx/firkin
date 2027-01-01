@@ -1,0 +1,11 @@
+export { Both, origin } from "./base";
+export type { Point, Shape } from "./base";
+export { facadeOrigin } from "./facade";
+export type { FacadeShape } from "./facade";
+export type { ImportedShape } from "./imported";
+export { shapes } from "./ns";
+export type { TypedPoint, TypedShape } from "./typed";
+export { nsAgain } from "./via-ns";
+export { StarBoth } from "./via-star";
+export type { StarPoint } from "./via-star";
+export type { ChainPoint, ChainShape } from "./via-typed";

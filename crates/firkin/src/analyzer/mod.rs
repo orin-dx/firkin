@@ -161,20 +161,33 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     AnalyzeOutput { files: out_files, diagnostics }
 }
 
-/// Follows each export's origin through the other analyzed files until it reaches the declaring binding.
+/// Follows each export's origin through the other analyzed files until it reaches the declaring binding, and makes
+/// the export type-only when the declaration or any file on the way exports it as a type.
 ///
 /// A file only knows the next hop of a named re-export (`export { a } from "./b"`), so `b.ts`'s own record of `a`
 /// supplies the following hop. Chains are bounded by the number of known bindings, which also breaks re-export loops.
+/// A re-export written without `type` says nothing about the binding's kind, so the kind comes from along the chain;
+/// a chain that leaves the analyzed files keeps the kind the last analyzed file gave it.
 fn resolve_origin_chains(per_file: &mut [PerFileOutcome]) {
     let mut next_hop: FxHashMap<ExportOrigin, ExportOrigin> = FxHashMap::default();
+    // Keyed by the name a file exports the binding under, and by the binding a file declares, which may differ.
+    let mut exported_kind: FxHashMap<ExportOrigin, ExportKind> = FxHashMap::default();
+    let mut declared_kind: FxHashMap<ExportOrigin, ExportKind> = FxHashMap::default();
     for outcome in per_file.iter() {
         for item in &outcome.file_exports.exports {
+            let key = ExportOrigin { module: outcome.norm_path.clone(), name: item.name.clone() };
             if let Some(origin) = &item.origin {
-                let key = ExportOrigin { module: outcome.norm_path.clone(), name: item.name.clone() };
+                if origin.module == outcome.norm_path {
+                    declared_kind
+                        .entry(origin.clone())
+                        .and_modify(|kind| *kind = kind.merge(item.kind))
+                        .or_insert(item.kind);
+                }
                 if &key != origin {
-                    next_hop.insert(key, origin.clone());
+                    next_hop.insert(key.clone(), origin.clone());
                 }
             }
+            exported_kind.insert(key, item.kind);
         }
     }
     if next_hop.is_empty() {
@@ -185,12 +198,18 @@ fn resolve_origin_chains(per_file: &mut [PerFileOutcome]) {
             let Some(mut origin) = item.origin.take() else {
                 continue;
             };
+            let mut is_type = item.kind == ExportKind::Type;
             let mut hops = 0usize;
             while let Some(next) = next_hop.get(&origin)
                 && hops < next_hop.len()
             {
+                is_type |= exported_kind.get(&origin) == Some(&ExportKind::Type);
                 origin = next.clone();
                 hops += 1;
+            }
+            is_type |= declared_kind.get(&origin).or_else(|| exported_kind.get(&origin)) == Some(&ExportKind::Type);
+            if is_type {
+                item.kind = ExportKind::Type;
             }
             item.origin = Some(origin);
         }
