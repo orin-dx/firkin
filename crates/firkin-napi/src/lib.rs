@@ -30,6 +30,8 @@ static SESSION: LazyLock<Session> = LazyLock::new(Session::new);
 mod ffi;
 mod target;
 
+#[cfg(feature = "panic-trigger")]
+pub use ffi::panic_trigger::{panic_for_test, panic_for_test_async};
 pub use ffi::{
     GenerateTask, NapiDiagnostic, NapiEntryOverride, NapiExplainEntry, NapiExplainResult, NapiExplainSetting,
     NapiFileExplain, NapiGenerateEntryResult, NapiGenerateResult, NapiOptions, NapiRunStats, NapiVerifyEntryResult,

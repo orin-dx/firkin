@@ -105,7 +105,7 @@ Input is the per-entry export list from [Facts and policy](#facts-and-policy) pl
 
 1. Sort files by relative path, ascending.
 2. For each file with exports, compute the specifier from the relative path: strip `.ts`, `.tsx`, `.mts`, or `.cts` (or rewrite to `.js`/`.mjs`/`.cjs` under `nodenext`), then strip a trailing `/index` when extensionless (unless the whole path is just `index`). The strip applies in every depth mode.
-3. Leave out every `default` export and every name in `omit`, counting each per reason (`export default`, `omit`, `@internal`, and `own barrel` for an `export *` of the entry's own barrel). A name in the project's own `omit` that no file exports is a `config.unmatched-omit` warning.
+3. Leave out every `default` export and every name in `omit`, counting each per reason (`export default`, `omit`, `@internal`, `own barrel` for an `export *` of the entry's own barrel, and `export * cycle` for a re-export whose name only an `export *` cycle could bring in). A name in the project's own `omit` that no file exports is a `config.unmatched-omit` warning.
 4. Dedupe by binding: a binding exported by several files is emitted once ([Facts and policy](#facts-and-policy)).
 5. Two different bindings with the same name are a duplicate. The first binding in sorted order wins, unless it is only a type and a later one is a value; every file exporting a losing binding gets a warn diagnostic that names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
 6. Emit per type format:

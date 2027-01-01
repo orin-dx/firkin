@@ -281,7 +281,7 @@ pub(super) fn sorted_export_items(exports: FxHashMap<String, ExportKind>) -> Vec
 
 pub(super) fn sorted_bindings(exports: BindingMap) -> Vec<ExportItem> {
     let mut items: Vec<ExportItem> =
-        exports.into_iter().map(|(name, Binding { kind, origin })| ExportItem { name, kind, origin }).collect();
+        exports.into_iter().map(|(name, Binding { kind, origin, .. })| ExportItem { name, kind, origin }).collect();
     items.sort_by(|a, b| a.name.cmp(&b.name));
     items
 }

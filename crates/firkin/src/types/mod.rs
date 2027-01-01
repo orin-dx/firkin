@@ -105,6 +105,8 @@ pub enum OmitReason {
     Configured,
     /// An `export *` of the entry's own barrel, which would re-export the barrel's own output.
     OwnBarrel,
+    /// A re-export whose only route comes back around an `export *` cycle, so no file declares the name.
+    StarCycle,
 }
 
 impl fmt::Display for OmitReason {
@@ -114,6 +116,7 @@ impl fmt::Display for OmitReason {
             Self::Internal => f.write_str("@internal"),
             Self::Configured => f.write_str("omit"),
             Self::OwnBarrel => f.write_str("own barrel"),
+            Self::StarCycle => f.write_str("export * cycle"),
         }
     }
 }

@@ -9,7 +9,7 @@ fn origin(module: &str, name: &str) -> ExportOrigin {
 }
 
 fn bound(kind: ExportKind, module: &str, name: &str) -> Binding {
-    Binding { kind, origin: Some(origin(module, name)) }
+    Binding::new(kind, Some(origin(module, name)))
 }
 
 fn map(entries: &[(&str, Binding)]) -> BindingMap {
@@ -21,6 +21,7 @@ fn resolved(entries: &[(&str, Binding)], ambiguous: &[&str]) -> ResolvedExports 
         exports: map(entries),
         ambiguous: ambiguous.iter().map(|name| (*name).to_owned()).collect(),
         reaches_cut: false,
+        reaches_own_barrel: false,
     }
 }
 
@@ -86,12 +87,12 @@ fn default_never_passes_through_a_star_and_export_type_star_makes_types() {
 #[test]
 fn an_unknown_origin_cannot_be_shown_to_differ_so_the_first_star_keeps_the_name() {
     let mut table = ExportTable::default();
-    let unknown = resolved(&[("x", Binding { kind: ExportKind::Type, origin: None })], &[]);
+    let unknown = resolved(&[("x", Binding::new(ExportKind::Type, None))], &[]);
     let known = resolved(&[("x", bound(ExportKind::Value, "b.ts", "x"))], &[]);
 
     assert_eq!(table.merge_star(&unknown, false), Vec::new());
     assert_eq!(table.merge_star(&known, false), Vec::new());
-    assert_eq!(finish_alone(table), resolved(&[("x", Binding { kind: ExportKind::Value, origin: None })], &[]));
+    assert_eq!(finish_alone(table), resolved(&[("x", Binding::new(ExportKind::Value, None))], &[]));
 }
 
 #[test]
@@ -147,11 +148,47 @@ fn the_own_barrels_binding_of_a_name_agrees_with_any_other_binding_of_it() {
 fn a_named_reexport_missing_from_a_target_that_stars_the_own_barrel_stands_for_the_own_barrels_name() {
     let own = Utf8PathBuf::from("index.ts");
     let table = ExportTable::new(map(&[("z", bound(ExportKind::Value, "relay.ts", "z"))]), Some(own));
-    let relay = ResolvedExports { reaches_cut: true, ..resolved(&[], &[]) };
+    let relay = ResolvedExports { reaches_cut: true, reaches_own_barrel: true, ..resolved(&[], &[]) };
     let targets: FxHashMap<Utf8PathBuf, &ResolvedExports> =
         FxHashMap::from_iter([(Utf8PathBuf::from("relay.ts"), &relay)]);
 
     let mut expected = resolved(&[("z", bound(ExportKind::Value, "index.ts", "z"))], &[]);
     expected.reaches_cut = false;
     assert_eq!(table.finish(&targets), expected);
+}
+
+#[test]
+fn a_named_reexport_missing_from_a_target_with_only_a_cycle_cut_is_bound_through_the_cycle() {
+    let own = Utf8PathBuf::from("index.ts");
+    let table = ExportTable::new(map(&[("z", bound(ExportKind::Value, "relay.ts", "z"))]), Some(own));
+    let relay = ResolvedExports { reaches_cut: true, ..resolved(&[], &[]) };
+    let targets: FxHashMap<Utf8PathBuf, &ResolvedExports> =
+        FxHashMap::from_iter([(Utf8PathBuf::from("relay.ts"), &relay)]);
+
+    let mut through_cycle = bound(ExportKind::Value, "index.ts", "z");
+    through_cycle.through_cycle = true;
+    assert_eq!(table.finish(&targets), resolved(&[("z", through_cycle)], &[]));
+}
+
+#[test]
+fn a_star_that_reaches_the_own_barrel_by_any_route_clears_the_cycle_mark() {
+    let own = Utf8PathBuf::from("index.ts");
+    let mut through_cycle = bound(ExportKind::Value, "index.ts", "z");
+    through_cycle.through_cycle = true;
+    let via_cycle = resolved(&[("z", through_cycle.clone())], &[]);
+    let via_own = ResolvedExports {
+        reaches_cut: true,
+        reaches_own_barrel: true,
+        ..resolved(&[("z", bound(ExportKind::Value, "index.ts", "z"))], &[])
+    };
+    let mut table = ExportTable::new(BindingMap::default(), Some(own));
+    assert_eq!(table.merge_star(&via_cycle, false), Vec::new());
+    assert_eq!(table.merge_star(&via_own, false), Vec::new());
+
+    let expected = ResolvedExports {
+        reaches_cut: true,
+        reaches_own_barrel: true,
+        ..resolved(&[("z", bound(ExportKind::Value, "index.ts", "z"))], &[])
+    };
+    assert_eq!(finish_alone(table), expected);
 }

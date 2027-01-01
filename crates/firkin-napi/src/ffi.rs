@@ -8,6 +8,9 @@ use napi_derive::napi;
 
 use crate::{SESSION, contain_panic, explain_with_session, generate_with_session, verify_with_session};
 
+#[cfg(feature = "panic-trigger")]
+pub(crate) mod panic_trigger;
+
 /// Per-entry scanning overrides accepted in [`NapiOptions::entry`].
 #[napi(object)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

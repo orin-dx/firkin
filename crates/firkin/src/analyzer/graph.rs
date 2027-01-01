@@ -13,7 +13,7 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_allocator::Allocator;
 use oxc_span::SourceType;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::binding::{Binding, BindingMap, ExportTable, ResolvedExports};
 use super::diagnose::{ambiguous_star_diagnostic, barrel_import_diagnostics};
@@ -65,9 +65,11 @@ pub(super) fn analyze_one_file(
                         exports: Vec::new(),
                         internal_omitted: 0,
                         own_barrel_skipped: 0,
+                        star_cycle_skipped: 0,
                     },
                     diagnostics: vec![diag],
                     star_cycles: Vec::new(),
+                    cycle_bound: FxHashSet::default(),
                 };
             }
         }
@@ -78,6 +80,13 @@ pub(super) fn analyze_one_file(
         diagnostics.extend(barrel_import_diagnostics(&file.path, &file.imports, env));
     }
 
+    let cycle_bound = node
+        .bindings
+        .exports
+        .iter()
+        .filter(|(_, binding)| binding.through_cycle)
+        .map(|(name, _)| name.clone())
+        .collect();
     PerFileOutcome {
         file_exports: FileExports {
             rel_path: rel_path.clone(),
@@ -86,9 +95,11 @@ pub(super) fn analyze_one_file(
             exports: sorted_bindings(node.bindings.exports.clone()),
             internal_omitted: node.internal_omitted,
             own_barrel_skipped: node.own_barrel_skipped,
+            star_cycle_skipped: 0,
         },
         diagnostics,
         star_cycles: node.star_cycles(),
+        cycle_bound,
     }
 }
 
@@ -331,7 +342,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 }
                 OriginRef::Unknown => None,
             };
-            bindings.insert((*export_name).to_owned(), Binding { kind: *kind, origin });
+            bindings.insert((*export_name).to_owned(), Binding::new(*kind, origin));
         }
         followed.sort();
         followed.dedup();
@@ -428,7 +439,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             // a zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
             if self.env.norm_own_barrel.as_deref() == Some(target.as_path()) {
                 from.own_barrel_skipped += 1;
-                from.table.note_cut_star();
+                from.table.note_cut_star(true);
                 return Step::Done;
             }
 
@@ -436,7 +447,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 let mut chain = self.path[start..].to_vec();
                 chain.push(target);
                 from.items.push(StarItem::Cycle(chain));
-                from.table.note_cut_star();
+                from.table.note_cut_star(false);
                 from.low = from.low.min(start);
                 from.cyclic = true;
                 return Step::Done;

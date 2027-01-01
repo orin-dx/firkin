@@ -87,10 +87,15 @@ test-napi:
     #!/usr/bin/env bash
     set -euo pipefail
     moon run firkin-npm:build
+    lib="target/release/libfirkin_napi.$([ "$(uname -s)" = Darwin ] && echo dylib || echo so)"
+    # A second addon with the test-only `panic-trigger` entry points, built first so the shipped one is built last.
+    cargo build --release --locked -p firkin-napi --features panic-trigger
+    panic_addon="$(mktemp -d)/firkin_napi.node"
+    cp "$lib" "$panic_addon"
     cargo build --release --locked -p orin-firkin -p firkin-napi
     addon="$(mktemp -d)/firkin_napi.node"
-    cp target/release/libfirkin_napi.$([ "$(uname -s)" = Darwin ] && echo dylib || echo so) "$addon"
-    export FIRKIN_NATIVE_ADDON="$addon" FIRKIN_REQUIRE_NATIVE=1
+    cp "$lib" "$addon"
+    export FIRKIN_NATIVE_ADDON="$addon" FIRKIN_PANIC_ADDON="$panic_addon" FIRKIN_REQUIRE_NATIVE=1
     # The pack-install E2E runs node and pnpm in temp dirs, outside .prototools; pin them to the repo's versions.
     export PROTO_NODE_VERSION="$(node --version | tr -d v)" PROTO_PNPM_VERSION="$(pnpm --version)"
     node --test packages/firkin/test/native-e2e.test.mjs
