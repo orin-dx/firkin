@@ -1,0 +1,175 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7BBYEDC2V7M81997GM0NE3",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T00:46:22.882939Z",
+  "branch": "chore/release-0-1-0-prep",
+  "checkpoints_count": 3,
+  "save_step_count": 1,
+  "files_touched": [
+    ".changeset/0-initial-release.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "cb8c2a3786ad",
+  "previous_checkpoint_id": "01MB7A9PBWP6E2CHWMTGGZK632",
+  "checkpoint_transcript_start": 21653,
+  "transcript_lines_at_start": 21653,
+  "compact_transcript_start": 1464,
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 25271,
+    "cache_read_tokens": 2124568,
+    "output_tokens": 5279,
+    "api_call_count": 7,
+    "subagent_tokens": {
+      "input_tokens": 248,
+      "cache_creation_tokens": 329842,
+      "cache_read_tokens": 14841848,
+      "output_tokens": 86684,
+      "api_call_count": 122
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 2110,
+    "cache_creation_tokens": 4676251,
+    "cache_read_tokens": 229881313,
+    "output_tokens": 532942,
+    "api_call_count": 1040,
+    "subagent_tokens": {
+      "input_tokens": 6104,
+      "cache_creation_tokens": 14415953,
+      "cache_read_tokens": 447225972,
+      "output_tokens": 1787328,
+      "api_call_count": 3025
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1351,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1348,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 158
+  },
+  "summary": {
+    "intent": "Drive the multi-milestone Firkin roadmap (M8 finishing, M9, M10) forward in parallel using subagents, getting PRs #27 and #31 merged and preparing a 0.1.0 release.",
+    "outcome": "PRs #27 (M8.3) and #31 (M8.4) had main merged in and are green and conflict-free, awaiting merge. Three parallel lanes (M9.1 facts/policy, release readiness, mutation gaps) were started but had not reported yet.",
+    "learnings": {
+      "repo": [
+        "Repo uses `just lint` and `just test` as the checks; `just lint` enforces a function-length limit (a test at 101 lines failed lint and had to be split).",
+        "CI has an 'Entire Gates' job and a 'Main is red' job that is skipped when main is green.",
+        "Releases are driven by Callisto: merging the Callisto release PR #10 publishes `orin-firkin`, `firkin-napi` and `@orin-dx/firkin`.",
+        "Publishing needs `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` in repo secrets, or callisto-release.yml registered as npm trusted publisher.",
+        "ARCHITECTURE.md is a frequent merge-conflict point; resolutions combine both sides' rows/sentences.",
+        "Commits are signed and hooks run on merge commits; pushes to feature branches are non-force."
+      ],
+      "code": [
+        {
+          "path": "analyzer/graph.rs",
+          "finding": "`resolve_origin_module` uses `normalize_resolved` without retry on a miss, by M8.3 design; its doc comment says so. Star and barrel resolution do retry."
+        },
+        {
+          "path": "analyzer/mod.rs",
+          "finding": "`SharedEnv` now carries both `norm_files` (M8.3) and `memo` (main)."
+        },
+        {
+          "path": "session/plan.rs",
+          "finding": "`plan_project_scoped(…, SkipScope)` replaced main's `plan_project_here`; all plan entry points run inside `on_planning_threads`, and the extends-depth check lives in the tsconfig loader."
+        }
+      ],
+      "workflow": null
+    },
+    "friction": [
+      "Both PRs #27 and #31 needed merge-conflict resolution against the updated main.",
+      "`gh secret list` returned nothing, so registry secrets couldn't be confirmed.",
+      "Release PR #10's preview is stale and still has a 'Breaking' section."
+    ],
+    "open_items": [
+      "Merge PRs #27 and #31 to finish M8.",
+      "Entire Gates on #27 was still pending.",
+      "M9.1 build in progress; then M9.2 (bindings), M9.3 (inputs, peers, verify), then M10.1 and M10.2 in parallel.",
+      "Confirm `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` (or trusted publisher) before release.",
+      "Verify Callisto refreshes release PR #10 notes and check them before merging; plan 0.1.0 after #27/#31, M9 as 0.2.0.",
+      "Decide whether `resolve_origin_module` should get retry.",
+      "Release readiness and mutation-gap lanes have not reported; `.changeset/0-initial-release.md` was modified."
+    ]
+  }
+}
