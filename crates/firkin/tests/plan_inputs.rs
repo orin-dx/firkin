@@ -155,6 +155,8 @@ fn peer_barrels_converge_in_one_generate() {
     let golden_b = std::fs::read_to_string(root.join("expected/b.ts")).unwrap();
     assert_eq!(contents, vec![("a", golden_a.as_str()), ("b", golden_b.as_str())]);
     assert_eq!(planned.entries[0].export_names, vec!["ax", "x", "y"]);
+    let codes: Vec<&str> = planned.diagnostics.iter().map(|diag| diag.code.as_str()).collect();
+    assert!(!codes.contains(&"plan.peers-unsettled"), "converged barrels reported unsettled: {codes:?}");
     // `a` reads `b`'s barrel, so it also reads everything `b`'s plan read.
     assert!(planned.entries[0].inputs.contains(&root.join("src/b/y.ts")));
 

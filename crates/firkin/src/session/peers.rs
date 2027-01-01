@@ -12,7 +12,7 @@ use crate::types::{Diagnostic, DiagnosticLevel, ResolvedEntry};
 impl Session {
     /// Plans `entries`, then replans each entry that read a peer barrel, in dependency order, against the peers'
     /// current plans until a pass changes no plan. Returns the plans in `entries` order, each entry's inputs extended
-    /// with what its peers read, and a warning naming the entries that still changed after one pass per entry.
+    /// with what its peers read, and a warning naming the entries that still changed after one pass per entry and a confirming pass.
     ///
     /// The first plan of every entry reads each peer barrel as empty, so an entry learns which peers it reads even
     /// when their files do not exist yet.
@@ -31,7 +31,8 @@ impl Session {
         }
 
         let mut unsettled: Vec<String> = Vec::new();
-        for _ in 0..entries.len() {
+        // One pass per entry settles a dependency chain of any length; the extra pass confirms the last one.
+        for _ in 0..=entries.len() {
             unsettled.clear();
             for index in dependency_order(&planned, &outputs) {
                 let peer_plans: Vec<(Utf8PathBuf, String)> = outputs
@@ -53,7 +54,7 @@ impl Session {
         }
 
         add_peer_inputs(&mut planned, &outputs);
-        let warning = (!unsettled.is_empty()).then(|| unsettled_diagnostic(unsettled, entries.len()));
+        let warning = (!unsettled.is_empty()).then(|| unsettled_diagnostic(unsettled, entries.len() + 1));
         Ok((planned, warning))
     }
 }
