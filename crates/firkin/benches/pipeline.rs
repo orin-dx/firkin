@@ -155,6 +155,7 @@ fn bench_generator(c: &mut Criterion) {
                 exports,
                 internal_omitted: 0,
                 own_barrel_skipped: 0,
+                star_cycle_skipped: 0,
             }
         })
         .collect();
@@ -171,6 +172,7 @@ fn bench_generator(c: &mut Criterion) {
             exports,
             internal_omitted: 0,
             own_barrel_skipped: 0,
+            star_cycle_skipped: 0,
         });
     }
 

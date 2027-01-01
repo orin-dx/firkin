@@ -195,6 +195,24 @@ fn cycle_diagnostics_report_export_star_and_barrel_self_import() {
     );
 }
 
+/// A re-export of a name that only an `export *` cycle could bring in, with no `export *` of the own barrel anywhere,
+/// is counted as an `export *` cycle, not as the own barrel.
+#[test]
+fn a_reexport_hidden_by_a_plain_star_cycle_is_counted_as_a_star_cycle() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export { Z } from \"./b\";\nexport const A = 1;\n");
+    write(&root, "src/b.ts", "export * from \"./c\";\nexport const B = 2;\n");
+    write(&root, "src/c.ts", "export * from \"./b\";\nexport const C = 3;\n");
+    let cli = CliOverrides { header: Some(false), ..CliOverrides::default() };
+
+    let plan = Session::new().plan_project(&root, None, None, &cli).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.content, "export { A } from \"./a\";\nexport { B } from \"./b\";\nexport { C } from \"./c\";\n");
+    assert_eq!(entry.omitted_exports, BTreeMap::from([(firkin::types::OmitReason::StarCycle, 1)]));
+    assert_eq!(firkin::types::OmitReason::StarCycle.to_string(), "export * cycle");
+}
+
 #[test]
 fn safe_overwrite_guard_protects_handwritten_index_unless_forced() {
     let (_dir, root) = temp_root();

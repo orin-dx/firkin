@@ -104,6 +104,8 @@ struct PerFileOutcome {
     /// The diagnostics of this file's walk that no other file's outcome in the pass carries.
     diagnostics: Vec<Diagnostic>,
     star_cycles: Vec<Vec<Utf8PathBuf>>,
+    /// Names whose binding is the own barrel only because an `export *` cycle was cut on the way.
+    cycle_bound: FxHashSet<String>,
 }
 
 /// Analyzes TypeScript source files in parallel and returns deterministically ordered exports and diagnostics.
@@ -150,11 +152,13 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     per_file.sort_by(|a, b| a.file_exports.rel_path.cmp(&b.file_exports.rel_path));
 
     let mut out_files = Vec::with_capacity(per_file.len());
+    let mut cycle_bound = Vec::with_capacity(per_file.len());
     let mut diagnostics = Vec::new();
     let mut seen_cycles: FxHashSet<Vec<Utf8PathBuf>> = FxHashSet::default();
 
     for outcome in per_file {
         out_files.push(outcome.file_exports);
+        cycle_bound.push(outcome.cycle_bound);
         diagnostics.extend(outcome.diagnostics);
         emit_star_cycle_diagnostics(
             outcome.star_cycles,
@@ -166,7 +170,7 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     }
 
     if let Some(own) = &env.norm_own_barrel {
-        drop_own_barrel_exports(&mut out_files, own);
+        drop_own_barrel_exports(&mut out_files, &cycle_bound, own);
     }
     Diagnostic::sort_deterministic(&mut diagnostics);
     diagnostics.dedup();
@@ -176,8 +180,9 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
 /// Removes every export whose binding is the entry's own barrel: a name found only through the own barrel, reached
 /// back through a peer barrel, or around an `export *` cycle. The barrel then re-exports the name from a member whose
 /// binding is real, the declaring file when a member declares it. A name no member binds another way exists only
-/// because the barrel would export it, so it is left out and counted.
-fn drop_own_barrel_exports(files: &mut [FileExports], own: &Utf8Path) {
+/// because the barrel would export it, so it is left out and counted: as a cycle when only an `export *` cycle cut
+/// hid it (`cycle_bound`, per file), else as the own barrel.
+fn drop_own_barrel_exports(files: &mut [FileExports], cycle_bound: &[FxHashSet<String>], own: &Utf8Path) {
     let through_own = |item: &ExportItem| {
         item.origin.as_ref().is_some_and(|origin| binding::is_self_reference(origin, &item.name, Some(own)))
     };
@@ -187,19 +192,21 @@ fn drop_own_barrel_exports(files: &mut [FileExports], own: &Utf8Path) {
         .filter(|item| !through_own(item))
         .map(|item| item.name.clone())
         .collect();
-    for file in files {
-        let before = file.exports.len();
-        let mut counted = 0;
+    for (file, cycle_bound) in files.iter_mut().zip(cycle_bound) {
+        let (mut own_barrel, mut cycle) = (0, 0);
         file.exports.retain(|item| {
             let keep = !through_own(item);
             if !keep && !elsewhere.contains(&item.name) {
-                counted += 1;
+                if cycle_bound.contains(&item.name) {
+                    cycle += 1;
+                } else {
+                    own_barrel += 1;
+                }
             }
             keep
         });
-        if file.exports.len() != before {
-            file.own_barrel_skipped += counted;
-        }
+        file.own_barrel_skipped += own_barrel;
+        file.star_cycle_skipped += cycle;
     }
 }
 

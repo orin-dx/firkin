@@ -234,6 +234,10 @@ What [08](08-napi-and-plugins.md) said and what changed:
 - **Workspace targets.** Resolving through the CLI's function means a plugin at a workspace root with no `src/` runs every member. Inputs alone never bring back a member that failed to plan or a package added later, since neither has inputs, so the result also lists the unplanned member roots, the member directories and the workspace marker files, the same sets `watch` uses. A bundler fallback entry counts as an explicit entry, so a Vite library at a workspace root stays one project. A member whose generate fails rejects the call; the CLI turns it into a `workspace.project-error` diagnostic. `explain` returns one project's explanation, so at such a root it is a usage error naming the fix.
 - **Async panics.** `#[napi(catch_unwind)]` does not wrap an `AsyncTask`'s `compute`, which runs on a libuv thread, so a panic there would abort the host. Every entry point and the task's `compute` run inside one `contain_panic` helper.
 
+## Hardening, 0.2.0 (2026-12-31)
+
+- **Cycle-cut count** ([04](04-cycles-and-diagnostics.md#silent-drops-to-fix), [02](02-baseline-behavior.md)). Wrong: a named re-export whose name only an `export *` cycle could bring in was left out and counted as `own barrel`, though no `export *` of the own barrel was on its route. The binding to the own barrel stays, since a name that comes back around a peer-barrel cycle must agree with its declaring member. Fix: such a drop is counted as `export * cycle`; a route that passes the own barrel at any point still counts as `own barrel`. tsc rejects the source re-export (`TS2305`), so the name is bound nowhere and leaving it out loses nothing.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

@@ -103,6 +103,9 @@ pub struct FileExports {
     /// `export *` declarations of this file that name the entry's own barrel, which are never followed, and exports
     /// that reach back to the own barrel through a peer barrel with no member binding the name another way.
     pub own_barrel_skipped: usize,
+    /// Exports whose only route is an `export *` cycle cut with no member binding the name another way, so the name
+    /// is bound nowhere.
+    pub star_cycle_skipped: usize,
 }
 
 /// Planned barrel generation output for a single entry (pure computation, no disk writes).
