@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7A4HBG2KD56H3Z3FK0J9JJ",
+  "strategy": "manual-commit",
+  "branch": "m84-merge",
+  "checkpoints_count": 6,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 41655,
+    "cache_read_tokens": 3668403,
+    "output_tokens": 7576,
+    "api_call_count": 14,
+    "subagent_tokens": {
+      "input_tokens": 130,
+      "cache_creation_tokens": 169615,
+      "cache_read_tokens": 4441358,
+      "output_tokens": 20842,
+      "api_call_count": 62
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1302,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1299,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "452973debeb8f6ca827f0cc03bb42da3e782fc99"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Rw7Rbb9Xd3GDq6QxZNndVi",
+  "agent_id": "a27e1ab959aa37370",
+  "task_description": "Merge main into PR 28",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 65516,
+    "cache_read_tokens": 1347666,
+    "output_tokens": 7234,
+    "api_call_count": 22
+  },
+  "started_at": "2026-12-31T15:54:59.808138-08:00",
+  "completed_at": "2026-12-31T16:07:52.026033-08:00"
+}
