@@ -45,12 +45,12 @@ impl Session {
                 continue;
             }
             if seen.contains(&key) {
-                warning = Some(unsettled_diagnostic(changed, format!("pass {pass} repeats an earlier state")));
+                warning = Some(unsettled_diagnostic(changed, &format!("pass {pass} repeats an earlier state")));
                 break;
             }
             seen.push(key);
             if pass == MAX_PASSES {
-                warning = Some(unsettled_diagnostic(changed, format!("they still changed after {MAX_PASSES} passes")));
+                warning = Some(unsettled_diagnostic(changed, &format!("they still changed after {MAX_PASSES} passes")));
             }
         }
 
@@ -176,7 +176,7 @@ fn add_peer_inputs(planned: &mut [PlannedEntry], outputs: &[Utf8PathBuf]) {
     }
 }
 
-fn unsettled_diagnostic(mut names: Vec<String>, why: String) -> Diagnostic {
+fn unsettled_diagnostic(mut names: Vec<String>, why: &str) -> Diagnostic {
     names.sort();
     let list = names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
     Diagnostic::new(

@@ -270,7 +270,11 @@ fn schedule_rescan_reloads_the_target_without_counting_as_an_event() {
 
 #[test]
 fn apply_event_marks_only_relevant_events() {
-    let targets = WatchTargets { territories: vec![Utf8PathBuf::from("/proj/src")], ..WatchTargets::default() };
+    let targets = WatchTargets {
+        territories: vec![Utf8PathBuf::from("/proj/src")],
+        inputs: vec![Utf8PathBuf::from("/proj/src/button.ts")],
+        ..WatchTargets::default()
+    };
     let mut pending = PendingCycle::default();
 
     let css = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
