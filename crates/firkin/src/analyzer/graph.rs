@@ -1,4 +1,9 @@
 //! Per-file analysis that follows transitive `export *` chains, plus cycle and barrel self-import diagnostics.
+//!
+//! The walk keeps the current path on an explicit stack, so chain depth is bounded by memory, never by the thread
+//! stack. A target still on the path is a cycle and is cut there. A finished file's result is shared through the
+//! pass's memo and the parse cache whenever no cut below it reached a file above it, so each file's star exports are
+//! computed once per pass.
 
 use std::sync::Arc;
 
@@ -6,16 +11,16 @@ use camino::{Utf8Path, Utf8PathBuf};
 use oxc_allocator::Allocator;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::cache::CachedAnalysis;
-use super::parse::{
-    Binding, BindingMap, OriginRef, ParsedExport, RecordedImport, StarExport, parse_single_file, sorted_bindings,
-};
+use super::cache::ParseCacheKey;
+use super::memo::FileFacts;
+use super::node::{StarItem, StarNode};
+use super::parse::{Binding, BindingMap, OriginRef, ParsedExport, RecordedImport, StarExport, sorted_bindings};
 use super::resolve::{
-    format_rel_path, hash_dir_entries, is_in_node_modules, is_relative_specifier, normalize_resolved,
-    normalize_scanned, resolve_barrel_target, resolve_relative_fallback, resolve_star_target,
+    format_rel_path, is_in_node_modules, is_relative_specifier, normalize_resolved, normalize_scanned,
+    resolve_barrel_target, resolve_relative_fallback, resolve_star_target,
 };
-use super::{AnalyzeContext, PerFileOutcome, SharedEnv};
-use crate::file_io::{ContentHash, FileSnapshot, FileStamp, into_utf8_path, read_snapshot, read_stamp};
+use super::{PerFileOutcome, SharedEnv};
+use crate::file_io::{ContentHash, FileStamp, into_utf8_path};
 use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
 
 /// Classification of a star re-export target lookup.
@@ -26,24 +31,6 @@ pub(super) enum StarResolution {
     MissingTarget { tried: Option<Utf8PathBuf> },
 }
 
-/// Mutable recursion state while following transitive `export *` declarations.
-struct StarWalkState<'a> {
-    allocator: &'a mut Allocator,
-    ctx: &'a AnalyzeContext<'a>,
-    norm_root: &'a Utf8Path,
-    norm_files: &'a FxHashSet<Utf8PathBuf>,
-    norm_own_barrel: Option<&'a Utf8Path>,
-    stack: Vec<Utf8PathBuf>,
-    visited: FxHashMap<Utf8PathBuf, BindingMap>,
-    root_internal_omitted: usize,
-    deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
-    dir_deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
-    imports: Vec<(Utf8PathBuf, RecordedImport)>,
-    diagnostics: Vec<Diagnostic>,
-    star_cycles: Vec<Vec<Utf8PathBuf>>,
-    skip_cache: bool,
-}
-
 pub(super) fn analyze_one_file(
     allocator: &mut Allocator,
     rel_path: &RelativePath,
@@ -51,13 +38,21 @@ pub(super) fn analyze_one_file(
     env: &SharedEnv<'_>,
 ) -> PerFileOutcome {
     let norm_path = normalize_scanned(abs_path, &env.norm_root);
-    let cache_key = (norm_path.clone(), env.ctx.strip_internal, env.ctx.tsconfig_key.map(Utf8Path::to_path_buf));
 
-    let cached = if let Some(hit) = env.ctx.cache.lookup(&cache_key) {
-        hit
+    let known = env
+        .memo
+        .node(&norm_path)
+        .or_else(|| env.ctx.cache.lookup(&cache_key(env, &norm_path), env.norm_own_barrel.as_deref(), &env.memo));
+    let node = if let Some(node) = known {
+        // A hit is a root answered by an earlier pass's result, however this pass found it; counting by origin keeps
+        // the count independent of thread timing.
+        if node.pass != env.memo.pass {
+            env.ctx.cache.record_hit();
+        }
+        node
     } else {
-        let snap = match read_snapshot(&norm_path) {
-            Ok(snap) => snap,
+        match env.memo.facts(&norm_path, allocator, env.ctx) {
+            Ok(facts) => StarWalk::new(allocator, env).run(norm_path.clone(), facts),
             Err(err) => {
                 let file_rel = format_rel_path(&norm_path, &env.norm_root);
                 let diag = Diagnostic::new(
@@ -78,264 +73,355 @@ pub(super) fn analyze_one_file(
                     star_cycles: Vec::new(),
                 };
             }
-        };
-
-        let mut walk = StarWalkState {
-            allocator,
-            ctx: env.ctx,
-            norm_root: &env.norm_root,
-            norm_files: &env.norm_files,
-            norm_own_barrel: env.norm_own_barrel.as_deref(),
-            stack: Vec::new(),
-            visited: FxHashMap::default(),
-            root_internal_omitted: 0,
-            deps: FxHashMap::default(),
-            dir_deps: FxHashMap::default(),
-            imports: Vec::new(),
-            diagnostics: Vec::new(),
-            star_cycles: Vec::new(),
-            skip_cache: false,
-        };
-        let (exports_map, _hit_cycle) = walk.walk_loaded(&norm_path, &snap);
-
-        let mut deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)> =
-            walk.deps.into_iter().map(|(p, (stamp, hash))| (p, stamp, hash)).collect();
-        deps.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
-
-        let mut dir_deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)> =
-            walk.dir_deps.into_iter().map(|(p, (stamp, hash))| (p, stamp, hash)).collect();
-        dir_deps.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
-
-        let mut imports = walk.imports;
-        imports.sort();
-        imports.dedup();
-
-        let analysis = Arc::new(CachedAnalysis {
-            exports: sorted_bindings(exports_map),
-            internal_omitted: walk.root_internal_omitted,
-            imports,
-            deps,
-            dir_deps,
-            diagnostics: walk.diagnostics,
-            star_cycles: walk.star_cycles,
-        });
-        if !walk.skip_cache {
-            env.ctx.cache.insert(cache_key, Arc::clone(&analysis));
         }
-        analysis
     };
 
-    let mut diagnostics = cached.diagnostics.clone();
-    check_barrel_self_imports(&cached.imports, env, &mut diagnostics);
+    let (mut diagnostics, import_files) = node.unreported(&env.memo);
+    for file in import_files {
+        diagnostics.extend(barrel_import_diagnostics(&file.path, &file.imports, env));
+    }
 
     PerFileOutcome {
         norm_path,
         file_exports: FileExports {
             rel_path: rel_path.clone(),
             abs_path: abs_path.to_owned(),
-            exports: cached.exports.clone(),
-            internal_omitted: cached.internal_omitted,
+            exports: sorted_bindings(node.exports.clone()),
+            internal_omitted: node.internal_omitted,
         },
         diagnostics,
-        star_cycles: cached.star_cycles.clone(),
+        star_cycles: node.star_cycles(),
     }
 }
 
-impl StarWalkState<'_> {
-    fn walk_loaded(&mut self, path: &Utf8Path, snap: &FileSnapshot) -> (BindingMap, bool) {
-        self.deps.entry(path.to_owned()).or_insert((snap.stamp, snap.hash));
-        self.ctx.cache.record_parse();
+fn cache_key(env: &SharedEnv<'_>, path: &Utf8Path) -> ParseCacheKey {
+    (path.to_owned(), env.ctx.strip_internal, env.ctx.tsconfig_key.map(Utf8Path::to_path_buf))
+}
 
-        let parsed = parse_single_file(self.allocator, path, &snap.content, self.ctx.strip_internal);
-        if !parsed.parse_errors.is_empty() {
-            let joined = parsed.parse_errors.join("; ");
-            let file_rel = format_rel_path(path, self.norm_root);
-            self.diagnostics.push(Diagnostic::new(
+/// One file on the walk's current path, accumulating its result.
+struct Frame {
+    path: Utf8PathBuf,
+    facts: Arc<FileFacts>,
+    /// Position on the path; the root is 0.
+    depth: usize,
+    /// Whether the `export *` that led here was `export type *`.
+    via_type: bool,
+    next_star: usize,
+    /// Shallowest path position a cycle cut at or below this file led to.
+    low: usize,
+    exports: BindingMap,
+    items: Vec<StarItem>,
+    dir_deps: FxHashMap<Utf8PathBuf, (FileStamp, ContentHash)>,
+    skipped_barrel: Option<Utf8PathBuf>,
+    cacheable: bool,
+    cyclic: bool,
+}
+
+impl Frame {
+    fn open(path: Utf8PathBuf, facts: Arc<FileFacts>, depth: usize, via_type: bool, norm_root: &Utf8Path) -> Self {
+        let mut items = Vec::new();
+        let parse = &facts.parse;
+        if parse.parse_errors.is_empty() {
+            if parse.has_export_assignment {
+                items.push(StarItem::Diagnostic(Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "export.unsupported-assignment",
+                    "CommonJS `export =` assignment cannot be re-exported as an ES named export; use ES `export` declarations or exclude this file",
+                    Some(format_rel_path(&path, norm_root)),
+                )));
+            }
+        } else {
+            let joined = parse.parse_errors.join("; ");
+            items.push(StarItem::Diagnostic(Diagnostic::new(
                 DiagnosticLevel::Error,
                 "parse.syntax-error",
                 format!("parse error: {joined}; fix the syntax error so exports can be analyzed"),
-                Some(file_rel),
-            ));
-            return (FxHashMap::default(), false);
+                Some(format_rel_path(&path, norm_root)),
+            )));
         }
-
-        if parsed.has_export_assignment {
-            let file_rel = format_rel_path(path, self.norm_root);
-            self.diagnostics.push(Diagnostic::new(
-                DiagnosticLevel::Warn,
-                "export.unsupported-assignment",
-                "CommonJS `export =` assignment cannot be re-exported as an ES named export; use ES `export` declarations or exclude this file",
-                Some(file_rel),
-            ));
+        Self {
+            path,
+            facts,
+            depth,
+            via_type,
+            next_star: 0,
+            low: depth,
+            exports: BindingMap::default(),
+            items,
+            dir_deps: FxHashMap::default(),
+            skipped_barrel: None,
+            cacheable: true,
+            cyclic: false,
         }
+    }
 
-        for import in parsed.imports {
-            self.imports.push((path.to_owned(), import));
+    /// A file that failed to parse contributes its diagnostic only: no exports, imports or star targets.
+    fn parsed(&self) -> bool {
+        self.facts.parse.parse_errors.is_empty()
+    }
+
+    fn next_star(&mut self) -> Option<&StarExport> {
+        if !self.parsed() {
+            return None;
         }
+        let star = self.facts.parse.star_exports.get(self.next_star)?;
+        self.next_star += 1;
+        Some(star)
+    }
 
-        if self.stack.is_empty() {
-            self.root_internal_omitted = parsed.internal_omitted;
+    fn adopt(&mut self, child: Arc<StarNode>, via_type: bool) {
+        merge_star_child_exports(&mut self.exports, &child.exports, via_type);
+        self.cacheable &= child.cacheable;
+        self.cyclic |= child.cyclic;
+        self.items.push(StarItem::Child(child));
+    }
+
+    fn into_node(self, pass: u64) -> StarNode {
+        let imports = if self.parsed() { self.facts.parse.imports.clone() } else { Vec::new() };
+        let mut dir_deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)> =
+            self.dir_deps.into_iter().map(|(dir, (stamp, hash))| (dir, stamp, hash)).collect();
+        dir_deps.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+        StarNode {
+            stamp: self.facts.stamp,
+            hash: self.facts.hash,
+            path: self.path,
+            pass,
+            exports: self.exports,
+            internal_omitted: self.facts.parse.internal_omitted,
+            imports,
+            dir_deps,
+            items: self.items,
+            skipped_barrel: self.skipped_barrel,
+            cacheable: self.cacheable,
+            cyclic: self.cyclic,
+            shareable: self.low >= self.depth,
         }
+    }
+}
 
-        let mut exports = self.bind_parsed_exports(path, parsed.exports);
-        let mut hit_cycle = false;
-        self.stack.push(path.to_owned());
+/// What following one `export *` asks of the walk.
+enum Step {
+    /// The target was handled in place: a diagnostic, a cycle cut, or a result already known.
+    Done,
+    /// The target must be walked next.
+    Descend { target: Utf8PathBuf, facts: Arc<FileFacts>, via_type: bool },
+}
 
-        for star in parsed.star_exports {
-            if self.follow_star_export(path, &star, &mut exports) {
-                hit_cycle = true;
+/// Iterative `export *` walk from one root file.
+struct StarWalk<'w, 'e> {
+    allocator: &'w mut Allocator,
+    env: &'w SharedEnv<'e>,
+    /// Files on the current path, root first.
+    path: Vec<Utf8PathBuf>,
+    /// Position of each file on the current path.
+    on_path: FxHashMap<Utf8PathBuf, usize>,
+}
+
+impl<'w, 'e> StarWalk<'w, 'e> {
+    fn new(allocator: &'w mut Allocator, env: &'w SharedEnv<'e>) -> Self {
+        Self { allocator, env, path: Vec::new(), on_path: FxHashMap::default() }
+    }
+
+    fn run(mut self, root_path: Utf8PathBuf, facts: Arc<FileFacts>) -> Arc<StarNode> {
+        let mut root = self.open(root_path, facts, false);
+        let mut frames: Vec<Frame> = Vec::new();
+        loop {
+            let top = frames.last_mut().unwrap_or(&mut root);
+            if let Some(star) = top.next_star().map(|star| (star.specifier.clone(), star.is_type)) {
+                if let Step::Descend { target, facts, via_type } = self.follow(top, &star.0, star.1) {
+                    frames.push(self.open(target, facts, via_type));
+                }
+                continue;
             }
+            let Some(done) = frames.pop() else {
+                return self.close(root);
+            };
+            let (low, via_type) = (done.low, done.via_type);
+            let node = self.close(done);
+            let parent = frames.last_mut().unwrap_or(&mut root);
+            parent.low = parent.low.min(low);
+            parent.adopt(node, via_type);
         }
+    }
 
-        self.stack.pop();
-        if !hit_cycle {
-            self.visited.insert(path.to_owned(), exports.clone());
+    fn open(&mut self, path: Utf8PathBuf, facts: Arc<FileFacts>, via_type: bool) -> Frame {
+        let depth = self.path.len();
+        self.on_path.insert(path.clone(), depth);
+        self.path.push(path.clone());
+        let mut frame = Frame::open(path, facts, depth, via_type, &self.env.norm_root);
+        if frame.parsed() {
+            let facts = Arc::clone(&frame.facts);
+            frame.exports = self.bind_parsed_exports(&mut frame, &facts.parse.exports);
         }
-        (exports, hit_cycle)
+        frame
     }
 
     /// Turns one file's exports into bindings, resolving each re-export or import target to a file.
-    fn bind_parsed_exports(&mut self, path: &Utf8Path, parsed: FxHashMap<String, ParsedExport>) -> BindingMap {
-        let mut targets: FxHashMap<String, Option<Utf8PathBuf>> = FxHashMap::default();
+    fn bind_parsed_exports(&self, frame: &mut Frame, parsed: &FxHashMap<String, ParsedExport>) -> BindingMap {
+        let mut targets: FxHashMap<&str, Option<Utf8PathBuf>> = FxHashMap::default();
         let mut bindings = BindingMap::default();
         for (export_name, ParsedExport { kind, origin }) in parsed {
             let origin = match origin {
-                OriginRef::Local(local) => Some(ExportOrigin { module: path.to_owned(), name: local }),
+                OriginRef::Local(local) => Some(ExportOrigin { module: frame.path.clone(), name: local.clone() }),
                 OriginRef::Module { specifier, name } => {
-                    let target = if let Some(resolved) = targets.get(&specifier) {
+                    let target = if let Some(resolved) = targets.get(specifier.as_str()) {
                         resolved.clone()
                     } else {
-                        let resolved = self.resolve_origin_module(path, &specifier);
+                        let resolved = self.resolve_origin_module(frame, specifier);
                         targets.insert(specifier, resolved.clone());
                         resolved
                     };
-                    target.map(|module| ExportOrigin { module, name })
+                    target.map(|module| ExportOrigin { module, name: name.clone() })
                 }
                 OriginRef::Unknown => None,
             };
-            bindings.insert(export_name, Binding { kind, origin });
+            bindings.insert(export_name.clone(), Binding { kind: *kind, origin });
         }
         bindings
     }
 
     /// Resolves a named re-export or import target without the retrying and diagnostics `export *` needs, since an
     /// unresolved origin only means the export cannot be matched with another one.
-    fn resolve_origin_module(&mut self, from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
-        let resolved = if let Some(resolver) = self.ctx.resolver
-            && let Ok(res) = resolver.resolve_file(from_file.as_std_path(), specifier)
+    fn resolve_origin_module(&self, frame: &mut Frame, specifier: &str) -> Option<Utf8PathBuf> {
+        let resolved = if let Some(resolver) = self.env.ctx.resolver
+            && let Ok(res) = resolver.resolve_file(frame.path.as_std_path(), specifier)
             && let Ok(utf8) = into_utf8_path(res.into_path_buf())
         {
-            Some(normalize_resolved(&utf8, self.norm_files))
+            Some(normalize_resolved(&utf8, &self.env.norm_files))
         } else if is_relative_specifier(specifier) {
-            resolve_relative_fallback(from_file, specifier)
+            resolve_relative_fallback(&frame.path, specifier)
         } else {
             None
         };
         let target = resolved?;
-        if target.starts_with(self.norm_root) && !is_in_node_modules(&target, self.norm_root) {
-            self.record_star_dir_stamps(from_file, &target);
+        if target.starts_with(&self.env.norm_root) && !is_in_node_modules(&target, &self.env.norm_root) {
+            self.record_star_dir_stamps(frame, &target);
         }
         Some(target)
     }
 
-    fn record_star_dir_stamps(&mut self, from_file: &Utf8Path, target: &Utf8Path) {
-        if let Some(dir) = from_file.parent() {
-            self.record_dir_stamp(dir);
+    /// Takes a finished file off the path and publishes its result when no path-dependent cut shaped it.
+    fn close(&mut self, frame: Frame) -> Arc<StarNode> {
+        self.path.pop();
+        self.on_path.remove(&frame.path);
+        let node = Arc::new(frame.into_node(self.env.memo.pass));
+        if node.shareable {
+            self.env.memo.insert_node(&node);
+            if node.cacheable {
+                self.env.ctx.cache.insert(cache_key(self.env, &node.path), Arc::clone(&node));
+            }
+        }
+        node
+    }
+
+    /// Follows one `export *` from `from`, retrying resolution once when the resolver's cached answer names a file
+    /// that no longer exists.
+    fn follow(&mut self, from: &mut Frame, specifier: &str, is_type: bool) -> Step {
+        let mut retry_stale_resolution = true;
+        loop {
+            let target = match resolve_star_target(
+                &from.path,
+                specifier,
+                self.env.ctx.resolver,
+                &self.env.norm_root,
+                &self.env.norm_files,
+            ) {
+                StarResolution::Resolved(target) => target,
+                StarResolution::ExternalPackage => {
+                    self.push_unresolved_bare_diag(from, specifier);
+                    return Step::Done;
+                }
+                StarResolution::UnresolvedBare => {
+                    // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
+                    from.cacheable = false;
+                    self.push_unresolved_bare_diag(from, specifier);
+                    return Step::Done;
+                }
+                StarResolution::MissingTarget { tried } => {
+                    self.push_missing_target_diag(from, specifier, tried.as_deref());
+                    return Step::Done;
+                }
+            };
+
+            // Never follow `export *` into this entry's own barrel: it would re-import the entry's deleted exports in
+            // a zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
+            if self.env.norm_own_barrel.as_deref() == Some(target.as_path()) {
+                from.skipped_barrel = Some(target);
+                return Step::Done;
+            }
+
+            self.record_star_dir_stamps(from, &target);
+
+            if let Some(&start) = self.on_path.get(&target) {
+                let mut chain = self.path[start..].to_vec();
+                chain.push(target);
+                from.items.push(StarItem::Cycle(chain));
+                from.low = from.low.min(start);
+                from.cyclic = true;
+                return Step::Done;
+            }
+
+            if let Some(known) = self.known_result(&target) {
+                from.adopt(known, is_type);
+                return Step::Done;
+            }
+
+            if let Ok(facts) = self.env.memo.facts(&target, self.allocator, self.env.ctx) {
+                return Step::Descend { target, facts, via_type: is_type };
+            }
+            // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
+            // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
+            if retry_stale_resolution && let Some(resolver) = self.env.ctx.resolver {
+                resolver.clear_cache();
+                retry_stale_resolution = false;
+                continue;
+            }
+            self.push_missing_target_diag(from, specifier, Some(&target));
+            return Step::Done;
+        }
+    }
+
+    /// A finished result for `target` from this pass or the parse cache, when it does not depend on the current path:
+    /// a result with a cycle cut is reused only if its walk read no file on the path.
+    fn known_result(&self, target: &Utf8Path) -> Option<Arc<StarNode>> {
+        let env = self.env;
+        let node = env
+            .memo
+            .node(target)
+            .or_else(|| env.ctx.cache.lookup(&cache_key(env, target), env.norm_own_barrel.as_deref(), &env.memo))?;
+        if node.cyclic && node.reaches_any(&self.on_path) {
+            return None;
+        }
+        Some(node)
+    }
+
+    fn record_star_dir_stamps(&self, from: &mut Frame, target: &Utf8Path) {
+        if let Some(dir) = from.path.parent().map(Utf8Path::to_path_buf) {
+            self.record_dir_stamp(from, &dir);
         }
         if let Some(parent) = target.parent() {
-            self.record_dir_stamp(parent);
+            self.record_dir_stamp(from, parent);
             // When resolving to `foo/index.ts`, creating a sibling `foo.ts` modifies `foo`'s parent directory.
             if target.file_stem() == Some("index")
                 && let Some(grandparent) = parent.parent()
             {
-                self.record_dir_stamp(grandparent);
+                self.record_dir_stamp(from, grandparent);
             }
         }
     }
 
-    fn record_dir_stamp(&mut self, dir: &Utf8Path) {
-        if self.dir_deps.contains_key(dir) {
+    fn record_dir_stamp(&self, from: &mut Frame, dir: &Utf8Path) {
+        if from.dir_deps.contains_key(dir) {
             return;
         }
-        if let (Ok(stamp), Ok(hash)) = (read_stamp(dir), hash_dir_entries(dir)) {
-            self.dir_deps.insert(dir.to_owned(), (stamp, hash));
+        if let Some(stamp) = self.env.memo.dir_stamp(dir) {
+            from.dir_deps.insert(dir.to_owned(), stamp);
         }
     }
 
-    /// Follows a single `export *` target, returning `true` when it hit an active recursion cycle.
-    fn follow_star_export(&mut self, from_file: &Utf8Path, star: &StarExport, exports: &mut BindingMap) -> bool {
-        self.follow_star_target(from_file, star, exports, true)
-    }
-
-    fn follow_star_target(
-        &mut self,
-        from_file: &Utf8Path,
-        star: &StarExport,
-        exports: &mut BindingMap,
-        retry_stale_resolution: bool,
-    ) -> bool {
-        let target =
-            match resolve_star_target(from_file, &star.specifier, self.ctx.resolver, self.norm_root, self.norm_files) {
-                StarResolution::Resolved(target) => target,
-                StarResolution::ExternalPackage => {
-                    self.push_unresolved_bare_diag(from_file, &star.specifier);
-                    return false;
-                }
-                StarResolution::UnresolvedBare => {
-                    // Could be a `paths`-aliased target not yet created on disk; skip caching so creation is observed.
-                    self.skip_cache = true;
-                    self.push_unresolved_bare_diag(from_file, &star.specifier);
-                    return false;
-                }
-                StarResolution::MissingTarget { tried } => {
-                    self.push_missing_target_diag(from_file, &star.specifier, tried.as_deref());
-                    return false;
-                }
-            };
-
-        // Never follow `export *` into this entry's own barrel: it would re-import the entry's deleted exports in a
-        // zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
-        if self.is_own_barrel(&target) {
-            return false;
-        }
-
-        self.record_star_dir_stamps(from_file, &target);
-
-        if let Some(cycle_start) = self.stack.iter().position(|entry| entry == &target) {
-            let mut chain = self.stack[cycle_start..].to_vec();
-            chain.push(target);
-            self.star_cycles.push(chain);
-            return true;
-        }
-
-        if let Some(memoized) = self.visited.get(&target) {
-            merge_star_child_exports(exports, memoized, star.is_type);
-            return false;
-        }
-
-        let Ok(target_snap) = read_snapshot(&target) else {
-            // In a persistent Session, `oxc_resolver`'s internal FsCache may still point at a deleted file
-            // (e.g. `helpers.ts` replaced by `helpers/index.ts`); clear and retry resolution once.
-            if retry_stale_resolution && let Some(resolver) = self.ctx.resolver {
-                resolver.clear_cache();
-                return self.follow_star_target(from_file, star, exports, false);
-            }
-            self.push_missing_target_diag(from_file, &star.specifier, Some(&target));
-            return false;
-        };
-
-        let (child_exports, hit_cycle) = self.walk_loaded(&target, &target_snap);
-        merge_star_child_exports(exports, &child_exports, star.is_type);
-        hit_cycle
-    }
-
-    fn is_own_barrel(&self, target: &Utf8Path) -> bool {
-        self.norm_own_barrel == Some(target)
-    }
-
-    fn push_unresolved_bare_diag(&mut self, from_file: &Utf8Path, specifier: &str) {
-        let file_rel = format_rel_path(from_file, self.norm_root);
-        self.diagnostics.push(
+    fn push_unresolved_bare_diag(&self, from: &mut Frame, specifier: &str) {
+        let file_rel = format_rel_path(&from.path, &self.env.norm_root);
+        from.items.push(StarItem::Diagnostic(
             Diagnostic::new(
                 DiagnosticLevel::Warn,
                 "star.unresolved",
@@ -345,15 +431,15 @@ impl StarWalkState<'_> {
                 Some(file_rel),
             )
             .with_field("specifier", specifier),
-        );
+        ));
     }
 
-    fn push_missing_target_diag(&mut self, from_file: &Utf8Path, specifier: &str, tried: Option<&Utf8Path>) {
-        self.skip_cache = true;
-        let file_rel = format_rel_path(from_file, self.norm_root);
+    fn push_missing_target_diag(&self, from: &mut Frame, specifier: &str, tried: Option<&Utf8Path>) {
+        from.cacheable = false;
+        let file_rel = format_rel_path(&from.path, &self.env.norm_root);
         let (message, tried_field) = match tried {
             Some(tried_path) => {
-                let tried_rel = format_rel_path(tried_path, self.norm_root);
+                let tried_rel = format_rel_path(tried_path, &self.env.norm_root);
                 (
                     format!(
                         "missing target for `export * from \"{specifier}\"` (tried {tried_rel}); verify the path or remove the re-export"
@@ -371,7 +457,7 @@ impl StarWalkState<'_> {
         if let Some(tried_rel) = tried_field {
             diag = diag.with_field("tried", tried_rel.as_str());
         }
-        self.diagnostics.push(diag);
+        from.items.push(StarItem::Diagnostic(diag));
     }
 }
 
@@ -438,21 +524,22 @@ pub(super) fn emit_star_cycle_diagnostics(
     }
 }
 
-fn check_barrel_self_imports(
-    imports: &[(Utf8PathBuf, RecordedImport)],
-    env: &SharedEnv<'_>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+/// Reports each of `file_path`'s imports that resolves to the entry's own barrel or a peer barrel.
+fn barrel_import_diagnostics(file_path: &Utf8Path, imports: &[RecordedImport], env: &SharedEnv<'_>) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
     let runtime_level = match env.ctx.cycle_policy {
         CyclePolicy::Warn => DiagnosticLevel::Warn,
         CyclePolicy::Error => DiagnosticLevel::Error,
-        CyclePolicy::Off => return,
+        CyclePolicy::Off => return diagnostics,
     };
     if env.norm_barrels.is_empty() {
-        return;
+        return diagnostics;
     }
 
-    for (file_path, import) in imports {
+    let mut imports = imports.to_vec();
+    imports.sort();
+    imports.dedup();
+    for import in &imports {
         let Some(barrel_path) =
             resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels, &env.norm_files)
         else {
@@ -501,4 +588,5 @@ fn check_barrel_self_imports(
         }
         diagnostics.push(diag);
     }
+    diagnostics
 }

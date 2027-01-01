@@ -80,6 +80,9 @@ These numbers reflect `firkin watch`, the Vite and Rolldown plugins, and the lib
 | `generator_dedup_hot` | 100 files, 500 symbols | 104 us |
 | `full_pipeline` | 235 files, warm cache | 2.17 ms |
 | `workspace_verify_50_projects` | 50 packages, 400 files, warm cache | 3.99 ms |
+| `star_chain_500` | 500-file `export *` chain, every file scanned, cold session | 41.5 ms |
+
+`star_chain_500` was 2.66 s before the star walk became iterative and memoized per pass: each scanned file re-walked and re-parsed the rest of the chain. Both medians are from one macOS arm64 machine under heavy load from parallel builds, so they show the order of the change, not a stable baseline.
 
 Run locally with `cargo bench --bench pipeline`.
 

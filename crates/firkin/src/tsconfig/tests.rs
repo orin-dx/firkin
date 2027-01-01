@@ -593,3 +593,149 @@ fn symlinked_project_dir_maps_parent_relative_include_to_logical_paths() {
         [true, true, true, false]
     );
 }
+
+/// Writes `configs/c{i}.json` extending `c{i+1}` for `i` below `len - 1`, and returns the chain's first config.
+fn write_relative_extends_chain(root: &Utf8Path, len: usize) -> Utf8PathBuf {
+    for i in 0..len {
+        let body = if i + 1 < len { format!(r#"{{ "extends": "./c{}.json" }}"#, i + 1) } else { "{}".to_owned() };
+        write(&root.join(format!("configs/c{i}.json")), &body);
+    }
+    root.join("configs/c0.json")
+}
+
+#[test]
+fn extends_chain_of_sixty_four_configs_loads() {
+    let (_tmp, root) = temp_dir();
+    let first = write_relative_extends_chain(&root, 64);
+    let (loaded, _) = load_tsconfig(&first).unwrap();
+    assert_eq!(loaded.extended_paths.len(), 63);
+}
+
+#[test]
+fn extends_chain_of_sixty_five_configs_is_extends_depth_error_naming_first_config() {
+    let (_tmp, root) = temp_dir();
+    let first = write_relative_extends_chain(&root, 65);
+    let err = load_tsconfig(&first).unwrap_err();
+    assert_eq!(err.code(), "firkin::tsconfig::extends_depth");
+    let FirkinError::TsconfigExtendsDepth { path, limit } = err else { panic!("unexpected error: {err}") };
+    assert_eq!((path, limit), (first, 64));
+}
+
+#[test]
+fn extends_chain_thousands_deep_is_rejected_without_exhausting_the_stack() {
+    let (_tmp, root) = temp_dir();
+    let first = write_relative_extends_chain(&root, 2_000);
+    assert_eq!(load_tsconfig(&first).unwrap_err().code(), "firkin::tsconfig::extends_depth");
+}
+
+#[test]
+fn extends_depth_counts_package_and_array_targets() {
+    let (_tmp, root) = temp_dir();
+    // `tsconfig.json` -> ["./local.json", "@deep/c0"] -> node_modules chain of 64: 65 configs on the longest path.
+    write(&root.join("node_modules/@deep/package.json"), r#"{ "name": "@deep" }"#);
+    for i in 0..64 {
+        let body = if i + 1 < 64 { format!(r#"{{ "extends": "@deep/c{}" }}"#, i + 1) } else { "{}".to_owned() };
+        write(&root.join(format!("node_modules/@deep/c{i}.json")), &body);
+    }
+    write(&root.join("local.json"), "{}");
+    write(&root.join("tsconfig.json"), r#"{ "extends": ["./local.json", "@deep/c0"] }"#);
+    let err = load_tsconfig(&root.join("tsconfig.json")).unwrap_err();
+    assert_eq!(err.code(), "firkin::tsconfig::extends_depth");
+
+    // One link shorter: 64 configs on the longest path.
+    write(&root.join("tsconfig.json"), r#"{ "extends": ["./local.json", "@deep/c1"] }"#);
+    let (loaded, _) = load_tsconfig(&root.join("tsconfig.json")).unwrap();
+    assert_eq!(loaded.extended_paths.len(), 64);
+}
+
+#[test]
+fn extends_depth_measures_shared_array_bases_once() {
+    let (_tmp, root) = temp_dir();
+    // Forty levels of two configs that both extend both configs of the next level: 2^40 paths, 41 configs deep.
+    for level in 0..40 {
+        for side in ["a", "b"] {
+            let body = if level + 1 < 40 {
+                format!(r#"{{ "extends": ["./l{0}a.json", "./l{0}b.json"] }}"#, level + 1)
+            } else {
+                "{}".to_owned()
+            };
+            write(&root.join(format!("l{level}{side}.json")), &body);
+        }
+    }
+    write(&root.join("tsconfig.json"), r#"{ "extends": ["./l0a.json", "./l0b.json"] }"#);
+    let (loaded, _) = load_tsconfig(&root.join("tsconfig.json")).unwrap();
+    assert_eq!(loaded.extended_paths.len(), 80);
+}
+
+#[test]
+fn extends_depth_adds_a_measured_base_to_the_path_that_reaches_it_again() {
+    let (_tmp, root) = temp_dir();
+    // `short.json` reaches the 50-config `x` chain first (52 deep); `long0..long13` reach it again at 65 deep.
+    for i in 0..50 {
+        let body = if i + 1 < 50 { format!(r#"{{ "extends": "./x{}.json" }}"#, i + 1) } else { "{}".to_owned() };
+        write(&root.join(format!("x{i}.json")), &body);
+    }
+    for i in 0..14 {
+        let next = if i + 1 < 14 { format!("./long{}.json", i + 1) } else { "./x0.json".to_owned() };
+        write(&root.join(format!("long{i}.json")), &format!(r#"{{ "extends": "{next}" }}"#));
+    }
+    write(&root.join("short.json"), r#"{ "extends": "./x0.json" }"#);
+    write(&root.join("tsconfig.json"), r#"{ "extends": ["./short.json", "./long0.json"] }"#);
+    assert_eq!(load_tsconfig(&root.join("tsconfig.json")).unwrap_err().code(), "firkin::tsconfig::extends_depth");
+
+    write(&root.join("long13.json"), r#"{ "extends": "./x1.json" }"#);
+    let (loaded, _) = load_tsconfig(&root.join("tsconfig.json")).unwrap();
+    assert_eq!(loaded.extended_paths.len(), 65);
+}
+
+#[test]
+fn circular_extends_ends_the_depth_walk_and_is_reported_by_the_resolver() {
+    let (_tmp, root) = temp_dir();
+    let (a, b) = (root.join("a.json"), root.join("b.json"));
+    write(&a, r#"{ "extends": "./b.json" }"#);
+    write(&b, r#"{ "extends": "./a.json" }"#);
+    let (loaded, _) = load_tsconfig(&a).unwrap();
+    assert_eq!(loaded.extended_paths, vec![b.clone()]);
+    let messages: Vec<(&str, &str)> =
+        loaded.diagnostics.iter().map(|d| (d.code.as_str(), d.message.as_str())).collect();
+    let expected = format!("Tsconfig extends configs circularly: \"{a}\" -> \"{b}\" -> \"{a}\"");
+    assert_eq!(messages, vec![("tsconfig.diagnostic", expected.as_str())]);
+}
+
+#[test]
+fn extends_depth_counts_a_chain_that_reaches_a_circular_pair_through_another_path() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(&tsconfig, r#"{ "extends": ["./a.json", "./long0.json"] }"#);
+    write(&root.join("a.json"), r#"{ "extends": ["./b.json", "./x0.json"] }"#);
+    write(&root.join("b.json"), r#"{ "extends": "./a.json" }"#);
+    for i in 0..5 {
+        let next = if i + 1 < 5 { format!("./long{}.json", i + 1) } else { "./b.json".to_owned() };
+        write(&root.join(format!("long{i}.json")), &format!(r#"{{ "extends": "{next}" }}"#));
+    }
+    for i in 0..60 {
+        let body = if i + 1 < 60 { format!(r#"{{ "extends": "./x{}.json" }}"#, i + 1) } else { "{}".to_owned() };
+        write(&root.join(format!("x{i}.json")), &body);
+    }
+
+    // tsconfig -> long0..long4 -> b -> a -> x0..x59 holds 68 configs.
+    let FirkinError::TsconfigExtendsDepth { path, limit } = load_tsconfig(&tsconfig).unwrap_err() else {
+        panic!("expected an extends depth error")
+    };
+    assert_eq!((path, limit), (tsconfig, 64));
+}
+
+#[test]
+fn extends_depth_checks_the_chain_of_a_referenced_project() {
+    let (_tmp, root) = temp_dir();
+    let tsconfig = root.join("tsconfig.json");
+    write(&tsconfig, r#"{ "references": [{ "path": "./sub" }] }"#);
+    let sub = root.join("sub/tsconfig.json");
+    write(&sub, r#"{ "extends": "../configs/c0.json" }"#);
+    write_relative_extends_chain(&root, 64);
+
+    let FirkinError::TsconfigExtendsDepth { path, limit } = load_tsconfig(&tsconfig).unwrap_err() else {
+        panic!("expected an extends depth error")
+    };
+    assert_eq!((path, limit), (sub, 64));
+}

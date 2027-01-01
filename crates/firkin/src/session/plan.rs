@@ -7,6 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use rayon::prelude::*;
 
 use super::Session;
+use super::threads::on_planning_threads;
 use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
@@ -186,7 +187,19 @@ fn collect_project_diagnostics(
 
 impl Session {
     /// Computes a pure, side-effect-free [`ProjectPlan`] for a single project directory.
+    ///
+    /// Runs on the planning thread pool, whose threads have a stack deep enough for pathologically nested sources.
     pub fn plan_project(
+        &self,
+        project_root: &Utf8Path,
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        explicit_config: Option<&Utf8Path>,
+        overrides: &ProjectOverrides,
+    ) -> Result<ProjectPlan> {
+        on_planning_threads(|| self.plan_project_here(project_root, workspace_defaults, explicit_config, overrides))?
+    }
+
+    fn plan_project_here(
         &self,
         project_root: &Utf8Path,
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
@@ -380,10 +393,12 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<Vec<ProjectPlan>> {
-        let mut plans = projects
-            .par_iter()
-            .map(|root| self.plan_project(root, workspace_defaults, None, overrides))
-            .collect::<Result<Vec<_>>>()?;
+        let mut plans = on_planning_threads(|| {
+            projects
+                .par_iter()
+                .map(|root| self.plan_project_here(root, workspace_defaults, None, overrides))
+                .collect::<Result<Vec<_>>>()
+        })??;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
         check_output_collisions(&plans)?;
         Ok(plans)
@@ -397,10 +412,12 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<WorkspacePlanResult> {
-        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = projects
-            .par_iter()
-            .map(|root| (root, self.plan_project(root, workspace_defaults, None, overrides)))
-            .collect();
+        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = on_planning_threads(|| {
+            projects
+                .par_iter()
+                .map(|root| (root, self.plan_project_here(root, workspace_defaults, None, overrides)))
+                .collect()
+        })?;
 
         let mut plans = Vec::with_capacity(results.len());
         let mut diagnostics = Vec::new();
