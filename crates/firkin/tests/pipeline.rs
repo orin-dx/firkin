@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -499,4 +501,31 @@ fn shared_session_reuses_facts_across_strip_internal_settings() {
     assert_eq!(kept.entries[0].content, "export { A, Hidden } from \"./a\";\n");
     assert_eq!(kept, Session::new().plan_project(&root, None, None, &strip(false)).unwrap());
     assert_eq!((stats.files_parsed, stats.cache_hits), (0, 1));
+}
+
+/// Each export resolves to its declaring file and local name. One binding reached through several files is emitted
+/// once, from its declaring file, with the declaration's kind; a name two stars bind differently is left out of that
+/// module; a named re-export shadows a star.
+#[test]
+#[ignore = "binding identity lands with M9.2"]
+fn type_reexport_identity_barrel_follows_bindings() {
+    let (_dir, root) = common::copy_fixture("type-reexport-identity");
+    let golden = std::fs::read_to_string(root.join("expected/index.ts")).unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &no_header()).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.content, golden);
+    assert_eq!(entry.export_count, 7);
+    // The message wording is the implementation's choice; the ambiguity is reported once, on the module that leaves
+    // the name out.
+    let diagnostics: Vec<(DiagnosticLevel, &str, Option<&str>, Option<&str>)> = entry
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let file = d.file.as_deref().and_then(|f| f.strip_prefix(&root).ok()).map(Utf8Path::as_str);
+            (d.level, d.code.as_str(), file, d.fields.get("symbol").map(String::as_str))
+        })
+        .collect();
+    assert_eq!(diagnostics, vec![(DiagnosticLevel::Warn, "export.duplicate", Some("src/hub.ts"), Some("color"))]);
 }

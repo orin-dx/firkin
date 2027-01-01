@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 3,
+  "entries": [
+    {
+      "package": "cargo/firkin-napi",
+      "targetVersion": "0.1.0",
+      "reasons": [
+        {
+          "kind": "fixedGroup",
+          "groupId": "firkin"
+        }
+      ]
+    },
+    {
+      "package": "cargo/orin-firkin",
+      "targetVersion": "0.1.0",
+      "reasons": [
+        {
+          "kind": "changeset"
+        }
+      ]
+    },
+    {
+      "package": "npm/@orin-dx/firkin",
+      "targetVersion": "0.1.0",
+      "reasons": [
+        {
+          "kind": "fixedGroup",
+          "groupId": "firkin"
+        }
+      ]
+    }
+  ],
+  "consumedChangesets": [
+    ".changeset/0-initial-release.md",
+    ".changeset/config-honesty.md",
+    ".changeset/crates-io-orin-firkin.md",
+    ".changeset/default-exports-not-lifted.md",
+    ".changeset/empty-tsconfig-match-warns.md",
+    ".changeset/entries-from-package-exports.md",
+    ".changeset/exclude-internal-and-underscore-paths.md",
+    ".changeset/faster-resolution-and-reads.md",
+    ".changeset/omit-config-key.md",
+    ".changeset/same-binding-not-duplicate.md",
+    ".changeset/star-walk-and-extends-depth.md",
+    ".changeset/strip-internal-by-default.md",
+    ".changeset/write-containment.md"
+  ],
+  "digest": "12870b26be474ebb67f431ab12e3d539d212e191cc601c27c4aa60f9dd1e851e"
+}
