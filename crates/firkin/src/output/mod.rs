@@ -132,7 +132,9 @@ fn domain_error(err: &FirkinError) -> DomainError {
         | FirkinError::PackageJsonParse { .. }
         | FirkinError::NonUtf8Path { .. }
         | FirkinError::PromptAborted { .. } => ErrorCode::InvalidInput,
-        FirkinError::NonBarrelTarget { .. } | FirkinError::OutputCollision { .. } => ErrorCode::Conflict,
+        FirkinError::NonBarrelTarget { .. } | FirkinError::EmptyBarrel { .. } | FirkinError::OutputCollision { .. } => {
+            ErrorCode::Conflict
+        }
         FirkinError::Io(_) | FirkinError::PlanningThreads { .. } => ErrorCode::ExternalFailure,
     };
     DomainError::new(class, format!("[{}] {err}", err.code())).retryable(false).hint(err.help_text())

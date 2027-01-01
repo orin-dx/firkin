@@ -1,6 +1,6 @@
 //! Error types for firkin.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use thiserror::Error;
 
 use crate::file_io::FileIoError;
@@ -61,8 +61,8 @@ pub enum FirkinError {
         expected: &'static str,
     },
 
-    /// An entry output path escapes its project directory.
-    #[error("entry `{entry}` path `{path}` escapes project root `{root}`")]
+    /// An entry output path escapes its project directory, lexically or through a symlinked directory.
+    #[error("{}", escape_message(entry, path, resolved.as_deref(), root))]
     #[cfg_attr(
         feature = "cli",
         diagnostic(code(firkin::config::entry_escape), help("keep every entry output path inside the project root"))
@@ -70,8 +70,10 @@ pub enum FirkinError {
     EntryPathEscapesRoot {
         /// Logical entry name.
         entry: String,
-        /// Offending output path.
+        /// Offending output path, as configured.
         path: Utf8PathBuf,
+        /// Where the path lands once symlinks resolve, when that and not the path itself is what escapes.
+        resolved: Option<Utf8PathBuf>,
         /// Project root boundary.
         root: Utf8PathBuf,
     },
@@ -155,19 +157,47 @@ pub enum FirkinError {
         path: Utf8PathBuf,
     },
 
-    /// Two projects in a workspace target the same barrel output path.
-    #[error("workspace output collision at {output}: claimed by both {first_project} and {second_project}")]
+    /// An entry with no exports would replace an existing barrel that has exports, and overwrite was refused.
+    #[error(
+        "refusing to replace {path} ({existing_exports} existing exports) with an empty barrel: entry `{entry}` matched no exports"
+    )]
     #[cfg_attr(
         feature = "cli",
-        diagnostic(code(firkin::workspace::output_collision), help("give each project a distinct barrel output path"))
+        diagnostic(
+            code(firkin::write::empty_barrel),
+            help(
+                "the tsconfig file set may match no scanned files (for example a `files`-only tsconfig); run `firkin explain`, or re-run with --force"
+            )
+        )
+    )]
+    EmptyBarrel {
+        /// Logical entry name.
+        entry: String,
+        /// Path to the barrel that would be emptied.
+        path: Utf8PathBuf,
+        /// Number of exports (named and `export *`) in the existing barrel.
+        existing_exports: usize,
+    },
+
+    /// Two entries, in one project or in two, write the same file.
+    #[error(
+        "output collision at {output}: claimed by entry `{first_entry}` in {first_project} and entry `{second_entry}` in {second_project}"
+    )]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(code(firkin::workspace::output_collision), help("give each entry a distinct barrel output path"))
     )]
     OutputCollision {
-        /// Colliding barrel output path.
+        /// Colliding barrel output path, as the second entry spells it.
         output: Utf8PathBuf,
-        /// First project root claiming the path.
+        /// Project root of the first entry claiming the path.
         first_project: Utf8PathBuf,
-        /// Second project root claiming the path.
+        /// Name of the first entry claiming the path.
+        first_entry: String,
+        /// Project root of the second entry claiming the path.
         second_project: Utf8PathBuf,
+        /// Name of the second entry claiming the path.
+        second_entry: String,
     },
 
     /// A path is not valid UTF-8.
@@ -219,6 +249,7 @@ impl FirkinError {
             Self::PlanningThreads { .. } => "firkin::threads",
             Self::PackageJsonParse { .. } => "firkin::package_json::parse",
             Self::NonBarrelTarget { .. } => "firkin::write::non_barrel_target",
+            Self::EmptyBarrel { .. } => "firkin::write::empty_barrel",
             Self::OutputCollision { .. } => "firkin::workspace::output_collision",
             Self::NonUtf8Path { .. } => "firkin::path::non_utf8",
             Self::PromptAborted { .. } => "firkin::init::aborted",
@@ -253,7 +284,10 @@ impl FirkinError {
             Self::NonBarrelTarget { .. } => {
                 "move hand-written code to a separate module, skip this entry, or re-run with --force"
             }
-            Self::OutputCollision { .. } => "give each project a distinct barrel output path",
+            Self::EmptyBarrel { .. } => {
+                "the tsconfig file set may match no scanned files (for example a `files`-only tsconfig); run `firkin explain`, or re-run with --force"
+            }
+            Self::OutputCollision { .. } => "give each entry a distinct barrel output path",
             Self::NonUtf8Path { .. } => "rename the path using valid UTF-8 characters",
             Self::PromptAborted { .. } => {
                 "re-run `firkin init` in an interactive terminal or pass `--yes` to accept defaults"
@@ -295,10 +329,20 @@ impl FirkinError {
             | Self::PlanningThreads { .. }
             | Self::PackageJsonParse { .. }
             | Self::NonBarrelTarget { .. }
+            | Self::EmptyBarrel { .. }
             | Self::OutputCollision { .. }
             | Self::NonUtf8Path { .. }
             | Self::PromptAborted { .. } => false,
         }
+    }
+}
+
+fn escape_message(entry: &str, path: &Utf8Path, resolved: Option<&Utf8Path>, root: &Utf8Path) -> String {
+    match resolved {
+        Some(resolved) => {
+            format!("entry `{entry}` path `{path}` resolves to `{resolved}` outside project root `{root}`")
+        }
+        None => format!("entry `{entry}` path `{path}` escapes project root `{root}`"),
     }
 }
 
