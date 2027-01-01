@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that a published release is complete and usable: tag, GitHub release, npm packages, attestation, and the binary.
+# Checks that a published release is complete and usable: tag, GitHub release, npm packages, attestations of the CLI
+# archive and the Node addon, and the binary.
 # Usage: scripts/verify-release.sh <version>   (for example 0.4.0)
 set -uo pipefail
 
@@ -32,18 +33,18 @@ check "GitHub release has $expected_assets assets" \
   jq -e --argjson n "$expected_assets" '(.assets | length) == $n' <<< "$release_json"
 
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) target="aarch64-apple-darwin" ;;
-  Darwin-x86_64) target="x86_64-apple-darwin" ;;
-  Linux-aarch64) target="aarch64-unknown-linux-gnu" ;;
-  Linux-x86_64) target="x86_64-unknown-linux-gnu" ;;
-  *) target="" ;;
+  Darwin-arm64) target="aarch64-apple-darwin" platform="darwin-arm64" ;;
+  Darwin-x86_64) target="x86_64-apple-darwin" platform="darwin-x64" ;;
+  Linux-aarch64) target="aarch64-unknown-linux-gnu" platform="linux-arm64-gnu" ;;
+  Linux-x86_64) target="x86_64-unknown-linux-gnu" platform="linux-x64-gnu" ;;
+  *) target="" platform="" ;;
 esac
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 asset="$crate-$target.tar.gz"
 if [[ -z "$target" ]] || ! jq -e --arg a "$asset" '.assets[] | select(.name == $a)' <<< "$release_json" > /dev/null 2>&1; then
   echo "SKIP  no release asset for this host ($(uname -s)-$(uname -m)): attestation and binary not checked"
 else
-  work="$(mktemp -d)"
-  trap 'rm -rf "$work"' EXIT
   if gh release download "$tag" --repo "$repo" --pattern "$asset" --dir "$work" > /dev/null 2>&1; then
     check "attestation verifies for $asset" gh attestation verify "$work/$asset" --repo "$repo"
     tar -xzf "$work/$asset" -C "$work"
@@ -55,6 +56,19 @@ else
   else
     echo "FAIL  could not download $asset"; failed=1
   fi
+fi
+
+# The release attests each `.node` addon before it is packed into its platform package, so the packed file must verify.
+addon_pkg="@orin-dx/firkin-$platform"
+addon="firkin_napi.$platform.node"
+if [[ -z "$platform" ]]; then
+  echo "SKIP  no Node addon for this host ($(uname -s)-$(uname -m)): addon attestation not checked"
+elif (cd "$work" && npm pack "${addon_pkg}@${version}" > /dev/null 2>&1) && mkdir -p "$work/addon" &&
+  tar -xzf "$work"/orin-dx-firkin-"$platform"-"$version".tgz -C "$work/addon" 2> /dev/null; then
+  check "attestation verifies for $addon in ${addon_pkg}@${version}" \
+    gh attestation verify "$work/addon/package/$addon" --repo "$repo"
+else
+  echo "FAIL  could not download ${addon_pkg}@${version}"; failed=1
 fi
 
 product="$(sed -n 's/^product-package = "cargo\/\(.*\)"/\1/p' "$config")"
