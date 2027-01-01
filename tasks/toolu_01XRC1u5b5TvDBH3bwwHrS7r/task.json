@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XRC1u5b5TvDBH3bwwHrS7r",
+  "agent_id": "ac5a88dd90a6e1a71",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M9.2 bindings change",
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 133726,
+    "cache_read_tokens": 5494896,
+    "output_tokens": 31426,
+    "api_call_count": 50
+  },
+  "started_at": "2026-12-31T18:50:35.814442-08:00",
+  "completed_at": "2026-12-31T19:00:44.293008-08:00"
+}

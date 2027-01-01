@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01L3viPDqLuL1aYQiiojdUW8",
+  "agent_id": "a81c8ffe09cf6fc9d",
+  "task_description": "Mutation gaps outside analyzer",
+  "token_usage": {
+    "input_tokens": 312,
+    "cache_creation_tokens": 232916,
+    "cache_read_tokens": 23015232,
+    "output_tokens": 55171,
+    "api_call_count": 154
+  },
+  "started_at": "2026-12-31T16:41:14.681832-08:00",
+  "completed_at": "2026-12-31T18:28:13.567672-08:00"
+}

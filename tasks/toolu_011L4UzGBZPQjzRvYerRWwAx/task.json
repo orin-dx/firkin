@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_011L4UzGBZPQjzRvYerRWwAx",
+  "agent_id": "ad8630d47d9749b58",
+  "task_description": "M9.1 facts and policy",
+  "token_usage": {
+    "input_tokens": 364,
+    "cache_creation_tokens": 469465,
+    "cache_read_tokens": 40079320,
+    "output_tokens": 112721,
+    "api_call_count": 180
+  },
+  "started_at": "2026-12-31T16:26:38.188635-08:00",
+  "completed_at": "2026-12-31T18:20:10.447304-08:00"
+}

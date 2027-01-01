@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01AYxireP6P5rHebK2pKrwVR",
+  "agent_id": "a53d1d70b433c570f",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M9.1 facts lane",
+  "token_usage": {
+    "input_tokens": 110,
+    "cache_creation_tokens": 126466,
+    "cache_read_tokens": 5674063,
+    "output_tokens": 28072,
+    "api_call_count": 54
+  },
+  "started_at": "2026-12-31T17:55:09.652041-08:00",
+  "completed_at": "2026-12-31T18:12:10.185392-08:00"
+}
