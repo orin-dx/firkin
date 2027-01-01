@@ -88,7 +88,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |
 | `parse.syntax-error` | `error` | OXC parser reported syntax errors in a source file |
-| `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels still changed after one replanning pass per entry and a confirming pass; `entries` lists them, and their barrels are from the last pass |
+| `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels never settle: a replanning pass brings back an earlier state, or 64 passes go by; `entries` lists them, and their barrels are from the last pass |
 | `scan.empty-tsconfig-match` | `warn` | `tsconfig.json` `include`/`files` matched zero files in the entry's source directory |
 | `scan.invalid-pattern` | `warn` | User-supplied exclude glob failed to compile |
 | `scan.missing-source-dir` | `warn` | Entry's source directory does not exist on disk |

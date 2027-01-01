@@ -163,9 +163,49 @@ fn peer_barrels_converge_in_one_generate() {
     assert_eq!(generate_then_verify(&root, &no_overrides), vec![("a".to_owned(), true), ("b".to_owned(), true)]);
 }
 
-/// Barrels whose plans flip each other on every pass stop after one pass per entry, with a warning naming them.
+/// Three entries whose barrels re-export each other in a cycle settle without a warning, and a name that comes back
+/// around the cycle is re-exported from the member that declares it, with no `export.duplicate`.
 #[test]
-fn peer_barrels_that_never_settle_are_reported() {
+fn a_cycle_of_peer_barrels_settles_and_reexports_each_name_from_its_declaring_member() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/e0/f0.ts", "export * from \"../e2\";\n");
+    write(&root, "src/e0/f1.ts", "export const z = 3;\n");
+    write(&root, "src/e0/sub/s1.ts", "export * from \"../../e1\";\n");
+    write(&root, "src/e1/f1.ts", "export * from \"../e0\";\nexport * from \"./sub/s1\";\n");
+    write(&root, "src/e1/sub/s1.ts", "export * from \"../../e2\";\n");
+    write(&root, "src/e2/sub/s1.ts", "export * from \"../../e1\";\n");
+    let overrides = entries(&[("e0", "src/e0/index.ts"), ("e1", "src/e1/index.ts"), ("e2", "src/e2/index.ts")]);
+
+    let planned = plan(&root, &overrides);
+    let contents: Vec<(&str, &str)> =
+        planned.entries.iter().map(|entry| (entry.name.as_str(), entry.content.as_str())).collect();
+    assert_eq!(
+        contents,
+        vec![
+            ("e0", "export { z } from \"./f1\";\n"),
+            ("e1", "export { z } from \"./f1\";\n"),
+            ("e2", "export { z } from \"./sub/s1\";\n"),
+        ]
+    );
+    let codes: Vec<&str> = planned
+        .diagnostics
+        .iter()
+        .chain(planned.entries.iter().flat_map(|entry| &entry.diagnostics))
+        .map(|diag| diag.code.as_str())
+        .filter(|code| *code != "cycle.peer-barrel-import" && !code.starts_with("derived."))
+        .collect();
+    assert_eq!(codes, Vec::<&str>::new());
+    assert_eq!(
+        generate_then_verify(&root, &overrides),
+        vec![("e0".to_owned(), true), ("e1".to_owned(), true), ("e2".to_owned(), true)]
+    );
+}
+
+/// An `export *` that comes back to its entry through a peer barrel binds the name to the entry's own declaration, so
+/// it agrees with the declaration and the plans settle.
+#[test]
+fn a_star_back_through_a_peer_barrel_agrees_with_the_declaration_in_its_entry() {
     let (_dir, root) = canonical_temp_root();
     write(&root, "tsconfig.json", "{}\n");
     write(&root, "src/a/internal/l1.ts", "export const x = 1;\n");
@@ -175,15 +215,45 @@ fn peer_barrels_that_never_settle_are_reported() {
     let overrides = entries(&[("a", "src/a/index.ts"), ("b", "src/b/index.ts")]);
 
     let planned = plan(&root, &overrides);
-    let unsettled: Vec<(&str, Option<&str>)> = planned
+    let contents: Vec<(&str, &str)> =
+        planned.entries.iter().map(|entry| (entry.name.as_str(), entry.content.as_str())).collect();
+    assert_eq!(contents, vec![("a", "export { x } from \"./hub\";\n"), ("b", "export { x } from \"./via-a\";\n")]);
+    assert_eq!(unsettled(&planned), Vec::<(&str, Option<&str>)>::new());
+    assert_eq!(generate_then_verify(&root, &overrides), vec![("a".to_owned(), true), ("b".to_owned(), true)]);
+}
+
+fn unsettled(planned: &ProjectPlan) -> Vec<(&str, Option<&str>)> {
+    planned
         .diagnostics
         .iter()
         .filter(|diag| diag.code == "plan.peers-unsettled")
         .map(|diag| (diag.code.as_str(), diag.fields.get("entries").map(String::as_str)))
-        .collect();
-    assert_eq!(unsettled, vec![("plan.peers-unsettled", Some("a,b"))]);
+        .collect()
+}
+
+/// Three entries that each export `x` only when the previous one does not have no stable plan: the passes come back
+/// to an earlier state, and the warning names the entries that changed in the last pass.
+#[test]
+fn peer_barrels_that_never_settle_are_reported() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    for (entry, previous) in [("a", "c"), ("b", "a"), ("c", "b")] {
+        write(&root, &format!("src/{entry}/internal/l.ts"), &format!("export const x = \"{entry}\";\n"));
+        write(
+            &root,
+            &format!("src/{entry}/hub.ts"),
+            &format!("export * from \"./internal/l\";\nexport * from \"../{previous}\";\n"),
+        );
+    }
+    let overrides = entries(&[("a", "src/a/index.ts"), ("b", "src/b/index.ts"), ("c", "src/c/index.ts")]);
+
+    let planned = plan(&root, &overrides);
+    assert_eq!(unsettled(&planned), vec![("plan.peers-unsettled", Some("a,b"))]);
     assert_eq!(planned, plan(&root, &overrides));
-    assert_eq!(generate_then_verify(&root, &overrides), vec![("a".to_owned(), true), ("b".to_owned(), true)]);
+    assert_eq!(
+        generate_then_verify(&root, &overrides),
+        vec![("a".to_owned(), true), ("b".to_owned(), true), ("c".to_owned(), true)]
+    );
 }
 
 /// Files a random project is built from: two entry directories and two directories outside every entry.

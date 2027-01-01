@@ -126,15 +126,17 @@ pub(super) fn relative_target_path(from_file: &Utf8Path, specifier: &str) -> Opt
     from_file.parent().map(|dir| normalize_path(&dir.join(cleaned_spec)))
 }
 
-/// Resolves `specifier` to a peer barrel planned in this run, which may not exist on disk yet: a relative specifier
-/// by the paths it could name, and any other by the tsconfig `paths` or `baseUrl` substitutions `resolver` applies.
-pub(super) fn resolve_planned_peer(
+/// Resolves `specifier` to the entry's own barrel or a peer barrel planned in this run, either of which may not exist
+/// on disk yet: a relative specifier by the paths it could name, and any other by the tsconfig `paths` or `baseUrl`
+/// substitutions `resolver` applies.
+pub(super) fn resolve_planned_barrel(
     from_file: &Utf8Path,
     specifier: &str,
     resolver: Option<&Resolver>,
+    own_barrel: Option<&Utf8Path>,
     peer_plans: &[(Utf8PathBuf, String)],
 ) -> Option<Utf8PathBuf> {
-    if peer_plans.is_empty() {
+    if peer_plans.is_empty() && own_barrel.is_none() {
         return None;
     }
     let candidates = if is_relative_specifier(specifier) {
@@ -148,10 +150,9 @@ pub(super) fn resolve_planned_peer(
             .flat_map(|base| candidate_paths(&normalize_lexical(&base)))
             .collect()
     };
-    candidates
-        .iter()
-        .map(|candidate| normalize_path(candidate))
-        .find(|candidate| peer_plans.iter().any(|(peer, _)| peer == candidate))
+    candidates.iter().map(|candidate| normalize_path(candidate)).find(|candidate| {
+        own_barrel == Some(candidate.as_path()) || peer_plans.iter().any(|(peer, _)| peer == candidate)
+    })
 }
 
 pub(super) fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {

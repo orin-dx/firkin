@@ -165,9 +165,42 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
         );
     }
 
+    if let Some(own) = &env.norm_own_barrel {
+        drop_own_barrel_exports(&mut out_files, own);
+    }
     Diagnostic::sort_deterministic(&mut diagnostics);
     diagnostics.dedup();
     AnalyzeOutput { files: out_files, diagnostics, inputs: env.memo.inputs() }
+}
+
+/// Removes every export whose binding is the entry's own barrel: a name found only through the own barrel, reached
+/// back through a peer barrel, or around an `export *` cycle. The barrel then re-exports the name from a member whose
+/// binding is real, the declaring file when a member declares it. A name no member binds another way exists only
+/// because the barrel would export it, so it is left out and counted.
+fn drop_own_barrel_exports(files: &mut [FileExports], own: &Utf8Path) {
+    let through_own = |item: &ExportItem| {
+        item.origin.as_ref().is_some_and(|origin| binding::is_self_reference(origin, &item.name, Some(own)))
+    };
+    let elsewhere: FxHashSet<String> = files
+        .iter()
+        .flat_map(|file| &file.exports)
+        .filter(|item| !through_own(item))
+        .map(|item| item.name.clone())
+        .collect();
+    for file in files {
+        let before = file.exports.len();
+        let mut counted = 0;
+        file.exports.retain(|item| {
+            let keep = !through_own(item);
+            if !keep && !elsewhere.contains(&item.name) {
+                counted += 1;
+            }
+            keep
+        });
+        if file.exports.len() != before {
+            file.own_barrel_skipped += counted;
+        }
+    }
 }
 
 /// Parses barrel source text with OXC and classifies its exports and pure-barrel status.

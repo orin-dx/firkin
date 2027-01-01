@@ -100,7 +100,8 @@ pub struct FileExports {
     pub exports: Vec<ExportItem>,
     /// Exports this file declares but left out because they are tagged `@internal`.
     pub internal_omitted: usize,
-    /// `export *` declarations of this file that name the entry's own barrel, which are never followed.
+    /// `export *` declarations of this file that name the entry's own barrel, which are never followed, and exports
+    /// that reach back to the own barrel through a peer barrel with no member binding the name another way.
     pub own_barrel_skipped: usize,
 }
 

@@ -6,13 +6,14 @@ use camino::Utf8PathBuf;
 use super::Session;
 use super::entry::{PlannedEntry, ProjectScope};
 use crate::error::Result;
-use crate::file_io::canonicalize_best_effort;
+use crate::file_io::{ContentHash, canonicalize_best_effort};
 use crate::types::{Diagnostic, DiagnosticLevel, ResolvedEntry};
 
 impl Session {
     /// Plans `entries`, then replans each entry that read a peer barrel, in dependency order, against the peers'
     /// current plans until a pass changes no plan. Returns the plans in `entries` order, each entry's inputs extended
-    /// with what its peers read, and a warning naming the entries that still changed after one pass per entry and a confirming pass.
+    /// with what its peers read, and a warning when the plans do not settle: a pass brings back an earlier state, so
+    /// they would cycle forever, or [`MAX_PASSES`] passes go by.
     ///
     /// The first plan of every entry reads each peer barrel as empty, so an entry learns which peers it reads even
     /// when their files do not exist yet.
@@ -30,33 +31,76 @@ impl Session {
             planned.push(self.plan_entry(entry, scope, &empty_peers)?);
         }
 
-        let mut unsettled: Vec<String> = Vec::new();
-        // One pass per entry settles a dependency chain of any length; the extra pass confirms the last one.
-        for _ in 0..=entries.len() {
-            unsettled.clear();
-            for index in dependency_order(&planned, &outputs) {
-                let peer_plans: Vec<(Utf8PathBuf, String)> = outputs
-                    .iter()
-                    .zip(&planned)
-                    .enumerate()
-                    .filter(|(other, _)| *other != index)
-                    .map(|(_, (output, peer))| (output.clone(), peer.plan.content.clone()))
-                    .collect();
-                let next = self.plan_entry(entries[index], scope, &peer_plans)?;
-                if planned[index].plan != next.plan {
-                    unsettled.push(next.plan.name.clone());
-                    planned[index] = next;
-                }
-            }
-            if unsettled.is_empty() {
+        // A pass depends only on each entry's content and inputs, so a state seen before means the passes cycle.
+        let mut seen = vec![state_key(&planned)];
+        let mut warning = None;
+        for pass in 1..=MAX_PASSES {
+            let changed = self.replan_pass(entries, scope, &outputs, &mut planned)?;
+            if changed.is_empty() {
                 break;
+            }
+            let key = state_key(&planned);
+            if seen.last() == Some(&key) {
+                // Only diagnostics changed; the next pass starts from the same state and changes nothing.
+                continue;
+            }
+            if seen.contains(&key) {
+                warning = Some(unsettled_diagnostic(changed, format!("pass {pass} repeats an earlier state")));
+                break;
+            }
+            seen.push(key);
+            if pass == MAX_PASSES {
+                warning = Some(unsettled_diagnostic(changed, format!("they still changed after {MAX_PASSES} passes")));
             }
         }
 
         add_peer_inputs(&mut planned, &outputs);
-        let warning = (!unsettled.is_empty()).then(|| unsettled_diagnostic(unsettled, entries.len() + 1));
         Ok((planned, warning))
     }
+
+    /// Replans, in dependency order, each entry that read a peer barrel, and returns the names whose plan changed.
+    fn replan_pass(
+        &self,
+        entries: &[&ResolvedEntry],
+        scope: &ProjectScope<'_>,
+        outputs: &[Utf8PathBuf],
+        planned: &mut [PlannedEntry],
+    ) -> Result<Vec<String>> {
+        let mut changed = Vec::new();
+        for index in dependency_order(planned, outputs) {
+            let peer_plans: Vec<(Utf8PathBuf, String)> = outputs
+                .iter()
+                .zip(planned.iter())
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, (output, peer))| (output.clone(), peer.plan.content.clone()))
+                .collect();
+            let next = self.plan_entry(entries[index], scope, &peer_plans)?;
+            if planned[index].plan != next.plan {
+                changed.push(next.plan.name.clone());
+                planned[index] = next;
+            }
+        }
+        Ok(changed)
+    }
+}
+
+/// Replanning passes after which plans that have neither settled nor repeated a state are reported as unsettled.
+const MAX_PASSES: usize = 64;
+
+/// What the next pass depends on: each entry's content, which its readers see, and inputs, which order the pass.
+fn state_key(planned: &[PlannedEntry]) -> Vec<ContentHash> {
+    planned
+        .iter()
+        .map(|entry| {
+            let mut bytes = entry.plan.content.clone().into_bytes();
+            for input in &entry.plan.inputs {
+                bytes.push(0);
+                bytes.extend_from_slice(input.as_str().as_bytes());
+            }
+            ContentHash::of(&bytes)
+        })
+        .collect()
 }
 
 /// The output paths of every entry other than `index`.
@@ -132,15 +176,15 @@ fn add_peer_inputs(planned: &mut [PlannedEntry], outputs: &[Utf8PathBuf]) {
     }
 }
 
-fn unsettled_diagnostic(mut names: Vec<String>, passes: usize) -> Diagnostic {
+fn unsettled_diagnostic(mut names: Vec<String>, why: String) -> Diagnostic {
     names.sort();
     let list = names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
     Diagnostic::new(
         DiagnosticLevel::Warn,
         "plan.peers-unsettled",
         format!(
-            "entries {list} re-export peer barrels whose plans still changed after {passes} passes; their barrels are \
-             from the last pass and may change on the next run"
+            "entries {list} re-export peer barrels whose plans never settle ({why}); their barrels are from the last \
+             pass"
         ),
         None,
     )

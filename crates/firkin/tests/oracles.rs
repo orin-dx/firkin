@@ -1223,3 +1223,64 @@ fn type_reexport_identity_golden_passes_tsc_under_isolated_modules() {
     write(&root, "src/index.ts", "export { color } from \"./hub\";\n");
     let _ambiguous = run_tsc(&tsc, &root, &ISOLATED_BARREL_CHECK);
 }
+
+/// Entries whose barrels re-export each other around a cycle re-export each name from the member that declares it, so
+/// `tsc` accepts the barrel of the entry that declares it. `tsc` rejects the `export *` cycle the sources close through
+/// `e1` and `e2` whatever those barrels say, which is what `cycle.peer-barrel-import` warns about; this pins that set.
+#[test]
+fn oracle_a_cycle_of_peer_barrels_typechecks() {
+    let (_dir, root) = temp_root();
+    write(
+        &root,
+        "tsconfig.json",
+        r#"{
+            "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "strict": true, "noEmit": true },
+            "include": ["src/**/*"]
+        }"#,
+    );
+    write(&root, "src/e0/f0.ts", "export * from \"../e2\";\n");
+    write(&root, "src/e0/f1.ts", "export const z = 3;\n");
+    write(&root, "src/e0/sub/s1.ts", "export * from \"../../e1\";\n");
+    write(&root, "src/e1/f1.ts", "export * from \"../e0\";\nexport * from \"./sub/s1\";\n");
+    write(&root, "src/e1/sub/s1.ts", "export * from \"../../e2\";\n");
+    write(&root, "src/e2/sub/s1.ts", "export * from \"../../e1\";\n");
+    let entries = [("e0", "src/e0/index.ts"), ("e1", "src/e1/index.ts"), ("e2", "src/e2/index.ts")]
+        .into_iter()
+        .map(|(name, path)| (name.to_owned(), path.to_owned()))
+        .collect();
+    let cli = CliOverrides { entries, ..no_header() };
+
+    let session = Session::new();
+    let plan = session.plan_project(&root, None, None, &cli).unwrap();
+    let contents: Vec<(&str, &str)> = plan.entries.iter().map(|e| (e.name.as_str(), e.content.as_str())).collect();
+    assert_eq!(
+        contents,
+        vec![
+            ("e0", "export { z } from \"./f1\";\n"),
+            ("e1", "export { z } from \"./f1\";\n"),
+            ("e2", "export { z } from \"./sub/s1\";\n"),
+        ]
+    );
+
+    let _written = session.generate_project(&plan, false).unwrap();
+    let Some(tsc) = find_tsc() else {
+        return;
+    };
+    let output = Command::new(tsc)
+        .args(["--noEmit", "-p", "tsconfig.json"])
+        .current_dir(root.as_std_path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let errors: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| line.split_once(": error "))
+        .map(|(at, rest)| format!("{at} {}", rest.split(':').next().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        errors,
+        vec!["src/e1/f1.ts(2,1) TS2308", "src/e1/index.ts(1,10) TS2303", "src/e2/index.ts(1,10) TS2303"],
+        "{stdout}"
+    );
+}
