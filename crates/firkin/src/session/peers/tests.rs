@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8PathBuf;
 
-use super::{add_peer_inputs, dependency_order};
+use super::{MAX_PASSES, add_peer_inputs, dependency_order, settle};
 use crate::session::entry::PlannedEntry;
 use crate::types::EntryPlan;
 
@@ -71,4 +71,45 @@ fn peer_inputs_are_added_through_every_peer_an_entry_reaches() {
         inputs(2),
         vec!["/p/a/index.ts", "/p/a/x.ts", "/p/b/index.ts", "/p/b/y.ts", "/p/c/index.ts", "/p/c/z.ts"]
     );
+}
+
+/// Each pass gives entry `a` content it never had before, so no state repeats and only the pass cap stops the loop.
+#[test]
+fn plans_that_change_every_pass_stop_at_the_pass_cap_with_a_warning() {
+    let mut entries = vec![planned("a", &[]), planned("b", &[])];
+    let mut passes = 0;
+    let warning = settle(&mut entries, |planned| {
+        passes += 1;
+        planned[0].plan.content = format!("pass {passes}");
+        Ok(vec!["a".to_owned()])
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(passes, MAX_PASSES);
+    assert_eq!(MAX_PASSES, 64);
+    assert_eq!(entries[0].plan.content, "pass 64");
+    assert_eq!(warning.code, "plan.peers-unsettled");
+    assert_eq!(
+        warning.message,
+        "entries `a` re-export peer barrels whose plans never settle (they still changed after 64 passes); their \
+         barrels are from the last pass"
+    );
+    assert_eq!(warning.fields.get("entries").map(String::as_str), Some("a"));
+}
+
+#[test]
+fn plans_that_settle_before_the_cap_give_no_warning() {
+    let mut entries = vec![planned("a", &[]), planned("b", &[])];
+    let mut passes = 0;
+    let warning = settle(&mut entries, |planned| {
+        passes += 1;
+        if passes > 3 {
+            return Ok(Vec::new());
+        }
+        planned[0].plan.content = format!("pass {passes}");
+        Ok(vec!["a".to_owned()])
+    })
+    .unwrap();
+    assert_eq!(warning, None);
+    assert_eq!(passes, 4);
 }

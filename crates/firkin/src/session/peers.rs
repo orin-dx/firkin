@@ -31,29 +31,7 @@ impl Session {
             planned.push(self.plan_entry(entry, scope, &empty_peers)?);
         }
 
-        // A pass depends only on each entry's content and inputs, so a state seen before means the passes cycle.
-        let mut seen = vec![state_key(&planned)];
-        let mut warning = None;
-        for pass in 1..=MAX_PASSES {
-            let changed = self.replan_pass(entries, scope, &outputs, &mut planned)?;
-            if changed.is_empty() {
-                break;
-            }
-            let key = state_key(&planned);
-            if seen.last() == Some(&key) {
-                // Only diagnostics changed; the next pass starts from the same state and changes nothing.
-                continue;
-            }
-            if seen.contains(&key) {
-                warning = Some(unsettled_diagnostic(changed, &format!("pass {pass} repeats an earlier state")));
-                break;
-            }
-            seen.push(key);
-            if pass == MAX_PASSES {
-                warning = Some(unsettled_diagnostic(changed, &format!("they still changed after {MAX_PASSES} passes")));
-            }
-        }
-
+        let warning = settle(&mut planned, |planned| self.replan_pass(entries, scope, &outputs, planned))?;
         add_peer_inputs(&mut planned, &outputs);
         Ok((planned, warning))
     }
@@ -83,6 +61,35 @@ impl Session {
         }
         Ok(changed)
     }
+}
+
+/// Runs `pass` until it changes no plan, and returns a warning when the plans do not settle: a pass brings back an
+/// earlier state, or [`MAX_PASSES`] passes go by. `pass` replans in place and returns the names whose plan changed.
+fn settle(
+    planned: &mut [PlannedEntry],
+    mut pass: impl FnMut(&mut [PlannedEntry]) -> Result<Vec<String>>,
+) -> Result<Option<Diagnostic>> {
+    // A pass depends only on each entry's content and inputs, so a state seen before means the passes cycle.
+    let mut seen = vec![state_key(planned)];
+    for count in 1..=MAX_PASSES {
+        let changed = pass(planned)?;
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        let key = state_key(planned);
+        if seen.last() == Some(&key) {
+            // Only diagnostics changed; the next pass starts from the same state and changes nothing.
+            continue;
+        }
+        if seen.contains(&key) {
+            return Ok(Some(unsettled_diagnostic(changed, &format!("pass {count} repeats an earlier state"))));
+        }
+        seen.push(key);
+        if count == MAX_PASSES {
+            return Ok(Some(unsettled_diagnostic(changed, &format!("they still changed after {MAX_PASSES} passes"))));
+        }
+    }
+    Ok(None)
 }
 
 /// Replanning passes after which plans that have neither settled nor repeated a state are reported as unsettled.
