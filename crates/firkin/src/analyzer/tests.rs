@@ -45,6 +45,7 @@ fn default_ctx<'a>(cache: &'a ParseCache, project_root: &'a Utf8Path) -> Analyze
         cycle_policy: CyclePolicy::Warn,
         own_barrel: None,
         barrel_targets: &[],
+        peer_plans: &[],
         project_root,
     }
 }
@@ -556,6 +557,7 @@ fn detects_barrel_self_imports_for_runtime_and_type_only_imports() {
         cycle_policy: CyclePolicy::Warn,
         own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         project_root: &dir.root,
     };
 
@@ -633,6 +635,7 @@ fn warns_on_bare_specifier_and_node_modules_star_reexports() {
         cycle_policy: CyclePolicy::Warn,
         own_barrel: None,
         barrel_targets: &[],
+        peer_plans: &[],
         project_root: &dir.root,
     };
     let out = analyze_files(&[file], &ctx);
@@ -832,6 +835,7 @@ fn resolves_tsconfig_path_aliases_for_star_reexports_and_barrel_self_imports() {
         cycle_policy: CyclePolicy::Warn,
         own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         project_root: &dir.root,
     };
 
@@ -865,6 +869,7 @@ fn star_walk_refuses_to_read_generated_barrel_preventing_zombie_exports() {
         cycle_policy: CyclePolicy::Warn,
         own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         project_root: &dir.root,
     };
 
@@ -993,6 +998,7 @@ fn runtime_imports_of_own_and_peer_barrels_report_at_configured_severity() {
         cycle_policy: CyclePolicy::Error,
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         project_root: &dir.root,
     };
 
@@ -1073,6 +1079,7 @@ fn cross_package_bare_star_reexport_outside_project_root_is_unresolved() {
         cycle_policy: CyclePolicy::Warn,
         own_barrel: None,
         barrel_targets: &[],
+        peer_plans: &[],
         project_root: &pkg_a,
     };
 
@@ -1100,6 +1107,7 @@ fn parse_cache_invalidates_when_shadowing_star_file_is_created() {
         cycle_policy: CyclePolicy::Warn,
         own_barrel: None,
         barrel_targets: &[],
+        peer_plans: &[],
         project_root: &dir.root,
     };
 
@@ -1130,6 +1138,7 @@ fn star_export_into_peer_barrel_follows_peer_exports() {
     let ctx = AnalyzeContext {
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         resolver: Some(&resolver),
         ..default_ctx(&cache, &dir.root)
     };
@@ -1165,6 +1174,7 @@ fn type_only_peer_barrel_import_reports_info() {
         cycle_policy: CyclePolicy::Error,
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         resolver: Some(&resolver),
         ..default_ctx(&cache, &dir.root)
     };
@@ -1360,6 +1370,7 @@ fn inline_type_reexport_of_own_barrel_reports_info() {
         cycle_policy: CyclePolicy::Error,
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
+        peer_plans: &[],
         ..default_ctx(&cache, &dir.root)
     };
 

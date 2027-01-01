@@ -222,6 +222,7 @@ fn classify_event_scopes_tsconfig_invalidation_and_detects_rescan() {
         tsconfig_files: vec![Utf8PathBuf::from("/proj/tsconfig.json")],
         workspace_markers: Vec::new(),
         member_parent_dirs: Vec::new(),
+        inputs: vec![Utf8PathBuf::from("/proj/src/button.ts")],
     };
 
     let access_event = Event::new(EventKind::Access(AccessKind::Open(AccessMode::Read)))
@@ -265,6 +266,53 @@ fn classify_event_scopes_tsconfig_invalidation_and_detects_rescan() {
         classify_event(&rescan_event, &targets),
         Some(EventImpact { invalidated_tsconfigs: Vec::new(), clear_all_cache: true, reload_target: true })
     );
+}
+
+#[test]
+fn classify_event_decides_content_edits_by_plan_inputs_and_keeps_the_territory_rule_for_new_files() {
+    let targets = WatchTargets {
+        project_roots: vec![Utf8PathBuf::from("/proj")],
+        territories: vec![Utf8PathBuf::from("/proj/src")],
+        barrel_outputs: vec![Utf8PathBuf::from("/proj/src/index.ts"), Utf8PathBuf::from("/proj/src/ui/index.ts")],
+        inputs: vec![
+            Utf8PathBuf::from("/proj/lib/impl.ts"),
+            Utf8PathBuf::from("/proj/src/a.ts"),
+            Utf8PathBuf::from("/proj/src/ui/index.ts"),
+        ],
+        ..WatchTargets::default()
+    };
+    let event = |kind: EventKind, path: &str| Event::new(kind).add_path(std::path::PathBuf::from(path));
+    let edit = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+    let touch = EventKind::Modify(ModifyKind::Metadata(notify::event::MetadataKind::WriteTime));
+    let create = EventKind::Create(notify::event::CreateKind::File);
+
+    // An `export *` target outside the entry directory is an input, so editing it rebuilds.
+    assert_eq!(classify_event(&event(edit, "/proj/lib/impl.ts"), &targets), Some(EventImpact::default()));
+    assert_eq!(classify_event(&event(touch, "/proj/src/a.ts"), &targets), Some(EventImpact::default()));
+    // A file in the entry directory that no plan read, such as a test file, does not.
+    assert_eq!(classify_event(&event(edit, "/proj/src/a.test.ts"), &targets), None);
+    assert_eq!(classify_event(&event(edit, "/proj/lib/other.ts"), &targets), None);
+    // A peer barrel is an input of the entry that re-exports it, but a write to it never triggers a cycle.
+    assert_eq!(classify_event(&event(edit, "/proj/src/ui/index.ts"), &targets), None);
+    // A new file in the entry directory may be scanned, so it rebuilds; one outside it does not.
+    assert_eq!(classify_event(&event(create, "/proj/src/new.ts"), &targets), Some(EventImpact::default()));
+    assert_eq!(classify_event(&event(create, "/proj/lib/new.ts"), &targets), None);
+}
+
+#[test]
+fn inputs_outside_recursive_watches_are_watched_through_their_directory() {
+    let (_dir, root) = tempdir_utf8();
+    write_file(&root.join("app/src/a.ts"), "export * from \"../../shared/impl\";\n");
+    write_file(&root.join("shared/impl.ts"), "export const impl = 1;\n");
+    fs::create_dir_all(root.join("shared/empty")).unwrap();
+    let targets = WatchTargets {
+        project_roots: vec![root.join("app")],
+        inputs: vec![root.join("app/src/a.ts"), root.join("shared/empty"), root.join("shared/impl.ts")],
+        ..WatchTargets::default()
+    };
+    let recursive = targets.recursive_watch_dirs();
+    assert_eq!(recursive, vec![root.join("app")]);
+    assert_eq!(targets.non_recursive_watch_dirs(&recursive), vec![root.join("shared"), root.join("shared/empty")]);
 }
 
 #[test]
@@ -374,6 +422,52 @@ fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_
 
     // Confirm writing the barrel itself does not trigger an extra feedback cycle.
     assert!(cycle_rx.recv_timeout(Duration::from_millis(200)).is_err());
+
+    stop.store(true, Ordering::Relaxed);
+    let result = handle.join().expect("watch thread join");
+    assert!(result.is_ok(), "watch_projects returned error: {result:?}");
+}
+
+/// Editing an `export *` target outside the entry directory, inside or outside the project, rebuilds the barrel.
+#[test]
+fn watch_projects_rebuilds_when_a_star_target_outside_the_entry_changes() {
+    let (_dir, root) = tempdir_utf8();
+    let project = root.join("app");
+    write_file(&project.join("tsconfig.json"), "{}");
+    write_file(&project.join("firkin.toml"), "header = false\n");
+    write_file(&project.join("src/a.ts"), "export * from \"../lib/impl\";\nexport * from \"../../shared/ext\";\n");
+    write_file(&project.join("lib/impl.ts"), "export const one = 1;\n");
+    write_file(&root.join("shared/ext.ts"), "export const ext = 1;\n");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
+    let project_worker = project.clone();
+    let (cycle_tx, cycle_rx) = mpsc::channel::<Vec<String>>();
+    let handle = thread::spawn(move || {
+        let session = Session::new();
+        let overrides = ProjectOverrides::default();
+        let request = WatchRequest {
+            target: single_target(&project_worker),
+            overrides: &overrides,
+            options: WatchOptions { debounce: Duration::from_millis(30), force: false },
+        };
+        watch_projects(&session, &request, &stop_worker, |results, _, _| {
+            cycle_tx.send(results.iter().map(|r| r.content.clone()).collect()).expect("send watch cycle");
+        })
+    });
+
+    let initial = cycle_rx.recv_timeout(Duration::from_secs(5)).expect("initial watch cycle");
+    assert_eq!(initial, vec!["export { ext, one } from \"./a\";\n".to_owned()]);
+
+    write_file(&project.join("lib/impl.ts"), "export const one = 1;\nexport const two = 2;\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |contents| {
+        contents == &vec!["export { ext, one, two } from \"./a\";\n".to_owned()]
+    }));
+
+    write_file(&root.join("shared/ext.ts"), "export const ext = 1;\nexport const more = 2;\n");
+    drop(recv_matching(&cycle_rx, Duration::from_secs(5), |contents| {
+        contents == &vec!["export { ext, more, one, two } from \"./a\";\n".to_owned()]
+    }));
 
     stop.store(true, Ordering::Relaxed);
     let result = handle.join().expect("watch thread join");

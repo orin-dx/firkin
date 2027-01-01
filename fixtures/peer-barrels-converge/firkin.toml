@@ -1,0 +1,5 @@
+header = false
+
+[entries]
+a = "src/a/index.ts"
+b = "src/b/index.ts"

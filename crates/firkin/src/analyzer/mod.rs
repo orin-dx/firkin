@@ -49,6 +49,9 @@ pub struct AnalyzeContext<'a> {
     pub own_barrel: Option<&'a Utf8Path>,
     /// Output paths of the entry's own barrel and peer barrels for self-import and zombie-export protection.
     pub barrel_targets: &'a [Utf8PathBuf],
+    /// Planned contents of peer barrels in this run, as `(canonical output path, content)`. The walk reads a peer barrel
+    /// from here instead of from disk, and resolves a relative specifier to it even before the file exists.
+    pub peer_plans: &'a [(Utf8PathBuf, String)],
     /// Project root directory used to format relative paths in diagnostics.
     pub project_root: &'a Utf8Path,
 }
@@ -60,6 +63,9 @@ pub struct AnalyzeOutput {
     pub files: Vec<FileExports>,
     /// Deduplicated diagnostics sorted by file, code, and message.
     pub diagnostics: Vec<Diagnostic>,
+    /// Sorted paths the pass read or looked for: every file whose exports it needed, and each missing relative
+    /// re-export target with its directory.
+    pub inputs: Vec<Utf8PathBuf>,
 }
 
 /// Parsed summary of an existing barrel file on disk.
@@ -116,11 +122,13 @@ struct PerFileOutcome {
 ///     cycle_policy: CyclePolicy::Warn,
 ///     own_barrel: None,
 ///     barrel_targets: &[],
+///     peer_plans: &[],
 ///     project_root: Utf8Path::new("."),
 /// };
 /// let out = analyze_files(&[], &ctx);
 /// assert!(out.files.is_empty());
 /// assert!(out.diagnostics.is_empty());
+/// assert!(out.inputs.is_empty());
 /// ```
 pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext<'_>) -> AnalyzeOutput {
     let norm_own_barrel = ctx.own_barrel.map(normalize_path);
@@ -159,7 +167,7 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
 
     Diagnostic::sort_deterministic(&mut diagnostics);
     diagnostics.dedup();
-    AnalyzeOutput { files: out_files, diagnostics }
+    AnalyzeOutput { files: out_files, diagnostics, inputs: env.memo.inputs() }
 }
 
 /// Parses barrel source text with OXC and classifies its exports and pure-barrel status.

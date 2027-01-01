@@ -22,7 +22,7 @@ use super::node::{StarItem, StarNode};
 use super::parse::{OriginRef, StarExport, sorted_bindings};
 use super::resolve::{
     format_rel_path, is_in_node_modules, is_relative_specifier, normalize_resolved, normalize_scanned,
-    resolve_relative_fallback, resolve_star_target,
+    relative_target_path, resolve_planned_peer, resolve_relative_fallback, resolve_star_target,
 };
 use super::{PerFileOutcome, SharedEnv};
 use crate::file_io::into_utf8_path;
@@ -354,7 +354,14 @@ impl<'w, 'e> StarWalk<'w, 'e> {
         {
             Some(normalize_resolved(&utf8, &self.env.norm_files))
         } else if is_relative_specifier(specifier) {
-            resolve_relative_fallback(&frame.path, specifier)
+            let found = resolve_relative_fallback(&frame.path, specifier)
+                .or_else(|| resolve_planned_peer(&frame.path, specifier, self.env.ctx.peer_plans));
+            if found.is_none()
+                && let Some(named) = relative_target_path(&frame.path, specifier)
+            {
+                self.env.memo.note_missing(&named);
+            }
+            found
         } else {
             None
         }
@@ -389,8 +396,15 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                     return Step::Done;
                 }
                 StarResolution::MissingTarget { tried } => {
-                    self.push_missing_target_diag(from, specifier, tried.as_deref());
-                    return Step::Done;
+                    if let Some(peer) = resolve_planned_peer(&from.path, specifier, self.env.ctx.peer_plans) {
+                        peer
+                    } else {
+                        if let Some(tried) = &tried {
+                            self.env.memo.note_missing(tried);
+                        }
+                        self.push_missing_target_diag(from, specifier, tried.as_deref());
+                        return Step::Done;
+                    }
                 }
             };
 

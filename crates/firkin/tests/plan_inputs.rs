@@ -1,0 +1,224 @@
+//! Plan inputs and peer barrels: a file outside a plan's inputs cannot change it, and one `generate` leaves `verify`
+//! in sync, including entries whose barrels re-export each other.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use firkin::config::CliOverrides;
+use firkin::session::Session;
+use firkin::types::ProjectPlan;
+use proptest::prelude::*;
+use tempfile::TempDir;
+
+fn write(root: &Utf8Path, rel: &str, content: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
+fn canonical_temp_root() -> (TempDir, Utf8PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    (dir, root)
+}
+
+fn entries(pairs: &[(&str, &str)]) -> CliOverrides {
+    let entries: BTreeMap<String, String> =
+        pairs.iter().map(|(name, path)| ((*name).to_owned(), (*path).to_owned())).collect();
+    CliOverrides { entries, header: Some(false), ..CliOverrides::default() }
+}
+
+fn plan(root: &Utf8Path, overrides: &CliOverrides) -> ProjectPlan {
+    Session::new().plan_project(root, None, None, overrides).unwrap()
+}
+
+/// Generates with one session and verifies with a fresh one, returning each entry's name and whether it is in sync.
+fn generate_then_verify(root: &Utf8Path, overrides: &CliOverrides) -> Vec<(String, bool)> {
+    let session = Session::new();
+    let planned = session.plan_project(root, None, None, overrides).unwrap();
+    session.generate_project(&planned, true).unwrap();
+    let fresh = Session::new();
+    let replanned = fresh.plan_project(root, None, None, overrides).unwrap();
+    fresh.verify_project(&replanned).unwrap().into_iter().map(|result| (result.name, result.in_sync)).collect()
+}
+
+#[test]
+fn entry_inputs_list_every_path_the_plan_read() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export * from \"../lib/impl\";\nexport { q } from \"./gone\";\n");
+    write(&root, "src/a.test.ts", "export const t = 1;\n");
+    write(&root, "src/nested/b.ts", "export const b = 1;\n");
+    write(&root, "lib/impl.ts", "export const one = 1;\n");
+    write(&root, "lib/unrelated.ts", "export const two = 2;\n");
+
+    let plan = plan(&root, &entries(&[("index", "src/index.ts")]));
+    let inputs: Vec<&str> =
+        plan.entries[0].inputs.iter().map(|path| path.strip_prefix(&root).unwrap().as_str()).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            "firkin.toml",
+            "lib/impl.ts",
+            "package.json",
+            "src",
+            "src/a.ts",
+            "src/gone",
+            "src/nested",
+            "src/nested/b.ts",
+            "tsconfig.json",
+        ]
+    );
+}
+
+/// `verify` takes the expected names from the plan, not from parsing the planned text.
+#[test]
+fn verify_compares_the_planned_export_names() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export const A = 1;\nexport const B = 2;\n");
+    write(&root, "src/index.ts", "export { A, Stale } from \"./a\";\n");
+
+    let session = Session::new();
+    let mut planned = session.plan_project(&root, None, None, &entries(&[("index", "src/index.ts")])).unwrap();
+    assert_eq!(planned.entries[0].export_names, vec!["A", "B"]);
+    planned.entries[0].export_names.push("OnlyInPlan".to_owned());
+    let verified = session.verify_project(&planned).unwrap();
+    assert_eq!(verified[0].missing_exports, vec!["B", "OnlyInPlan"]);
+    assert_eq!(verified[0].extra_exports, vec!["Stale"]);
+}
+
+/// Two entries whose barrels re-export each other converge in one `generate`: each takes the other's exports from its
+/// plan, not from the file on disk.
+#[test]
+fn peer_barrels_converge_in_one_generate() {
+    let (_dir, root) = common::copy_fixture("peer-barrels-converge");
+    let no_overrides = CliOverrides::default();
+
+    let planned = plan(&root, &no_overrides);
+    let contents: Vec<(&str, &str)> =
+        planned.entries.iter().map(|entry| (entry.name.as_str(), entry.content.as_str())).collect();
+    let golden_a = std::fs::read_to_string(root.join("expected/a.ts")).unwrap();
+    let golden_b = std::fs::read_to_string(root.join("expected/b.ts")).unwrap();
+    assert_eq!(contents, vec![("a", golden_a.as_str()), ("b", golden_b.as_str())]);
+    assert_eq!(planned.entries[0].export_names, vec!["ax", "x", "y"]);
+    // `a` reads `b`'s barrel, so it also reads everything `b`'s plan read.
+    assert!(planned.entries[0].inputs.contains(&root.join("src/b/y.ts")));
+
+    assert_eq!(generate_then_verify(&root, &no_overrides), vec![("a".to_owned(), true), ("b".to_owned(), true)]);
+}
+
+/// Barrels whose plans flip each other on every pass stop after one pass per entry, with a warning naming them.
+#[test]
+fn peer_barrels_that_never_settle_are_reported() {
+    let (_dir, root) = canonical_temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a/internal/l1.ts", "export const x = 1;\n");
+    write(&root, "src/a/internal/l2.ts", "export * from \"../../b\";\n");
+    write(&root, "src/a/hub.ts", "export * from \"./internal/l1\";\nexport * from \"./internal/l2\";\n");
+    write(&root, "src/b/via-a.ts", "export * from \"../a\";\n");
+    let overrides = entries(&[("a", "src/a/index.ts"), ("b", "src/b/index.ts")]);
+
+    let planned = plan(&root, &overrides);
+    let unsettled: Vec<(&str, Option<&str>)> = planned
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.code == "plan.peers-unsettled")
+        .map(|diag| (diag.code.as_str(), diag.fields.get("entries").map(String::as_str)))
+        .collect();
+    assert_eq!(unsettled, vec![("plan.peers-unsettled", Some("a,b"))]);
+    assert_eq!(planned, plan(&root, &overrides));
+    assert_eq!(generate_then_verify(&root, &overrides), vec![("a".to_owned(), true), ("b".to_owned(), true)]);
+}
+
+/// Files a random project is built from: two entry directories and two directories outside every entry.
+const FILES: &[&str] = &["src/a/one.ts", "src/a/two.ts", "src/b/three.ts", "lib/x.ts", "lib/deep/y.ts", "other/z.ts"];
+
+/// Paths an edit, addition or removal may touch, the project's own files among them.
+const TOUCHED: &[&str] = &[
+    "src/a/one.ts",
+    "src/b/three.ts",
+    "lib/x.ts",
+    "lib/deep/y.ts",
+    "other/z.ts",
+    "lib/new.ts",
+    "lib/deep/new.ts",
+    "other/new.ts",
+    "src/a/new.ts",
+];
+
+/// Statements a file is built from: locals, stars and named re-exports into and out of the entries, peer barrels, and
+/// targets that may be missing. Specifiers are relative to any of the files above, so some name nothing.
+const STATEMENTS: &[&str] = &[
+    "export const Alpha = 1;",
+    "export const Beta = 2;",
+    "export * from \"../../lib/x\";",
+    "export * from \"../lib/deep/y\";",
+    "export * from \"./deep/y\";",
+    "export { Alpha as Gamma } from \"../x\";",
+    "export * from \"../b\";",
+    "export * from \"../a\";",
+    "export { Alpha as Delta } from \"../a\";",
+    "export * from \"./new\";",
+    "export * from \"../../other/z\";",
+];
+
+fn file_strategy() -> impl Strategy<Value = Vec<Vec<usize>>> {
+    prop::collection::vec(prop::collection::vec(0..STATEMENTS.len(), 0..=3), FILES.len())
+}
+
+fn build(root: &Utf8Path, bodies: &[Vec<usize>]) {
+    write(root, "tsconfig.json", "{}\n");
+    for (rel, statements) in FILES.iter().zip(bodies) {
+        let body = statements.iter().map(|&s| STATEMENTS[s]).collect::<Vec<_>>().join("\n");
+        write(root, rel, &body);
+    }
+}
+
+fn is_input(plan: &ProjectPlan, path: &Utf8Path) -> bool {
+    plan.entries.iter().any(|entry| entry.inputs.iter().any(|input| input == path))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Editing, adding or removing a file that is not among a plan's inputs, in a directory that is not among them
+    /// either, leaves the plan unchanged.
+    #[test]
+    fn a_change_outside_the_inputs_leaves_the_plan_unchanged(
+        bodies in file_strategy(),
+        touched in 0..TOUCHED.len(),
+        new_body in prop::collection::vec(0..STATEMENTS.len(), 0..=3),
+        remove in any::<bool>(),
+    ) {
+        let (_dir, root) = canonical_temp_root();
+        build(&root, &bodies);
+        let overrides = entries(&[("a", "src/a/index.ts"), ("b", "src/b/index.ts")]);
+        let before = plan(&root, &overrides);
+
+        let path = root.join(TOUCHED[touched]);
+        let parent = path.parent().unwrap().to_owned();
+        prop_assume!(!is_input(&before, &path) && !is_input(&before, &parent));
+        if remove {
+            drop(std::fs::remove_file(&path));
+        } else {
+            let body = new_body.iter().map(|&s| STATEMENTS[s]).collect::<Vec<_>>().join("\n");
+            write(&root, TOUCHED[touched], &body);
+        }
+        prop_assert_eq!(plan(&root, &overrides), before);
+    }
+
+    /// After one `generate`, `verify` is in sync, whatever the entries re-export from each other.
+    #[test]
+    fn one_generate_leaves_verify_in_sync(bodies in file_strategy()) {
+        let (_dir, root) = canonical_temp_root();
+        build(&root, &bodies);
+        let overrides = entries(&[("a", "src/a/index.ts"), ("b", "src/b/index.ts")]);
+        let results = generate_then_verify(&root, &overrides);
+        prop_assert_eq!(results, vec![("a".to_owned(), true), ("b".to_owned(), true)]);
+    }
+}

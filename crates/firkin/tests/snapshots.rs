@@ -118,6 +118,8 @@ fn sample_explain_plan() -> ProjectPlan {
         output_path: base.join("src/index.ts"),
         content: "export { Button } from \"./button\";\n".to_owned(),
         export_count: 1,
+        export_names: vec!["Button".to_owned()],
+        inputs: Vec::new(),
         matched_files: vec![Utf8PathBuf::from("src/button.ts")],
         excluded_counts,
         file_decisions: vec![

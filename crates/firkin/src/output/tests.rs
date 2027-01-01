@@ -80,6 +80,8 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
         output_path: base.join("src/index.ts"),
         content: "export { A } from \"./a\";\n".to_owned(),
         export_count: 1,
+        export_names: vec!["A".to_owned()],
+        inputs: Vec::new(),
         matched_files: vec![Utf8PathBuf::from("src/a.ts")],
         excluded_counts,
         file_decisions: vec![

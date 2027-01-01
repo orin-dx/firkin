@@ -36,9 +36,7 @@ pub(super) fn resolve_star_target(
         if let Some(found) = resolve_relative_fallback(from_file, specifier) {
             return StarResolution::Resolved(found);
         }
-        let cleaned_spec = strip_query_fragment(specifier);
-        let tried = from_file.parent().map(|dir| normalize_path(&dir.join(cleaned_spec)));
-        return StarResolution::MissingTarget { tried };
+        return StarResolution::MissingTarget { tried: relative_target_path(from_file, specifier) };
     }
 
     StarResolution::UnresolvedBare
@@ -120,6 +118,27 @@ fn names_own_package(resolver: &Resolver, from_file: &Utf8Path, specifier: &str)
         .and_then(Resolution::package_json)
         .and_then(|pkg| pkg.name())
         .is_some_and(|name| specifier.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
+/// The path a relative `specifier` names from `from_file`, before any extension or `index` probing.
+pub(super) fn relative_target_path(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
+    let cleaned_spec = strip_query_fragment(specifier);
+    from_file.parent().map(|dir| normalize_path(&dir.join(cleaned_spec)))
+}
+
+/// Resolves a relative `specifier` to a peer barrel planned in this run, which may not exist on disk yet.
+pub(super) fn resolve_planned_peer(
+    from_file: &Utf8Path,
+    specifier: &str,
+    peer_plans: &[(Utf8PathBuf, String)],
+) -> Option<Utf8PathBuf> {
+    if peer_plans.is_empty() || !is_relative_specifier(specifier) {
+        return None;
+    }
+    relative_candidate_paths(from_file, specifier)
+        .iter()
+        .map(|candidate| normalize_path(candidate))
+        .find(|candidate| peer_plans.iter().any(|(peer, _)| peer == candidate))
 }
 
 pub(super) fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {

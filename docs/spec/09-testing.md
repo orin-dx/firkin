@@ -74,7 +74,7 @@ Added:
 15. Any tsconfig `include` that matches no files yields an empty barrel and a diagnostic, never a panic.
 16. Peer boundaries use path components: for any two directory names where one is a string prefix of the other, no cross-exclusion.
 17. Session equivalence: for any sequence of file edits and config changes, a long-lived `Session` returns the same plan as a fresh one. This is the guard for the parse cache.
-18. Input completeness: editing, adding or removing a file that is not among a plan's inputs leaves the plan unchanged. Watch, NAPI and the plugins depend on this.
+18. Input completeness: editing, adding or removing a file that is not among a plan's inputs, in a directory that is not among them either, leaves the plan unchanged. Watch, NAPI and the plugins depend on this.
 19. One run converges: after one `generate`, `verify` is in sync, including entries whose barrels re-export each other.
 20. Each file is parsed at most once per project in a run (session stats count parses). A workspace plan may parse a file once for each project that reaches it.
 

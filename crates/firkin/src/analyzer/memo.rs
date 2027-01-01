@@ -39,6 +39,8 @@ pub(super) struct RunMemo {
     facts: Mutex<FxHashMap<Utf8PathBuf, Arc<OnceLock<FactsOutcome>>>>,
     nodes: RwLock<FxHashMap<Utf8PathBuf, Arc<StarNode>>>,
     reported: Mutex<FxHashSet<Utf8PathBuf>>,
+    /// Paths a relative re-export named that resolved to no file, and their directories.
+    missing: Mutex<FxHashSet<Utf8PathBuf>>,
 }
 
 impl RunMemo {
@@ -64,6 +66,28 @@ impl RunMemo {
         guard.entry(node.path.clone()).or_insert_with(|| Arc::clone(node));
     }
 
+    /// Records that a relative re-export named `path` and found no file there, so creating one changes the result.
+    pub(super) fn note_missing(&self, path: &Utf8Path) {
+        let mut guard = self.missing.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.insert(path.to_owned());
+        if let Some(parent) = path.parent() {
+            guard.insert(parent.to_owned());
+        }
+    }
+
+    /// Every path this pass read or looked for, sorted: each file whose facts it asked for, whether or not the read
+    /// succeeded, and each missing re-export target with its directory.
+    pub(super) fn inputs(&self) -> Vec<Utf8PathBuf> {
+        let mut inputs: Vec<Utf8PathBuf> = {
+            let guard = self.facts.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.keys().cloned().collect()
+        };
+        inputs.extend(self.missing.lock().unwrap_or_else(PoisonError::into_inner).iter().cloned());
+        inputs.sort();
+        inputs.dedup();
+        inputs
+    }
+
     /// Whether this is the first time this pass reports `path`'s shared result.
     pub(super) fn first_report(&self, path: &Utf8Path) -> bool {
         let mut guard = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
@@ -72,6 +96,18 @@ impl RunMemo {
 }
 
 fn load_facts(path: &Utf8Path, allocator: &mut Allocator, ctx: &AnalyzeContext<'_>) -> FactsOutcome {
+    // A peer barrel planned in this run is read from its plan, never from disk, and never enters the parse cache, whose
+    // entries must match the bytes on disk.
+    if let Some((_, content)) = ctx.peer_plans.iter().find(|(peer, _)| peer == path) {
+        let parse = Arc::new(parse_single_file(allocator, path, content));
+        let stamp = FileStamp { mtime: None, len: u64::try_from(content.len()).unwrap_or(u64::MAX) };
+        return Ok(Arc::new(FileFacts {
+            path: path.to_owned(),
+            stamp,
+            hash: ContentHash::of(content.as_bytes()),
+            parse,
+        }));
+    }
     let key = (path.to_owned(), ctx.tsconfig_key.map(Utf8Path::to_path_buf));
     let previous = match ctx.cache.lookup(&key) {
         Lookup::Fresh(facts) => {

@@ -278,7 +278,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | `firkin generate` (default) | Generate barrels and atomically write only those whose LF-normalized content changed (`--check` aliases `verify`) |
 | `firkin verify` | Verify barrels against disk using OXC without writing |
 | `firkin explain [PATH]` | Print resolved settings with provenance, or explain one file |
-| `firkin watch` | Watch entry territories (`--debounce-ms`, default `75`) and regenerate on change |
+| `firkin watch` | Regenerate when a file a barrel read changes, including `export *` targets outside the entry directory, or when a source file is added or removed under an entry (`--debounce-ms`, default `75`) |
 | `firkin init [--yes]` | Inspect project and write a minimal `firkin.toml` (`-y` / `--yes` skips prompts) |
 | `firkin schema` | Print Draft 2020-12 JSON Schema for `firkin.toml` |
 
@@ -326,6 +326,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | `entries.unmapped` | With entries from `package.json`, an `exports` subpath could not be mapped unambiguously back to a `.ts`/`.tsx` source file (`warn`), or is a wildcard subpath that exposes files directly (`info`). | Declare explicit paths under `[entries]` in `firkin.toml` or align `outDir`/`rootDir` in `tsconfig.json`. Wildcards need no action. |
 | `entries.module-target` | A `package.json` `exports` subpath maps to a file that declares its own exports, so it is published as written and not generated. | No action. To make it a barrel, move its code into sibling modules. |
 | `config.unmatched-omit` | A name in the project's `omit` is not exported by any file of any barrel entry (workspace `[defaults]` names are not checked per member). | Remove it or fix the spelling. |
+| `plan.peers-unsettled` | Entries re-export each other's barrels in a way that never settles: each pass adds a name to one barrel that removes one from the other, usually through an `export *` that becomes ambiguous. The barrels are from the last pass; the run is still deterministic. | Re-export the names you mean by name instead of through `export *`, or import source modules directly instead of the peer barrel. |
 
 ## Migrating from barrelsby, ctix, or barrelify
 
