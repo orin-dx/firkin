@@ -1,0 +1,19 @@
+{
+  "tool_use_id": "toolu_01Nojjr1p5W7tarxoZBqMVkk",
+  "agent_id": "am9-3-adversary-903762e027b765cc",
+  "subagent_type": "wisp:adversary",
+  "task_description": "Settle M9.3 round-2 blocker",
+  "files": [
+    ".changeset/toon-errors-use-michi-error-block.md",
+    "docs/adr/0005-module-facts-with-binding-identity.md"
+  ],
+  "token_usage": {
+    "input_tokens": 82,
+    "cache_creation_tokens": 222245,
+    "cache_read_tokens": 3725356,
+    "output_tokens": 36410,
+    "api_call_count": 42
+  },
+  "started_at": "2026-12-31T19:57:43.598594-08:00",
+  "completed_at": "2026-12-31T19:57:43.598835-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01NzRzruPtevvWUTkqwaSMcB",
+  "agent_id": "a1f4c38a64be43241",
+  "task_description": "Fix flaky watch test timeout",
+  "token_usage": {
+    "input_tokens": 254,
+    "cache_creation_tokens": 184074,
+    "cache_read_tokens": 16685282,
+    "output_tokens": 55834,
+    "api_call_count": 125
+  },
+  "started_at": "2026-12-31T18:28:30.260038-08:00",
+  "completed_at": "2026-12-31T19:24:18.318-08:00"
+}
