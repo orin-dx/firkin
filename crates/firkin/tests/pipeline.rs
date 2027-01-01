@@ -459,6 +459,50 @@ fn planning_parses_each_file_at_most_once_per_run() {
     assert_eq!(replanned, plan);
 }
 
+#[test]
+fn shared_session_gives_the_same_barrel_as_a_fresh_one_after_entries_change() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/x.ts", "export const X = 1;\nexport * from \"./index\";\n");
+    write(&root, "src/index.ts", "export const Y = 1;\n");
+    let entries = |output: &str| CliOverrides {
+        entries: BTreeMap::from([("main".to_owned(), output.to_owned())]),
+        header: Some(false),
+        ..CliOverrides::default()
+    };
+
+    // With `src/other.ts` as the barrel, `src/index.ts` is a member and `x.ts` re-exports it.
+    let session = Session::new();
+    let before = session.plan_project(&root, None, None, &entries("src/other.ts")).unwrap();
+    assert_eq!(before.entries[0].content, "export { Y } from \"./index\";\nexport { X } from \"./x\";\n");
+
+    // Once `src/index.ts` is the barrel, `x.ts` must not re-export it, whatever the session cached before.
+    let after = session.plan_project(&root, None, None, &entries("src/index.ts")).unwrap();
+    let fresh = Session::new().plan_project(&root, None, None, &entries("src/index.ts")).unwrap();
+    assert_eq!(after, fresh);
+    assert_eq!(after.entries[0].content, "export { X } from \"./x\";\n");
+    assert_eq!(after.entries[0].omitted_exports, BTreeMap::from([(firkin::types::OmitReason::OwnBarrel, 1)]));
+}
+
+#[test]
+fn shared_session_reuses_facts_across_strip_internal_settings() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "src/a.ts", "export const A = 1;\n/** @internal */\nexport const Hidden = 2;\n");
+    let strip = |on: bool| CliOverrides { strip_internal: Some(on), header: Some(false), ..CliOverrides::default() };
+
+    let session = Session::new();
+    let stripped = session.plan_project(&root, None, None, &strip(true)).unwrap();
+    let baseline = session.stats();
+    let kept = session.plan_project(&root, None, None, &strip(false)).unwrap();
+    let stats = session.stats_since(&baseline);
+
+    assert_eq!(stripped.entries[0].content, "export { A } from \"./a\";\n");
+    assert_eq!(kept.entries[0].content, "export { A, Hidden } from \"./a\";\n");
+    assert_eq!(kept, Session::new().plan_project(&root, None, None, &strip(false)).unwrap());
+    assert_eq!((stats.files_parsed, stats.cache_hits), (0, 1));
+}
+
 /// Each export resolves to its declaring file and local name. One binding reached through several files is emitted
 /// once, from its declaring file, with the declaration's kind; a name two stars bind differently is left out of that
 /// module; a named re-export shadows a star.

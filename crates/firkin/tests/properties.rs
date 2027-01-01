@@ -57,6 +57,7 @@ fn file_exports_strategy() -> impl Strategy<Value = FileExports> {
                 rel_path: RelativePath::new(rel),
                 exports,
                 internal_omitted: 0,
+                own_barrel_skipped: 0,
             }
         })
 }

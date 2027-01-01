@@ -705,31 +705,32 @@ fn cache_hits_on_unchanged_deps_and_invalidates_on_transitive_edit() {
     );
     assert_eq!(cache.stats(), (2, 0));
 
-    // Unchanged files hit the cache with zero additional parses.
+    // Unchanged files hit the cache with zero additional parses: one hit per file read.
     let second = analyze_files(std::slice::from_ref(&facade), &ctx);
     assert_eq!(kinds(&second.files[0].exports), kinds(&first.files[0].exports));
-    assert_eq!(cache.stats(), (2, 1));
+    assert_eq!(cache.stats(), (2, 2));
 
     // Rewriting identical content (same BLAKE3 hash) still validates as a cache hit.
     let _helpers_same = dir.write("src/helpers.ts", "export const alpha = 1;\n");
     let third = analyze_files(std::slice::from_ref(&facade), &ctx);
     assert_eq!(kinds(&third.files[0].exports), kinds(&first.files[0].exports));
-    assert_eq!(cache.stats(), (2, 2));
+    assert_eq!(cache.stats(), (2, 4));
 
-    // Editing the transitive star dependency invalidates the cached facade entry.
+    // Editing the star target re-parses only that file; the facade's cached facts still hold and its walk picks up
+    // the new export.
     let _helpers_edited = dir.write("src/helpers.ts", "export const alpha = 1;\nexport const beta = 2;\n");
     let fourth = analyze_files(std::slice::from_ref(&facade), &ctx);
     assert_eq!(
         kinds(&fourth.files[0].exports),
         vec![export("alpha", ExportKind::Value), export("beta", ExportKind::Value), export("root", ExportKind::Value),]
     );
-    assert_eq!(cache.stats(), (4, 2));
+    assert_eq!(cache.stats(), (3, 5));
 
     // Clearing the cache forces fresh parses on the next run.
     cache.clear();
     let fifth = analyze_files(&[facade], &ctx);
     assert_eq!(kinds(&fifth.files[0].exports), kinds(&fourth.files[0].exports));
-    assert_eq!(cache.stats(), (6, 2));
+    assert_eq!(cache.stats(), (5, 5));
 }
 
 #[test]
@@ -1141,11 +1142,11 @@ fn star_export_into_peer_barrel_follows_peer_exports() {
     let peer_diag = first.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
     assert_eq!(peer_diag.level, DiagnosticLevel::Warn);
 
-    // Following a peer barrel is cacheable: an unchanged second pass parses nothing.
-    let parsed_after_first = cache.stats().0;
+    // A followed peer barrel's facts are cached like any file's: an unchanged second pass parses nothing.
+    assert_eq!(cache.stats(), (2, 0));
     let second = analyze_files(&[ui], &ctx);
     assert_eq!(second, first);
-    assert_eq!(cache.stats(), (parsed_after_first, 1));
+    assert_eq!(cache.stats(), (2, 2));
 }
 
 #[test]
@@ -1721,10 +1722,10 @@ fn analysis_output_is_identical_on_one_thread_and_many() {
 }
 
 #[test]
-fn cached_chain_node_computed_under_one_entry_barrel_is_not_reused_under_another() {
+fn facts_cached_under_one_entry_barrel_give_each_entry_its_own_projection() {
     let dir = FixtureDir::new();
     // `facade` re-exports `peer/index.ts`. Under the peer entry that barrel is skipped; under any other entry it is
-    // followed. The cached result from one entry must not answer for the other.
+    // followed. The facts are shared; which barrel is skipped is decided per entry.
     let _peer_barrel = dir.write("src/peer/index.ts", "export const PeerBarrel = 1;\n");
     let facade = dir.write("src/facade.ts", "export * from \"./peer/index\";\nexport const Facade = 1;\n");
     let peer_barrel_path = dir.root.join("src/peer/index.ts");
@@ -1746,7 +1747,9 @@ fn cached_chain_node_computed_under_one_entry_barrel_is_not_reused_under_another
     );
     let again_under_peer = analyze_files(std::slice::from_ref(&facade), &ctx_for("peer"));
     assert_eq!(kinds(&again_under_peer.files[0].exports), vec![export("Facade", ExportKind::Value)]);
-    assert_eq!(cache.stats(), (4, 0));
+    assert_eq!((again_under_peer.files[0].own_barrel_skipped, under_other.files[0].own_barrel_skipped), (1, 0));
+    // Each file is parsed once; the peer barrel is read only by the entry that follows it.
+    assert_eq!(cache.stats(), (2, 2));
 }
 
 /// Each level holds two files that both re-export both files of the next level: 2^40 paths through 82 files.
@@ -1764,7 +1767,7 @@ fn star_diamond_ladder_reuses_each_shared_result_instead_of_walking_every_path()
             dir.write(&format!("src/{side}{level:02}.ts"), &format!("{next}export const {side}{level:02} = 1;\n"));
         }
     }
-    // An unresolved target keeps every result out of the parse cache, so only this pass's memo can share them.
+    // An unresolved target at the bottom: every result above it is shared through this pass's memo.
     dir.write("src/bottom.ts", "export * from \"./nowhere\";\nexport const bottom = 1;\n");
     let top = dir.write("src/top.ts", "export * from \"./a00\";\nexport * from \"./b00\";\n");
 
@@ -1825,7 +1828,7 @@ fn cached_result_above_an_unresolved_alias_is_recomputed_once_the_alias_resolves
     assert_eq!(second.diagnostics, Vec::<Diagnostic>::new());
 }
 
-/// The same ladder as above with every result cacheable: the warm pass validates each cached result once.
+/// The same ladder as above, resolving fully: the warm pass reads each file's cached facts once.
 #[test]
 fn warm_pass_over_a_cached_diamond_ladder_validates_each_result_once() {
     const LEVELS: usize = 40;
@@ -1849,5 +1852,5 @@ fn warm_pass_over_a_cached_diamond_ladder_validates_each_result_once() {
 
     assert_eq!(first.files[0].exports.len(), 2 * LEVELS);
     assert_eq!(second.files[0].exports, first.files[0].exports);
-    assert_eq!(cache.stats(), (81, 1));
+    assert_eq!(cache.stats(), (81, 81));
 }

@@ -169,6 +169,7 @@ fn leave_out_unpublished<'a>(coalesced: Vec<(&'a FileExports, Vec<Symbol<'a>>)>,
         .into_iter()
         .map(|(file, symbols)| {
             count_omitted(OmitReason::Internal, file.internal_omitted);
+            count_omitted(OmitReason::OwnBarrel, file.own_barrel_skipped);
             let mut kept = Vec::with_capacity(symbols.len());
             for symbol in symbols {
                 if symbol.0 == "default" {
@@ -205,6 +206,7 @@ fn leave_out_unpublished<'a>(coalesced: Vec<(&'a FileExports, Vec<Symbol<'a>>)>,
 ///     abs_path: Utf8PathBuf::from("/pkg/src/button.ts"),
 ///     exports: vec![ExportItem { name: "Button".to_owned(), kind: ExportKind::Value, origin: None }],
 ///     internal_omitted: 0,
+///     own_barrel_skipped: 0,
 /// }];
 /// let opts = GenerateOptions {
 ///     type_format: TypeFormat::Declaration,

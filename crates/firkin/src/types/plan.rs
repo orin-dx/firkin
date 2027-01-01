@@ -98,6 +98,8 @@ pub struct FileExports {
     pub exports: Vec<ExportItem>,
     /// Exports this file declares but left out because they are tagged `@internal`.
     pub internal_omitted: usize,
+    /// `export *` declarations of this file that name the entry's own barrel, which are never followed.
+    pub own_barrel_skipped: usize,
 }
 
 /// Planned barrel generation output for a single entry (pure computation, no disk writes).
@@ -212,7 +214,7 @@ pub struct RunStats {
     pub files_scanned: usize,
     /// Total files freshly parsed with OXC.
     pub files_parsed: usize,
-    /// Parse cache hits across the run.
+    /// Files whose cached facts the run used without parsing them again.
     pub cache_hits: usize,
     /// Distinct tsconfig resolvers created.
     pub resolvers_created: usize,

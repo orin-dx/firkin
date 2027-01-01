@@ -91,7 +91,7 @@ pub struct NapiRunStats {
     pub files_scanned: u32,
     /// Files freshly parsed with OXC during this call.
     pub files_parsed: u32,
-    /// Parse cache hits during this call.
+    /// Files whose cached facts this call used without parsing them again.
     pub cache_hits: u32,
     /// Distinct `tsconfig.json` resolvers created during this call.
     pub resolvers_created: u32,

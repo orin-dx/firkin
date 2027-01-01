@@ -19,7 +19,7 @@ The defaults follow those signals. Explicit configuration still wins over each o
 - **One binding is not a duplicate.** The analyzer records each export's origin (declaring file and local name), following named re-exports, `import`-then-`export` and `export *` across the analyzed files. Two exports with the same origin are one binding: the first file in sort order wins and no `export.duplicate` is raised. A real clash keeps the warning and the deterministic winner.
 - **`omit = ["name", ...]`** (project, `[defaults]`, plugin `omit`) leaves named exports out of every barrel in the project. A name that matches no export is a `config.unmatched-omit` warning; names from workspace `[defaults]` are not checked per member.
 
-Every export left out is counted per reason (`export default`, `@internal`, `omit`) on the entry, the generate summary and `firkin explain`.
+Every export left out is counted per reason (`export default`, `@internal`, `omit`, and `own barrel` for an `export *` of the entry's own barrel) on the entry, the generate summary and `firkin explain`.
 
 ## Consequences
 

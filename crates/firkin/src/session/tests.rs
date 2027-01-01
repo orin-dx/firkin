@@ -688,3 +688,64 @@ fn empty_tsconfig_match_through_files_and_include_names_all_three_fields() {
         )]
     );
 }
+
+#[test]
+fn renames_in_a_long_lived_session_do_not_grow_the_parse_cache() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for i in 0..10 {
+        std::fs::write(root.join(format!("src/m{i}_0.ts")), format!("export const M{i} = {i};\n")).unwrap();
+    }
+
+    let session = Session::new();
+    drop(session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
+    assert_eq!(session.cache.len(), 10);
+    for round in 1..=5 {
+        for i in 0..10 {
+            std::fs::rename(root.join(format!("src/m{i}_{}.ts", round - 1)), root.join(format!("src/m{i}_{round}.ts")))
+                .unwrap();
+        }
+        let plan = session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+        assert_eq!((plan.entries[0].export_count, session.cache.len()), (10, 10));
+    }
+}
+
+#[test]
+fn pruning_after_one_project_keeps_another_projects_cached_files() {
+    let (_dir, root) = canonical_temp_root();
+    for pkg in ["p1", "p2"] {
+        std::fs::create_dir_all(root.join(pkg).join("src")).unwrap();
+        std::fs::write(root.join(pkg).join("tsconfig.json"), "{}\n").unwrap();
+        std::fs::write(root.join(pkg).join("src/mod.ts"), "export const Mod = 1;\n").unwrap();
+    }
+    let session = Session::new();
+    drop(session.plan_project(&root.join("p1"), None, None, &ProjectOverrides::default()).unwrap());
+    drop(session.plan_project(&root.join("p2"), None, None, &ProjectOverrides::default()).unwrap());
+    std::fs::remove_file(root.join("p1/src/mod.ts")).unwrap();
+    drop(session.plan_project(&root.join("p1"), None, None, &ProjectOverrides::default()).unwrap());
+    assert_eq!(session.cache.len(), 1);
+    let baseline = session.stats();
+    drop(session.plan_project(&root.join("p2"), None, None, &ProjectOverrides::default()).unwrap());
+    let stats = session.stats_since(&baseline);
+    assert_eq!((stats.files_parsed, stats.cache_hits), (0, 1));
+}
+
+#[test]
+fn an_edit_that_changes_no_export_keeps_the_cached_facts() {
+    let (_dir, root) = canonical_temp_root();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "export function a() {\n  return 1;\n}\n").unwrap();
+
+    let session = Session::new();
+    let before = session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+    std::fs::write(root.join("src/a.ts"), "// comment\nexport function a() {\n  return 2 + 2;\n}\n").unwrap();
+    let after = session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+    assert_eq!((after, session.cache.facts_unchanged(), session.stats().files_parsed), (before, 1, 2));
+
+    std::fs::write(root.join("src/a.ts"), "export function b() {}\n").unwrap();
+    let renamed = session.plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+    assert_eq!((renamed.entries[0].export_count, session.cache.facts_unchanged()), (1, 1));
+    assert_eq!(renamed, Session::new().plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
+}

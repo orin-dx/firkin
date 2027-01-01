@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -737,4 +737,30 @@ fn default_entries_yield_to_firkin_toml_and_explain_normalizes_dotdot() {
     let cleared = generate(Some(NapiOptions { skip: Some(Vec::new()), ..base_options(&disabled_dir) })).unwrap();
     let names: Vec<&str> = cleared.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, vec!["index", "server"]);
+}
+
+#[test]
+fn shared_session_gives_the_same_barrel_as_a_fresh_one_after_entries_change() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "tsconfig.json", "{}\n");
+    write_file(dir.path(), "src/x.ts", "export const X = 1;\nexport * from \"./index\";\n");
+    write_file(dir.path(), "src/index.ts", "export const Y = 1;\n");
+    let with_barrel = |output: &str| NapiOptions {
+        entries: Some(HashMap::from([("main".to_owned(), output.to_owned())])),
+        header: Some(false),
+        force: Some(true),
+        ..base_options(&dir)
+    };
+
+    let session = Session::new();
+    drop(generate_with_session(&session, Some(&with_barrel("src/other.ts"))).unwrap());
+    assert_eq!(read_file(dir.path(), "src/other.ts"), "export { Y } from \"./index\";\nexport { X } from \"./x\";\n");
+
+    // The barrel moves to `src/index.ts`: `x.ts` no longer re-exports it, exactly as a fresh session decides.
+    fs::remove_file(dir.path().join("src/other.ts")).unwrap();
+    let warm = generate_with_session(&session, Some(&with_barrel("src/index.ts"))).unwrap();
+    assert_eq!(read_file(dir.path(), "src/index.ts"), "export { X } from \"./x\";\n");
+    assert_eq!(warm.omitted_exports, BTreeMap::from([("own barrel".to_owned(), 1)]));
+    let fresh = generate_with_session(&Session::new(), Some(&with_barrel("src/index.ts"))).unwrap();
+    assert_eq!((fresh.written, fresh.omitted_exports), (0, warm.omitted_exports));
 }

@@ -7,7 +7,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::memo::RunMemo;
 use super::parse::{BindingMap, RecordedImport};
-use crate::file_io::{ContentHash, FileStamp};
 use crate::types::Diagnostic;
 
 /// What a file's `export *` declarations produced, in the order the walk met them.
@@ -21,26 +20,18 @@ pub(super) enum StarItem {
     Child(Arc<StarNode>),
 }
 
-/// One file's star-walk result: its exports merged with those of every followed target, and what it depends on.
+/// One file's star-walk result under one pass's policy: its exports merged with those of every followed target.
 #[derive(Debug)]
 pub(super) struct StarNode {
     pub(super) path: Utf8PathBuf,
-    /// The analysis pass that computed this result.
-    pub(super) pass: u64,
-    pub(super) stamp: FileStamp,
-    pub(super) hash: ContentHash,
     pub(super) exports: BindingMap,
     /// `@internal` exports this file's own declarations dropped.
     pub(super) internal_omitted: usize,
+    /// `export *` declarations of this file that name the entry's own barrel and were not followed.
+    pub(super) own_barrel_skipped: usize,
     /// This file's own imports and re-exports; targets hold theirs.
     pub(super) imports: Vec<RecordedImport>,
-    /// Directories whose listing decided where this file's `export *` specifiers resolved, sorted by path.
-    pub(super) dir_deps: Vec<(Utf8PathBuf, FileStamp, ContentHash)>,
     pub(super) items: Vec<StarItem>,
-    /// The entry barrel this file's `export *` declarations named and the walk refused to follow.
-    pub(super) skipped_barrel: Option<Utf8PathBuf>,
-    /// Whether this result, and every target's, may outlive the pass: no `export *` here or below failed to resolve.
-    pub(super) cacheable: bool,
     /// Whether a cycle was cut here or below.
     pub(super) cyclic: bool,
     /// Whether this result is the same from every path that reaches the file: no cycle cut below it led to a file
