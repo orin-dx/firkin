@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011VchroSgNgBW3nujVbBZJU",
+  "agent_id": "a23212a74a3737340",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M10.1 NAPI and plugins",
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 144564,
+    "cache_read_tokens": 3981560,
+    "output_tokens": 34593,
+    "api_call_count": 37
+  },
+  "started_at": "2026-12-31T21:17:32.954509-08:00",
+  "completed_at": "2026-12-31T21:25:42.159522-08:00"
+}

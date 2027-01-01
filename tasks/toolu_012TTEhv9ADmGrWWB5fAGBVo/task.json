@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012TTEhv9ADmGrWWB5fAGBVo",
+  "agent_id": "ae9eb41b9f0298522",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify M10.2 API hygiene",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 96477,
+    "cache_read_tokens": 2455796,
+    "output_tokens": 22133,
+    "api_call_count": 28
+  },
+  "started_at": "2026-12-31T21:01:28.922004-08:00",
+  "completed_at": "2026-12-31T21:10:05.702082-08:00"
+}

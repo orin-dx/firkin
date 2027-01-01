@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_013UH2bYAgia7aGzmwgwGs6u",
+  "agent_id": "a3e2d183237d0ae5e",
+  "task_description": "M10.2 API hygiene",
+  "token_usage": {
+    "input_tokens": 228,
+    "cache_creation_tokens": 643092,
+    "cache_read_tokens": 16447933,
+    "output_tokens": 67664,
+    "api_call_count": 111
+  },
+  "started_at": "2026-12-31T20:38:21.951368-08:00",
+  "completed_at": "2026-12-31T21:01:35.763592-08:00"
+}

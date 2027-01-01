@@ -1,0 +1,172 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB816G1Z1P1NS7GHAHRR5YNJ",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T07:07:46.073046Z",
+  "branch": "test/0-2-hardening",
+  "checkpoints_count": 9,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "87ae13da56df",
+  "previous_checkpoint_id": "01MB7RBGXKYZZMFWX4H0RWR1F3",
+  "checkpoint_transcript_start": 24433,
+  "transcript_lines_at_start": 24433,
+  "compact_transcript_start": 1584,
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 51116,
+    "cache_read_tokens": 4272988,
+    "output_tokens": 11333,
+    "api_call_count": 19,
+    "subagent_tokens": {
+      "input_tokens": 1028,
+      "cache_creation_tokens": 2508326,
+      "cache_read_tokens": 68338471,
+      "output_tokens": 352979,
+      "api_call_count": 504
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 2258,
+    "cache_creation_tokens": 4946404,
+    "cache_read_tokens": 245587999,
+    "output_tokens": 576002,
+    "api_call_count": 1111,
+    "subagent_tokens": {
+      "input_tokens": 9270,
+      "cache_creation_tokens": 20817542,
+      "cache_read_tokens": 680902210,
+      "output_tokens": 2772371,
+      "api_call_count": 4578
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1804,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1801,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 185
+  },
+  "summary": {
+    "intent": "Continue driving the firkin 0.2.0 work (M9 and M10 milestones) through parallel subagent lanes, deferring the release tokens until later.",
+    "outcome": "All four 0.2.0 PRs (#42, #39, #41, #43) were built and pass GitHub CI and are mergeable, each waiting only on the user's Entire Gates approval. A follow-up hardening lane for untested gaps was started but hasn't reported.",
+    "learnings": {
+      "repo": [
+        "PRs stack: #39 (M9.2) then #41 (M9.3) then #43 (M10.1); #42 (M10.2) is independent. Recommended merge order is #42, #39, #41, #43.",
+        "The 'Entire Gates' check shows failed or pending when it is awaiting the user's reviewer approval, not necessarily a real failure; this was assumed for #43 but not confirmed.",
+        "M10.2 made most modules pub(crate) and added an unstable `internals` feature, enabled only by the crate's own dev-dependency, to expose them to tests and benches. firkin-napi depends on the root re-exports and on resolve_execution_target, TargetRequest, ExecutionTarget and LoadedWorkspaceDefaults staying public.",
+        "Diagnostic codes are now a typed enum, with a test that each catalog code round-trips to its dotted text form. Seven in-use codes were missing from the catalog and were added, including plan.peers-unsettled and workspace.skip-unchecked.",
+        "plan.peers-unsettled now fires only when a planning pass repeats an earlier state, with a 64-pass cap.",
+        "tsc rejects barrels e1/e2 (TS2308/TS2303) for any barrel exporting `z`, because the sources import each other in a cycle. A test pins this behaviour.",
+        "M10.1 plugins decide relevance from the `inputs` list in results and coalesce runs; a burst of 500 events triggers 2 generates. generateAsync runs on the libuv pool and all NAPI entry points go through contain_panic.",
+        "scripts/test-pack-install.mjs must be updated when plugin hooks become async.",
+        "#39's merge removed #36's changeset (binding-identity.md covers the fix), so #36's fix would lack a release note if a release ships before #39 merges."
+      ],
+      "code": [],
+      "workflow": null
+    },
+    "friction": [
+      "An agent accidentally changed trail 41's priority, and the original value still needs to be restored by the user.",
+      "The M10.1 agent ran `gh pr ready 42` against the wrong PR; it was a no-op because the PR was already ready.",
+      "The M10.1 agent's 30-minute CI watch returned no results, likely because the sandbox had no network.",
+      "M10.2's verifier failed round 1 on fmt/clippy coverage, and M10.1's failed round 1 on workspace-root relevance; each needed a fix round.",
+      "M10.2's PR title was left as the branch name and had to be corrected by hand.",
+      "Subagents repeatedly reported being interim or waiting on background work, which delayed their final reports.",
+      "#39 and #36 overlapped and needed conflict resolution.",
+      "Local `just ci`, test-ts and test-napi weren't run on the merged #39."
+    ],
+    "open_items": [
+      "Add CARGO_REGISTRY_TOKEN and NPM_TOKEN, then re-run the failed 0.1.0 release with `gh run rerun 53064704601 --repo orin-dx/firkin --failed`.",
+      "Restore trail 41's original priority.",
+      "Confirm ADR 0005, which is still marked Proposed.",
+      "Approve Entire Gates and merge #42, #39, #41 and #43 in that order; conflicts are likely at diagnostic call sites after #42 lands.",
+      "The 64-pass cap on peer-barrel planning has no test.",
+      "Plain `export *` cycles are mislabelled as `own barrel`.",
+      "The plan_workspace_member fallback has no test.",
+      "The #41 changeset omits the new counts.",
+      "#43 is untested on Linux, with a real panic inside the compiled addon, with a real Vite dev server at a workspace root, and with Rolldown's real watchChange argument.",
+      "A hardening follow-up lane covering the above gaps is running, stacked on #43, and hasn't reported.",
+      "#43's Entire Gates failure reason is unconfirmed."
+    ]
+  }
+}

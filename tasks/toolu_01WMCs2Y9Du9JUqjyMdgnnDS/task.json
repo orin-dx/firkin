@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "toolu_01WMCs2Y9Du9JUqjyMdgnnDS",
+  "agent_id": "a20eb10e083178f91",
+  "subagent_type": "courier:changeset-analyzer",
+  "task_description": "Write M10.1 changeset",
+  "files": [
+    ".changeset/napi-async-and-input-relevance.md"
+  ],
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 42464,
+    "cache_read_tokens": 167696,
+    "output_tokens": 2631,
+    "api_call_count": 4
+  },
+  "started_at": "2026-12-31T21:16:06.296674-08:00",
+  "completed_at": "2026-12-31T21:16:24.143667-08:00"
+}
