@@ -1,0 +1,162 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7A9PBWP6E2CHWMTGGZK632",
+  "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T00:27:27.492729Z",
+  "branch": "m83-merge",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "53016a89a620",
+  "previous_checkpoint_id": "01MB7A4HBG2KD56H3Z3FK0J9JJ",
+  "checkpoint_transcript_start": 21601,
+  "transcript_lines_at_start": 21601,
+  "compact_transcript_start": 1460,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 7768,
+    "cache_read_tokens": 573729,
+    "output_tokens": 2417,
+    "api_call_count": 2,
+    "subagent_tokens": {
+      "input_tokens": 36,
+      "cache_creation_tokens": 59650,
+      "cache_read_tokens": 1166892,
+      "output_tokens": 4119,
+      "api_call_count": 17
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 2096,
+    "cache_creation_tokens": 4650980,
+    "cache_read_tokens": 227756745,
+    "output_tokens": 527663,
+    "api_call_count": 1033,
+    "subagent_tokens": {
+      "input_tokens": 5856,
+      "cache_creation_tokens": 14086111,
+      "cache_read_tokens": 432384124,
+      "output_tokens": 1700644,
+      "api_call_count": 2903
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1314,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1311,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_015bEdHhm7Q67VRmNBS39fQW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:build"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12705,
+        "end": 12706,
+        "entry_ids": [
+          "e045810b-99d9-425c-8e11-8d2ce8881924"
+        ],
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_015bEdHhm7Q67VRmNBS39fQW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:build",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01MF91njhUkjyyST2aFSXbYt",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "928a826e61a9",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 12730,
+        "end": 12731,
+        "entry_ids": [
+          "4f69ccc2-6785-4af2-a966-6479dd75a78b"
+        ],
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01MF91njhUkjyyST2aFSXbYt"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 155
+  },
+  "summary": {
+    "intent": "Continue a multi-milestone development effort swiftly by kicking off M9.1 (cache redesign) while earlier PRs (#27 M8.3, #31 M8.4) have their conflicts fixed.",
+    "outcome": "Launched three parallel agents: M9.1 facts and policy on branch feat/m9-1-facts from main, and conflict fixes for PRs #27 and #31. None had reported back, so nothing was verified; only .github/workflows/callisto-release.yml is listed as modified.",
+    "learnings": {
+      "repo": [
+        "M9.1 design: the cache stores only parse facts. Exclusion rules (own barrel, @internal, omit, conventions) apply afterwards as a counted filter.",
+        "M9.1 done criteria: warm session output is byte-identical to a cold run, the C2 repro passes as both a pipeline test and a NAPI test, and renames don't grow the cache.",
+        "M9.1 also prunes unused cache entries and stops early on unchanged re-parses.",
+        "PR #27 mostly touches the resolver and file I/O, not the cache that M9.1 replaces, so overlap should be small.",
+        "Milestone dependencies: M9.2 and M9.3 follow M9.1, and M10.1 and M10.2 follow M9.3, so M9.1 is the only parallelizable work now.",
+        "Shipping process: all 8 checks run through `rtk proxy`, a fresh verifier reviews the work, then its trail opens at high priority."
+      ],
+      "code": [],
+      "workflow": [
+        "Start dependent work from main without waiting for an open PR when file overlap is small. Merge main again before opening the PR to pick up changes that landed in the meantime.",
+        "Run independent work (PR conflict fixes and the next milestone) as parallel agents."
+      ]
+    },
+    "friction": [
+      "PRs #27 and #31 had conflicts that needed separate fixes, which blocked sequential milestone progress.",
+      "The M9.1 branch may conflict with #27 when it lands, so it needs a re-merge of main."
+    ],
+    "open_items": [
+      "Wait for the #27 and #31 conflict-fix agents to report back and verify their results.",
+      "Verify the M9.1 agent's result, run the 8 checks through rtk proxy, and have a fresh verifier review it.",
+      "Merge main into feat/m9-1-facts before opening its PR.",
+      "M9.2, M9.3, M10.1 and M10.2 remain to be done after M9.1.",
+      "The change to .github/workflows/callisto-release.yml is unexplained in the transcript and should be confirmed."
+    ]
+  }
+}
