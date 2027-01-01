@@ -12,6 +12,7 @@ const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
 
 const REQUIRED_EXPORTS: readonly (keyof NativeBinding)[] = [
   "generate",
+  "generateAsync",
   "verify",
   "explain",
   "clearCache",

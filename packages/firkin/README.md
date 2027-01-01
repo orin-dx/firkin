@@ -58,6 +58,8 @@ export default defineConfig({
 });
 ```
 
+The plugin generates on the libuv thread pool (`generateAsync`), so the dev server stays responsive. It regenerates only when a change can alter a barrel: an edit to a file the last run read (each result lists them in `inputs`), or a TypeScript file added or removed under a scanned directory. Edits to tests, docs and other files are quiet. Runs are coalesced: one in flight, at most one queued, so saving 500 files costs at most two generates. Error-level diagnostics fail `vite build`; in dev they are logged.
+
 ## Rolldown plugin
 
 ```ts
@@ -70,6 +72,12 @@ export default defineConfig({
   plugins: [firkinRolldownPlugin()],
 });
 ```
+
+`buildStart` generates only when `watchChange` reported a relevant change since the last run (the first build always generates), by the same `inputs` rule.
+
+## Native binding
+
+The plugins load the addon from the platform package. It exports `generate`, `generateAsync` (the same, as a `Promise`), `verify`, `explain` and `clearCache`. Targets resolve as in the CLI: a workspace root with no `src/` and no bundler entry runs every member, and the plugins retry a failed member once its config changes and pick up new packages. A generate result's `root` is the directory its entry `file` paths are relative to.
 
 ## Documentation
 

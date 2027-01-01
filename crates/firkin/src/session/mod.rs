@@ -11,6 +11,8 @@ use crate::types::RunStats;
 
 pub use crate::scanner::explain_file_decision;
 
+mod entry;
+mod peers;
 mod plan;
 mod run;
 mod target;

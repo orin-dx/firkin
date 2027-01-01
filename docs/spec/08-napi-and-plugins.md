@@ -17,7 +17,7 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 
 1. Flat options object: primitives, strings, string lists, and maps of those. No JSON-string options.
 2. One `TryFrom<NapiOptions>` for the library options. Every entry point uses it, so validation applies everywhere. An unrecognized enum string is an error naming the value. It is never mapped to a default (the predecessor mapped any unknown `typeFormat` to the default).
-3. Every entry point runs inside `#[napi(catch_unwind)]` panic containment. A panic across the FFI edge in a long-lived dev server takes down the host process, so containment is load-bearing.
+3. Every entry point runs inside the `contain_panic` helper, and so does an async task's work on the libuv pool, which `#[napi(catch_unwind)]` does not cover. A panic across the FFI edge in a long-lived dev server takes down the host process, so containment is load-bearing.
 4. Errors reach JavaScript only as a resolved value or a proper `Error`. No opaque crash, no native panic message.
 5. Every option the library reads has a test showing it changes output, and every option the binding accepts is read. This is the lesson of the predecessor's worst regression: a rename in the JS-to-Rust mapping hard-coded per-entry configuration to `None`, and plugin users' per-entry depth and excluded directories were silently ignored until output diverged. A property test over every option, asserting the output changes, is the guard.
 6. Output crosses as JSON text or a plain object produced from wire types, never by serializing core types.
@@ -26,7 +26,7 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 
 | Function | Returns |
 | --- | --- |
-| `generate(options)` | Results per entry plus summary counts, diagnostics, session stats, and the plan's inputs (files, directories, configs) |
+| `generate(options)` | Results per entry plus summary counts, diagnostics, session stats, `root` (the directory entry paths are relative to), and `inputs`: every path the plans read (sources, scanned directories, configs including probed absent ones, peer barrels), absolute and sorted |
 | `generateAsync(options)` | The same, as a `Promise`. Runs on the libuv thread pool so a dev server's event loop is not blocked; panics are contained in the task |
 | `verify(options)` | Verify results per entry with `inSync`, diff, missing/extra exports, diagnostics, and stats |
 | `explain(options, path?)` | Config provenance, resolved entries, excluded counts, and optional single-file decision |
@@ -61,7 +61,7 @@ Name `firkin`, `enforce: "pre"`.
 - `configureServer`: keep the dev server reference and subscribe to watcher `add` and `unlink` events so creating or deleting a source file in an input directory regenerates barrels immediately.
 - `buildStart`: run generate, log results, invalidate changed barrels in the module graph, and fail the build when error-level diagnostics fire (such as `cycles = "error"` or parse errors). No-op invalidation when there is no server (build mode).
 - `handleHotUpdate`: refresh the server reference (some hosts skip `configureServer`), return early unless the changed file is an input of the last result, otherwise schedule generate and invalidate.
-- Relevance is the last result's inputs: a changed file in `inputs.files` or `inputs.configs`, or an added or removed file in `inputs.dirs`. Self-edits to generated barrel outputs are ignored. Before the first result, every change is relevant.
+- Relevance is the last result's `inputs`: a changed file that is an input; an added or removed TypeScript source under an input directory; an added or removed config file (`tsconfig*.json`, `firkin.toml`, `package.json`) in a directory at or above an input. Creates under directories the scanner skips are not relevant. Self-edits to generated barrel outputs are ignored unless the barrel is removed. Before the first result, every change is relevant. At a workspace root the result also carries `unplannedRoots`, `memberParentDirs` and `workspaceMarkers`: a source or config event under a member that failed to plan, any event on a marker, and a config file created or removed in a package under a member directory are relevant.
 - Runs are coalesced: at most one `generateAsync` is in flight; events during a run mark one follow-up run.
 - `invalidateChangedBarrels` invalidates the modules of each result with `changed: true`, so the next import serves fresh content without waiting on the file watcher.
 
@@ -70,15 +70,15 @@ Name `firkin`, `enforce: "pre"`.
 Name `firkin`.
 
 - `buildStart` (`order: "pre"`): normalize `input` the same way. If nothing relevant changed since the last run, return.
-- `watchChange`: set a pending flag only when the changed id is an input of the last result. Vite config edits, README changes and downstream consumers never set it.
+- `watchChange`: set a pending flag only when the change is relevant by the Vite rule above, reading `create`, `update` or `delete` from the second argument. Vite config edits, README changes and downstream consumers never set it.
 - The pending flag starts true, so the first build always runs.
 - Snapshot the flag, clear it, run generate. If generate throws (or fails on error diagnostics), restore the snapshot so the next `buildStart` retries.
 
-Input matching, logging, and plugin execution logic live in `packages/firkin/src/controller.ts`, shared by both the Vite and Rolldown plugins.
+Input matching lives in `packages/firkin/src/relevance.ts`; logging and coalesced execution in `packages/firkin/src/controller.ts`. Both plugins share them.
 
 ## Plugin tests
 
-Both unit tests (mocked native loader) and real bundler end-to-end tests (`vite` and `rolldown`) cover: plugin shape; `config`/`configResolved` entry normalization for string, array, record and absent input; options forwarded verbatim; logging; territory boundaries; `add`/`unlink` and `handleHotUpdate` gating; error-diagnostic build failure; build mode with no server; throw-restore behavior; and multi-entry territory triggers.
+Both unit tests (mocked native loader) and real bundler end-to-end tests (`vite` and `rolldown`) cover: plugin shape; `config`/`configResolved` entry normalization for string, array, record and absent input; options forwarded verbatim; logging; input relevance for edits, creates and removes; `add`/`unlink` and `handleHotUpdate` gating; coalescing (a burst of 500 events runs at most two generates); error-diagnostic build failure; build mode with no server; and throw-restore behavior.
 
 ## Logging
 

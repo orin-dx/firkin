@@ -2,9 +2,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use napi::bindgen_prelude::AsyncTask;
+use napi::{Env, Task};
 use napi_derive::napi;
 
-use crate::{SESSION, explain_with_session, generate_with_session, verify_with_session};
+use crate::{SESSION, contain_panic, explain_with_session, generate_with_session, verify_with_session};
+
+#[cfg(feature = "panic-trigger")]
+pub(crate) mod panic_trigger;
 
 /// Per-entry scanning overrides accepted in [`NapiOptions::entry`].
 #[napi(object)]
@@ -117,6 +122,21 @@ pub struct NapiGenerateEntryResult {
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NapiGenerateResult {
+    /// Absolute directory the entry `file` paths are relative to: the project root, or the workspace root when the
+    /// call ran every member of a workspace.
+    pub root: String,
+    /// Absolute paths the plans read, sorted and unique: sources, scanned directories, config files (including ones
+    /// probed but absent) and peer barrels. A change to any other existing file leaves the result unchanged.
+    pub inputs: Vec<String>,
+    /// Canonical roots of workspace members that failed to plan, sorted; a change under one may let it plan. Empty
+    /// for a single project.
+    pub unplanned_roots: Vec<String>,
+    /// Directories holding workspace members, sorted; a package created or removed in one changes the member list.
+    /// Empty for a single project.
+    pub member_parent_dirs: Vec<String>,
+    /// The workspace root's marker files, existing or not; a change to one may change the member list. Empty for a
+    /// single project.
+    pub workspace_markers: Vec<String>,
     /// Per-entry generation outcomes.
     pub entries: Vec<NapiGenerateEntryResult>,
     /// Number of barrels written to disk.
@@ -258,7 +278,50 @@ pub struct NapiExplainResult {
 #[allow(clippy::needless_pass_by_value)]
 #[napi(catch_unwind)]
 pub fn generate(options: Option<NapiOptions>) -> napi::Result<NapiGenerateResult> {
-    generate_with_session(&SESSION, options.as_ref())
+    contain_panic(|| generate_with_session(&SESSION, options.as_ref()))
+}
+
+/// What a [`GenerateTask`] runs on the pool thread.
+pub(crate) type GenerateRunner = fn(Option<&NapiOptions>) -> napi::Result<NapiGenerateResult>;
+
+fn generate_shared(options: Option<&NapiOptions>) -> napi::Result<NapiGenerateResult> {
+    generate_with_session(&SESSION, options)
+}
+
+/// [`generate`] as a libuv pool task, so a dev server's event loop keeps running while barrels are planned.
+pub struct GenerateTask {
+    options: Option<NapiOptions>,
+    run: GenerateRunner,
+}
+
+impl GenerateTask {
+    pub(crate) fn new(options: Option<NapiOptions>, run: GenerateRunner) -> Self {
+        Self { options, run }
+    }
+}
+
+#[napi]
+impl Task for GenerateTask {
+    type Output = NapiGenerateResult;
+    type JsValue = NapiGenerateResult;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        let run = self.run;
+        let options = self.options.as_ref();
+        contain_panic(|| run(options))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Generates barrel files like [`generate`], on the libuv thread pool, and returns a `Promise` of the same result.
+/// A panic while generating rejects the promise instead of aborting the process.
+#[allow(clippy::needless_pass_by_value)]
+#[napi(catch_unwind, ts_return_type = "Promise<NapiGenerateResult>")]
+pub fn generate_async(options: Option<NapiOptions>) -> AsyncTask<GenerateTask> {
+    AsyncTask::new(GenerateTask::new(options, generate_shared))
 }
 
 /// Verifies barrel files on disk against expected generated output without writing.
@@ -282,7 +345,7 @@ pub fn generate(options: Option<NapiOptions>) -> napi::Result<NapiGenerateResult
 #[allow(clippy::needless_pass_by_value)]
 #[napi(catch_unwind)]
 pub fn verify(options: Option<NapiOptions>) -> napi::Result<NapiVerifyResult> {
-    verify_with_session(&SESSION, options.as_ref())
+    contain_panic(|| verify_with_session(&SESSION, options.as_ref()))
 }
 
 /// Explains resolved configuration provenance, entry territories, and optional single-file decisions.
@@ -307,16 +370,20 @@ pub fn verify(options: Option<NapiOptions>) -> napi::Result<NapiVerifyResult> {
 #[allow(clippy::needless_pass_by_value)]
 #[napi(catch_unwind)]
 pub fn explain(options: Option<NapiOptions>, file_path: Option<String>) -> napi::Result<NapiExplainResult> {
-    explain_with_session(&SESSION, options.as_ref(), file_path.as_deref())
+    contain_panic(|| explain_with_session(&SESSION, options.as_ref(), file_path.as_deref()))
 }
 
 /// Clears the shared process-lifetime parse cache and cached `tsconfig.json` resolvers.
 ///
 /// # Examples
 /// ```
-/// firkin_napi::clear_cache();
+/// firkin_napi::clear_cache()?;
+/// # Ok::<(), napi::Error>(())
 /// ```
 #[napi(catch_unwind)]
-pub fn clear_cache() {
-    SESSION.clear_cache();
+pub fn clear_cache() -> napi::Result<()> {
+    contain_panic(|| {
+        SESSION.clear_cache();
+        Ok(())
+    })
 }

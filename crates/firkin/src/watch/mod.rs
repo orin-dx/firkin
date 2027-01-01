@@ -54,7 +54,9 @@ pub struct WatchRequest<'a> {
     pub options: WatchOptions,
 }
 
-/// Returns `true` when a filesystem change at `path` should trigger barrel regeneration.
+/// Returns `true` when a filesystem change at `path` falls under the directory rule: the rule [`watch_projects`] applies
+/// to added, removed and renamed files, which may become inputs of a plan. A content change is relevant only when a
+/// plan's `inputs` contain the path.
 ///
 /// Rejects any path matching `barrel_outputs` to prevent self-triggering watch loops. Accepts
 /// `firkin.toml`, `package.json`, and `tsconfig*.json` in or above watched directories (outside
@@ -111,6 +113,9 @@ pub fn is_relevant_change(path: &Utf8Path, territories: &[Utf8PathBuf], barrel_o
 ///
 /// Runs an initial plan-and-generate pass, registers watches across all desired directories, and
 /// invokes `on_cycle` with the initial results, diagnostics, and per-cycle [`RunStats`] delta.
+/// A content edit triggers a cycle only when some plan's [`inputs`](crate::types::EntryPlan::inputs) contain the
+/// file, wherever it is; an added, removed or renamed file falls back to [`is_relevant_change`]. Inputs outside the
+/// recursive watches are watched through their directories.
 /// Subsequent cycles debounce for [`WatchOptions::debounce`], scope cache invalidation to affected
 /// `tsconfig*.json` / `package.json` files, diff and unwatch removed directories, re-discover
 /// workspace projects on manifest/config changes, and invoke `on_cycle` whenever a barrel changed,

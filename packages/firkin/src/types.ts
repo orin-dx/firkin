@@ -64,6 +64,16 @@ export interface GenerateEntryResult {
 }
 
 export interface GenerateResult {
+  /** Absolute directory entry `file` paths are relative to: the project root, or the workspace root. */
+  root: string;
+  /** Absolute paths the plans read, sorted: sources, scanned directories, config files and peer barrels. */
+  inputs: string[];
+  /** Canonical roots of workspace members that failed to plan; empty for a single project. */
+  unplannedRoots: string[];
+  /** Directories holding workspace members; empty for a single project. */
+  memberParentDirs: string[];
+  /** The workspace root's marker files, existing or not; empty for a single project. */
+  workspaceMarkers: string[];
   entries: GenerateEntryResult[];
   written: number;
   unchanged: number;
@@ -128,6 +138,7 @@ export interface ExplainResult {
 
 export interface NativeBinding {
   generate(options?: FirkinOptions): GenerateResult;
+  generateAsync(options?: FirkinOptions): Promise<GenerateResult>;
   verify(options?: FirkinOptions): VerifyResult;
   explain(options?: FirkinOptions, filePath?: string): ExplainResult;
   clearCache(): void;

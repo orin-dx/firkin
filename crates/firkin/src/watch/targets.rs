@@ -2,11 +2,11 @@
 
 use super::events::emit_notify_warning;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use notify::{PathOp, RecommendedWatcher, Watcher};
 use rustc_hash::FxHashSet;
 
-use crate::file_io::canonicalize_best_effort;
+use crate::file_io::{canonicalize_best_effort, normalize_lexical};
 use crate::session::ExecutionTarget;
 use crate::types::{Diagnostic, EntryGenerateResult, ProjectPlan, RunStats};
 
@@ -20,6 +20,8 @@ pub(super) struct WatchTargets {
     pub(super) tsconfig_files: Vec<Utf8PathBuf>,
     pub(super) workspace_markers: Vec<Utf8PathBuf>,
     pub(super) member_parent_dirs: Vec<Utf8PathBuf>,
+    /// Every path some entry plan read, sorted.
+    pub(super) inputs: Vec<Utf8PathBuf>,
 }
 
 impl WatchTargets {
@@ -37,8 +39,12 @@ impl WatchTargets {
         let mut tsconfig_files = Vec::new();
         let mut workspace_markers = Vec::new();
         let mut member_parent_dirs = Vec::new();
+        let mut inputs = Vec::new();
 
         for plan in plans {
+            for entry in &plan.entries {
+                inputs.extend(entry.inputs.iter().cloned());
+            }
             let root = canonicalize_best_effort(&plan.project_root);
             planned_roots.insert(root.clone());
             project_roots.push(root);
@@ -90,6 +96,7 @@ impl WatchTargets {
         sort_dedup(&mut tsconfig_files);
         sort_dedup(&mut workspace_markers);
         sort_dedup(&mut member_parent_dirs);
+        sort_dedup(&mut inputs);
 
         Self {
             project_roots,
@@ -100,7 +107,14 @@ impl WatchTargets {
             tsconfig_files,
             workspace_markers,
             member_parent_dirs,
+            inputs,
         }
+    }
+
+    /// Whether a plan read the path an event names, spelled as the event gave it or canonicalized.
+    pub(super) fn is_input(&self, raw: &Utf8Path, canonical: &Utf8Path) -> bool {
+        self.inputs.binary_search_by(|input| input.as_path().cmp(canonical)).is_ok()
+            || self.inputs.binary_search_by(|input| input.as_path().cmp(&normalize_lexical(raw))).is_ok()
     }
 
     pub(super) fn recursive_watch_dirs(&self) -> Vec<Utf8PathBuf> {
@@ -126,6 +140,18 @@ impl WatchTargets {
         for dir in &self.member_parent_dirs {
             if dir.is_dir() && !recursive_dirs.iter().any(|rec| dir.starts_with(rec)) {
                 dirs.push(dir.clone());
+            }
+        }
+        // An input outside every recursive watch, such as a file a relative `export *` names in a sibling package, is
+        // watched through its directory, or itself when it is one.
+        for input in &self.inputs {
+            if recursive_dirs.iter().any(|rec| input.starts_with(rec)) {
+                continue;
+            }
+            if input.is_dir() {
+                dirs.push(input.clone());
+            } else if let Some(parent) = input.parent().filter(|p| !p.as_str().is_empty() && p.is_dir()) {
+                dirs.push(parent.to_owned());
             }
         }
         sort_dedup(&mut dirs);

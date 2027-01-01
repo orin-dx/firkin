@@ -70,6 +70,8 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
             output_path: base.join("src/index.ts"),
             content: String::new(),
             export_count: 1,
+            export_names: vec!["Button".to_owned()],
+            inputs: Vec::new(),
             matched_files: vec![Utf8PathBuf::from("src/button.ts")],
             excluded_counts,
             file_decisions: vec![FileDecision {

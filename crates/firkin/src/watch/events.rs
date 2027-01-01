@@ -27,6 +27,9 @@ pub(super) fn classify_event(event: &Event, targets: &WatchTargets) -> Option<Ev
         EventKind::Modify(ModifyKind::Name(_)) => (false, true),
         EventKind::Any | EventKind::Create(_) | EventKind::Modify(_) | EventKind::Other => (false, false),
     };
+    // A file's content or metadata changing matters only when a plan read it. Any other event may add or remove a
+    // file a plan would read, so it falls back to the territory rule.
+    let in_place = matches!(event.kind, EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)));
 
     if event.need_rescan() {
         return Some(EventImpact { invalidated_tsconfigs: Vec::new(), clear_all_cache: true, reload_target: true });
@@ -69,7 +72,13 @@ pub(super) fn classify_event(event: &Event, targets: &WatchTargets) -> Option<Ev
             continue;
         }
 
-        if is_relevant_change(&path, &targets.territories, &targets.barrel_outputs) {
+        if targets.is_input(utf8_path, &path) && !targets.barrel_outputs.contains(&path) {
+            relevant = true;
+            record_config_impact(&path, &mut impact);
+            continue;
+        }
+
+        if !in_place && is_relevant_change(&path, &targets.territories, &targets.barrel_outputs) {
             relevant = true;
             record_config_impact(&path, &mut impact);
             continue;

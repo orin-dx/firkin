@@ -50,6 +50,7 @@ The predecessor lost information in places the source spec shows. Each is surfac
 | Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields when the two files export different bindings. The same binding reached through two files is not a duplicate. A name two `export *` targets of one file bind differently is left out of that file (ECMA-262): warn `export.duplicate` on that file with `symbol`, `first`, and `second` (the declaring files) |
 | `export default` in a member file | Lifted as `export { default }` | Left out of the barrel and counted under `export default` |
 | `@internal` and `omit` exports | Not counted | Counted per reason on the entry, in the generate summary and in `explain` |
+| Re-export whose name only comes back around a cut | Not applicable | Left out and counted: `own barrel` when the route passes an `export *` of the entry's own barrel, else `export * cycle` (no file declares the name; `cycle.export-star` names the cycle) |
 | `skip` name or `[entry.<name>]` table that names no entry | Ignored | error `firkin::config::unknown_entry` naming the name and the closest entry. File lists and tables are checked per project. In a `--workspace` run a CLI or programmatic `skip` name needs to exist in only one project, and the suggestion comes from the union of entry names ([06](06-config.md#files-and-precedence)) |
 | Skipped files (defaults, patterns, tsconfig) | Not counted | `explain` reports counts per reason; `generate` prints the total skipped count |
 | Invalid exclude pattern | Warn | warn `scan.invalid-pattern` |
@@ -89,7 +90,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |
 | `parse.syntax-error` | `error` | OXC parser reported syntax errors in a source file |
-| `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels still changed after one replanning pass per entry and a confirming pass; `entries` lists them, and their barrels are from the last pass |
+| `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels never settle: a replanning pass brings back an earlier state, or 64 passes go by; `entries` lists them, and their barrels are from the last pass |
 | `project.disabled` | `info` | The project sets `enabled = false`, so no barrel is generated |
 | `scan.empty-tsconfig-match` | `warn` | `tsconfig.json` `include`/`files` matched zero files in the entry's source directory |
 | `scan.invalid-pattern` | `warn` | User-supplied exclude glob failed to compile |
@@ -97,7 +98,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `scan.nested-project` | `info` | Scanner skipped a nested project directory containing its own `package.json` and `tsconfig.json` |
 | `scan.non-utf8-path` | `warn` | Scanner skipped a filesystem path that is not valid UTF-8 |
 | `scan.walk-error` | `warn` | Filesystem walk error encountered while scanning; scanning continues |
-| `star.missing-target` | `warn` | Relative or alias `export *` target does not exist on disk |
+| `star.missing-target` | `warn` | Relative or alias `export *` target does not exist on disk and is not a peer barrel planned in the same run |
 | `star.unresolved` | `warn` | Bare or external `export *` specifier cannot be enumerated |
 | `tsconfig.allow-js` | `info` | `tsconfig.json` enables `allowJs`, while `.js`/`.jsx` files are not scanned |
 | `tsconfig.content-mappers` | `info` | `tsconfig.json` defines `contentMappers`, while mapped non-TypeScript assets are not scanned |

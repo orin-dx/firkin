@@ -4,7 +4,8 @@ import {
   type BundlerRunMode,
   type BundlerRuntimeHooks,
 } from "./controller.ts";
-import { canonicalizeBestEffort, type BundlerEntryInput } from "./territory.ts";
+import { canonicalizeBestEffort, type BundlerEntryInput } from "./paths.ts";
+import type { ChangeKind } from "./relevance.ts";
 import type { FirkinOptions, GenerateResult } from "./types.ts";
 
 export type ViteLibEntry = BundlerEntryInput;
@@ -54,8 +55,8 @@ export interface VitePlugin {
   config(config: ViteUserConfig): void;
   configResolved(config: ViteResolvedConfig): void;
   configureServer(server: ViteDevServer): void;
-  buildStart(): void;
-  handleHotUpdate(ctx: ViteHmrContext): void;
+  buildStart(): Promise<void>;
+  handleHotUpdate(ctx: ViteHmrContext): Promise<void>;
 }
 
 export type VitePluginRuntimeHooks = BundlerRuntimeHooks;
@@ -69,7 +70,6 @@ export function firkinPlugin(
   options: FirkinOptions = {},
   hooks?: VitePluginRuntimeHooks,
 ): VitePlugin {
-  const controller = createBundlerController(options, hooks);
   let isServe = false;
   let server: ViteDevServer | undefined;
 
@@ -77,25 +77,22 @@ export function firkinPlugin(
     if (server === undefined) {
       return;
     }
-    const rootDir = controller.getRootDir();
     const rawRootDir = controller.getRawRootDir();
+    const canonRawRoot = canonicalizeBestEffort(rawRootDir);
     for (const entry of result.entries) {
       if (!entry.changed) {
         continue;
       }
-      const candidates = new Set<string>([
-        path.resolve(rootDir, entry.file),
-        canonicalizeBestEffort(path.resolve(rootDir, entry.file)),
-        path.resolve(rawRootDir, entry.file),
-        entry.file,
-      ]);
+      const barrel = path.resolve(result.root, entry.file);
+      const candidates = new Set<string>([barrel]);
+      const underRawRoot = path.relative(canonRawRoot, barrel);
+      if (!underRawRoot.startsWith("..") && !path.isAbsolute(underRawRoot)) {
+        // The module graph keys files as Vite spells them, which may go through a symlinked root.
+        candidates.add(path.join(rawRootDir, underRawRoot));
+      }
       const invalidated = new Set<ViteModuleNode>();
       for (const candidate of candidates) {
-        const modules = server.moduleGraph.getModulesByFile(candidate);
-        if (modules === undefined) {
-          continue;
-        }
-        for (const mod of modules) {
+        for (const mod of server.moduleGraph.getModulesByFile(candidate) ?? []) {
           if (!invalidated.has(mod)) {
             invalidated.add(mod);
             server.moduleGraph.invalidateModule(mod);
@@ -105,10 +102,7 @@ export function firkinPlugin(
     }
   }
 
-  function runAndInvalidate(mode: BundlerRunMode): void {
-    const result = controller.runGenerate(mode);
-    invalidateChangedBarrels(result);
-  }
+  const controller = createBundlerController(options, hooks, invalidateChangedBarrels);
 
   return {
     name: "firkin",
@@ -131,33 +125,26 @@ export function firkinPlugin(
 
     configureServer(devServer: ViteDevServer): void {
       server = devServer;
-      const onWatchEvent = (filePath: string): void => {
-        if (!controller.isRelevantChange(filePath)) {
-          return;
-        }
-        try {
-          runAndInvalidate("serve");
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          controller.logError(message);
+      const watch = (kind: ChangeKind) => (filePath: string): void => {
+        if (controller.isRelevantChange(filePath, kind)) {
+          void controller.schedule("serve");
         }
       };
-      devServer.watcher?.on("add", onWatchEvent);
-      devServer.watcher?.on("unlink", onWatchEvent);
+      devServer.watcher?.on("add", watch("add"));
+      devServer.watcher?.on("unlink", watch("unlink"));
     },
 
-    buildStart(): void {
+    async buildStart(): Promise<void> {
       const mode: BundlerRunMode = isServe || server !== undefined ? "serve" : "build";
-      runAndInvalidate(mode);
+      await controller.schedule(mode);
     },
 
-    handleHotUpdate(ctx: ViteHmrContext): void {
+    async handleHotUpdate(ctx: ViteHmrContext): Promise<void> {
       // Refresh server reference because some hosts invoke HMR without calling configureServer.
       server = ctx.server;
-      if (!controller.isRelevantChange(ctx.file)) {
-        return;
+      if (controller.isRelevantChange(ctx.file, "change")) {
+        await controller.schedule("serve");
       }
-      runAndInvalidate("serve");
     },
   };
 }

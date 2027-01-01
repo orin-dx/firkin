@@ -17,7 +17,7 @@ Core Rust engine (`crates/firkin`), NAPI-RS bindings (`crates/firkin-napi`), and
 7. **Core types are not wire types.** Result types in the core do not derive `Serialize`. The output layer maps them to camelCase wire types, and the CLI's JSON, the plugins' logs and the Node addon all render from those.
 8. **Agent output goes through michi.** Sections, `AgentResponse`, TOON lists, structured errors and hints come from `michi-core`. They are never hand-rolled.
 9. **User-facing errors are diagnosable.** They derive `miette::Diagnostic` with a code and a fix. Library errors are one `thiserror` enum, `FirkinError`, composed with `#[from]` and `#[source]`, and file I/O failures are a structured `FileIoError`.
-10. **The NAPI edge is contained.** Every entry point runs inside the panic-containment helper (`#[napi(catch_unwind)]`), converts options once through a single `TryFrom`, and returns either a value or a real `Error`. Every option the binding accepts is read, and tests show each one changes output.
+10. **The NAPI edge is contained.** Every entry point runs inside the panic-containment helper (`contain_panic`, which also wraps the async task's work on the libuv pool), converts options once through a single `TryFrom`, and returns either a value or a real `Error`. Every option the binding accepts is read, and tests show each one changes output.
 11. **macOS and Linux only.** Four targets: `aarch64` and `x86_64` for both.
 
 Licensing: firkin is MIT. `michi-core`, which the output layer uses, is FSL-1.1-MIT.
@@ -48,18 +48,20 @@ flowchart TD
         A["<b>Analyze</b><br/>OXC module record, rayon map_init allocator reuse, owned exports"]:::engine
         SES[("<b>Session</b><br/>ParseCache (mtime+len + BLAKE3) + ResolverCache")]:::cache
         G["<b>Generate</b><br/>sort, dedupe, header, format, specifier style"]:::engine
-        PL["<b>ProjectPlan</b><br/>config provenance, file decisions, expected barrels, diagnostics"]:::config
+        PL["<b>ProjectPlan</b><br/>config provenance, file decisions, expected barrels and export names, inputs, diagnostics"]:::config
         S --> A
         A <--> SES
         A --> G
         S --> PL
         G --> PL
+        G -. "peer barrels from their plans, dependency order" .-> A
     end
 
     subgraph P3 [" PHASE 3: CONSUME PLAN "]
         W["<b>Generate (write)</b><br/>overwrite guard, atomic write on change"]:::output
-        V["<b>Verify</b><br/>parse existing barrel with OXC, diff against plan"]:::output
+        V["<b>Verify</b><br/>parse existing barrel with OXC, diff against planned export names"]:::output
         E["<b>Explain</b><br/>print provenance and file decisions from plan"]:::output
+        WA["<b>Watch</b><br/>rebuild when a plan input changes"]:::output
     end
 
     subgraph P4 [" PHASE 4: REPORT "]
@@ -72,6 +74,7 @@ flowchart TD
     PL --> W
     PL --> V
     PL --> E
+    PL --> WA
     PL -.-> D
     W --> O
     V --> O
@@ -98,14 +101,14 @@ Every stage returns diagnostics instead of aborting. A failure in one entry is a
 
 Every execution mode — single-project CLI, `--workspace`, `watch`, and NAPI — runs through one `Session` holding two process-lifetime caches:
 
-- **`ParseCache`**: keyed by `(canonical_path, Option<tsconfig_path>)`. Each entry is one file's facts, with no entry policy in them: every export's name, kind, origin and `@internal` flag, its `export *` specifiers (each with its own `@internal` flag), its imports, and the `(mtime, len)` and BLAKE3 hash of the bytes they were parsed from. Lookups clone a reference-counted entry under a read lock and release the lock before touching the file system. A matching `(mtime, len)` takes the fast path; a mismatch re-reads and checks the BLAKE3 hash, closing the read-then-stat race and avoiding re-parsing on touch-only edits. A re-parse whose facts equal the cached ones (a function body or comment edit) keeps the cached facts. After each successful plan, entries under the planned project roots that the plan did not read are dropped, so renames and deletes do not grow the cache; files under other projects' roots are kept for those projects' plans.
+- **`ParseCache`**: keyed by `(canonical_path, Option<tsconfig_path>)`. Each entry is one file's facts, with no entry policy in them: every export's name, kind, origin and `@internal` flag, its `export *` specifiers (each with its own `@internal` flag), its imports, and the `(mtime, len)` and BLAKE3 hash of the bytes they were parsed from. Lookups clone a reference-counted entry under a read lock and release the lock before touching the file system. A matching `(mtime, len)` takes the fast path; a mismatch re-reads and checks the BLAKE3 hash, closing the read-then-stat race and avoiding re-parsing on touch-only edits. A re-parse whose facts equal the cached ones (a function body or comment edit) keeps the cached facts. After each successful plan, entries under the planned project roots that the plan did not read are dropped, so renames and deletes do not grow the cache; files under other projects' roots are kept for those projects' plans. A peer barrel planned in the same run is read from its plan and never enters the cache, whose entries always match the bytes on disk.
 - **Policy per pass.** Each analysis pass (one entry) resolves the facts' specifiers and walks export edges afresh, memoized across that pass's roots and threads: `export *` targets, and the files named re-exports name, so every export resolves to its binding (declaring file, local name) with ECMA-262 star semantics. A local or named export shadows a star name; a name two stars bind differently is left out as ambiguous and reported on that file. The walk applies the entry's policy: with `strip_internal` it drops tagged exports and does not follow tagged `export *` declarations, and it never follows an `export *` into the entry's own barrel. Both are counted on the entry (`@internal`, `own barrel`), next to the generator's `export default` and `omit` counts. One entry's settings can therefore never answer for another's, which is what let a shared session keep a barrel's own exports after `entries` changed.
 - **`ResolverCache`**: one `oxc_resolver` instance per tsconfig path, shared across entries and workspace projects. A plan that reuses a cached resolver clears its file-system cache first. Within a plan, a miss on a relative, `paths`, `baseUrl`, package `imports` (`#...`) or self-referencing specifier clears it and retries, since a file created since the last lookup can satisfy it; a miss on a builtin or another package's specifier does not. A resolved path that matches a scanned file is normalized lexically, because `oxc_resolver` already returns symlink-resolved paths and the scanner spells names as on disk; any other path goes through `realpath`, which also corrects a specifier written in a different case on a case-insensitive file system.
 
 Within a `Session`, `plan(project)` is pure with respect to the workspace on disk: it resolves settings with provenance, records why each scanned file was included or excluded, computes the expected barrel content for every entry, and collects diagnostics into a `ProjectPlan`. The commands are thin consumers of that plan:
 
 - `generate` re-checks that every output's canonical parent is inside the project root, then applies the overwrite guards unless `--force` is set: it refuses to overwrite a file with hand-written non-export statements (`firkin::write::non_barrel_target`) and to replace a barrel that has exports with an empty one (`firkin::write::empty_barrel`, usually a tsconfig file set that matched nothing). All entries are checked before any is written; changed barrels are then written atomically.
-- `verify` parses each existing barrel with OXC and diffs it against the plan's expected exports.
+- `verify` parses each existing barrel with OXC and diffs its export names against the plan's `export_names`; it never parses the planned text.
 - `explain` prints the plan's config provenance, per-file decisions, and diagnostics directly.
 
 Because `generate`, `verify`, and `explain` share one `ProjectPlan`, they cannot drift on file selection, specifier style, or diagnostics.
@@ -113,6 +116,14 @@ Because `generate`, `verify`, and `explain` share one `ProjectPlan`, they cannot
 ### Peer entries
 
 A package can have several entries. For each peer, directories are compared by path component, never by string prefix (`src/foo` does not match `src/foobar`). A peer strictly inside this entry's directory adds an exclusion to `peer_excluded_subtrees`, a peer in the same directory adds its output file to `peer_output_paths`, and a disjoint peer has no effect. Exclusions are path-rooted, not name-matched at any depth, so a peer at `src/hooks/` no longer hides `src/utils/hooks/legacy.ts`. A skipped entry is not written, but its territory still blocks the live ones.
+
+A name that comes back to an entry through a peer barrel, its own barrel or an `export *` cycle has no binding of its own: the barrel takes it from the member that binds it for real, or leaves it out and counts it: as `own barrel`, or as `export * cycle` when only a cycle cut, with no `export *` of the own barrel on the way, hid the name. A source that re-exports a peer barrel takes the peer's exports from the peer's plan in the same run, never from the file on disk, so one `generate` leaves `verify` in sync. The first plan of each entry reads every peer barrel as empty, which records which peers it reads even when their files do not exist yet (a relative specifier, or a tsconfig `paths` or `baseUrl` one, resolves to a planned peer before the file is written). Entries that read a peer are then replanned in dependency order against the peers' current plans until a pass changes no plan. Passes that bring back an earlier state would cycle forever, so they stop there with `plan.peers-unsettled`, as they do after 64 passes; the plan is still deterministic, so `verify` agrees with `generate`. A skipped entry's barrel is read from disk, since another tool owns it.
+
+### Plan inputs and watch
+
+Each `EntryPlan` lists its `inputs`: every file the analysis read or reached through an export edge (a read that failed included), each peer barrel it took from a plan together with that peer's inputs, the directories the scanner listed, the project's `firkin.toml`, `package.json`, tsconfig and `extends` chain, and each path a relative re-export named without finding a file, with its directory. A change to any other path leaves the plan unchanged (invariant 18), except a newly nearer tsconfig or a file a bare or aliased specifier would now resolve to.
+
+`watch` decides relevance from the inputs. A content or metadata change to an input triggers a cycle wherever the file is, including an `export *` target outside the entry directory or outside the project; an input outside every recursive watch is watched through its directory. A content change to any other file does not, so editing a test file beside the sources is quiet. Creates, removes and renames keep the directory rule (a source under an entry territory), because a new file may become an input; tsconfig, `firkin.toml` and `package.json` changes keep their own rules. Writes to barrel outputs never trigger a cycle. A cycle replans the whole target; unchanged files come from the parse cache.
 
 ### Cycles
 
@@ -159,22 +170,26 @@ flowchart TD
 | --- | --- |
 | `crates/firkin` | The library: `scanner`, `analyzer`, `generator`, `file_io`, `verify`, `config`, `tsconfig`, `types`, `error`, `session`, `watch`, `workspace`, `report`, and `output`. With feature `cli`, the `firkin` and `frk` binaries |
 | `crates/firkin-napi` | The only crate allowed `unsafe` (macro-generated FFI glue). Separate from the library so the library never depends on napi, and free of CLI deps (`clap`, terminal formatting) |
-| `packages/firkin` | `@orin-dx/firkin`: types, `defineConfig`, `./vite-plugin`, `./rolldown-plugin`, shared `territory.ts`/`controller.ts`, and `firkin` / `frk` bin launcher (`FIRKIN_BIN` override supported) |
+| `packages/firkin` | `@orin-dx/firkin`: types, `defineConfig`, `./vite-plugin`, `./rolldown-plugin`, shared `controller.ts` (coalesced runs) and `relevance.ts` (input matching), and `firkin` / `frk` bin launcher (`FIRKIN_BIN` override supported) |
 | `packages/firkin/npm/*` | Platform package manifests (`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) holding the `.node` addon and native `firkin` binary as optional dependencies |
 
 It is one library crate with a `cli` feature, not a core crate plus an agent crate, following monokl. The line between core (plumbing, no serde on result types) and the agent layer (michi, budgets, wire types) is enforced by a test, not by a crate split.
 
 ## Node surface
 
-The addon exports `generate`, `verify`, `explain`, and `clearCache`. Each call is stateless from the caller's view, backed by the process-lifetime `Session` so repeated calls from a dev server stay cheap. The `firkin` / `frk` bin launcher in `@orin-dx/firkin` launches the native `firkin` binary shipped in `@orin-dx/firkin-<platform>` alongside the `.node` addon (or `FIRKIN_BIN` when set), eliminating Node startup overhead and keeping `crates/firkin-napi` free of CLI dependencies.
+The addon exports `generate`, `generateAsync`, `verify`, `explain`, and `clearCache`. Each call is stateless from the caller's view, backed by the process-lifetime `Session` so repeated calls from a dev server stay cheap. Each resolves its target with `resolve_execution_target`, the CLI's function, as the CLI does without `--workspace` or `--root`: a workspace root with no `src/` and no `[entries]` runs every member, anything else is one project. A bundler fallback entry (`defaultEntries`) counts as an explicit entry, so a Vite library at a workspace root stays one project. `explain` at a workspace root is a usage error naming the fix. A member whose generate fails rejects the call. `generateAsync` runs on the libuv thread pool and returns a `Promise` of the same result. Every entry point runs inside `contain_panic`, because `#[napi(catch_unwind)]` does not cover the pool thread, where an unwinding panic would abort the host. A generate result carries `root` (the directory entry paths are relative to) and `inputs`: the sorted union of every entry plan's `inputs`. The `firkin` / `frk` bin launcher in `@orin-dx/firkin` launches the native `firkin` binary shipped in `@orin-dx/firkin-<platform>` alongside the `.node` addon (or `FIRKIN_BIN` when set), eliminating Node startup overhead and keeping `crates/firkin-napi` free of CLI dependencies.
 
 Options cross the boundary as a flat object of primitives, strings, string lists and maps of those, converted once through `TryFrom<&NapiOptions>`. An unrecognized enum string is an error naming the value.
 
 The loader resolves the platform package with `createRequire`, checks the exported functions exist, and throws an error naming the missing package and the fix. A conformance test calls the same lookup function production uses.
 
-**Vite plugin** (`firkin`, `enforce: "pre"`). `config` and `configResolved` normalize `build.lib.entry` (string, array or record) into low-precedence fallback entries and compute their territories. `buildStart` generates, invalidates changed barrels in the module graph, and fails the build on error-level diagnostics. `configureServer` subscribes to `add` and `unlink` watcher events alongside `handleHotUpdate`, ignoring changes outside entry territories and config files.
+Both plugins call `generateAsync` and decide relevance from the last result's `inputs`, as `watch` does for content edits. Before the first result every event is relevant. A content change is relevant only when the path is an input. A create or remove is relevant when it is a TypeScript source under an input directory, or a config file (`tsconfig*.json`, `firkin.toml`, `package.json`) in a directory at or above an input, since either may become an input. A create under a directory the scanner never enters (`node_modules`, `dist` and the like) is not. Barrels the last run wrote are ignored unless removed. At a workspace root the result also lists `unplannedRoots`, `memberParentDirs` and `workspaceMarkers`: a source or config event under a member that failed to plan is relevant, so fixing its config retries it; so is any event on a marker file, and a config file created or removed in a package directory under a member directory. Events are matched as spelled and canonicalized. No JavaScript code reads tsconfig or resolves a target.
 
-**Rolldown plugin** (`firkin`). `buildStart` (order `pre`) normalizes `input` and returns early if nothing relevant changed. `watchChange` sets a pending flag only for ids under a territory or relevant config file. The flag starts true, so the first build always runs. If generate throws, the flag is restored so the next build retries.
+Runs are coalesced: at most one `generateAsync` is in flight, and any request during it marks one follow-up run, so a burst of events costs at most two generates. In build mode a thrown error or an error diagnostic rejects; in serve mode it is logged.
+
+**Vite plugin** (`firkin`, `enforce: "pre"`). `config` and `configResolved` normalize `build.lib.entry` (string, array or record) into low-precedence fallback entries. `buildStart` generates and fails the build on error-level diagnostics. Each run invalidates its changed barrels in the module graph, under the result's `root` and under the root as Vite spells it. `configureServer` subscribes to `add` and `unlink` watcher events; `handleHotUpdate` handles content changes and waits for the run.
+
+**Rolldown plugin** (`firkin`). `buildStart` (order `pre`) normalizes `input` and returns early if nothing relevant changed. `watchChange` sets a pending flag when the id is relevant, reading `create`, `update` and `delete` from its second argument (an absent event is judged as a create). The flag starts true, so the first build always runs. If generate rejects, the flag is restored so the next build retries.
 
 ## Monorepo
 
@@ -229,7 +244,7 @@ Details: [`docs/spec/09-testing.md`](docs/spec/09-testing.md).
 | --- | --- |
 | `oxc_resolver` `TsConfig` loading, `extends` chain, and `${configDir}` | Shipped ([03](docs/spec/03-tsconfig.md#using-oxc_resolver)) |
 | OXC module-record export classification and `@internal` stripping | Shipped ([02](docs/spec/02-baseline-behavior.md#analyzer)) |
-| NAPI panic containment (`#[napi(catch_unwind)]`) and `michi-core` structured output | Shipped ([08](docs/spec/08-napi-and-plugins.md#napi-boundary-rules)) |
+| NAPI panic containment (`contain_panic`, including `generateAsync` on the libuv pool) and `michi-core` structured output | Shipped ([08](docs/spec/08-napi-and-plugins.md#napi-boundary-rules)) |
 | `globset`-based TypeScript `include`/`exclude` matching verified against `tsc` | Shipped ([03](docs/spec/03-tsconfig.md#file-set)) |
 | Specifier extension auto-detection verified against TS 7.1.2 `tsc --noEmit` | Shipped ([03](docs/spec/03-tsconfig.md#specifier-extensions)) |
 | `package.json` `exports` reverse mapping (default when `exports` exists) | Shipped ([05](docs/spec/05-monorepo.md#entries-from-packagejson)) |

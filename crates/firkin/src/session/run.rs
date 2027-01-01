@@ -142,8 +142,6 @@ impl Session {
                 continue;
             }
 
-            let expected_barrel = inspect_barrel_source(&entry.content, &entry.output_path);
-            let expected_names: Vec<String> = expected_barrel.exports.iter().map(|e| e.name.clone()).collect();
             let existing_exports =
                 existing_text.as_deref().map(|text| inspect_barrel_source(text, &entry.output_path).exports);
 
@@ -151,7 +149,7 @@ impl Session {
                 &entry.name,
                 &entry.output_path,
                 &entry.content,
-                &expected_names,
+                &entry.export_names,
                 existing_text.as_deref(),
                 existing_exports.as_deref(),
                 entry.diagnostics.clone(),

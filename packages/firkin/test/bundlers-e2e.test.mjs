@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -245,9 +246,9 @@ describe("real Vite and Rolldown bundler E2E with native firkin addon", () => {
         let generateCalls = 0;
         const spiedBinding = {
           ...binding,
-          generate(opts) {
+          generateAsync(opts) {
             generateCalls += 1;
-            return binding.generate(opts);
+            return binding.generateAsync(opts);
           },
         };
 
@@ -347,6 +348,78 @@ describe("real Vite and Rolldown bundler E2E with native firkin addon", () => {
             callsAfterUnlink,
             `expected no extra generate() calls from barrel self-writes (was ${callsAfterUnlink}, now ${generateCalls})`,
           );
+        } finally {
+          await server.close();
+        }
+      },
+    );
+  });
+
+  it("real vite.createServer at a workspace root rebuilds only the barrel of the member whose input changed", async (t) => {
+    const binding = loadBindingOrSkip(t);
+    if (binding === null) {
+      return;
+    }
+    const member = (name) => ({
+      [`packages/${name}/package.json`]: `${JSON.stringify({ name, type: "module", main: "dist/index.js" })}\n`,
+      [`packages/${name}/tsconfig.json`]: "{}\n",
+      [`packages/${name}/src/${name}.ts`]: `export const ${name.toUpperCase()} = 1;\n`,
+    });
+
+    await withTempProject(
+      {
+        "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n',
+        "package.json": `${JSON.stringify({ name: "vite-workspace-e2e", private: true, type: "module" })}\n`,
+        ...member("a"),
+        ...member("b"),
+      },
+      async (cwd) => {
+        const barrelA = path.join(cwd, "packages/a/src/index.ts");
+        const barrelB = path.join(cwd, "packages/b/src/index.ts");
+        const results = [];
+        const spiedBinding = {
+          ...binding,
+          async generateAsync(opts) {
+            const result = await binding.generateAsync(opts);
+            results.push(result);
+            return result;
+          },
+        };
+        const server = await viteCreateServer({
+          root: cwd,
+          configFile: false,
+          logLevel: "silent",
+          optimizeDeps: { noDiscovery: true },
+          server: { middlewareMode: true, watch: { usePolling: true, interval: 50 } },
+          plugins: [
+            firkinPlugin({ cwd, header: false }, { binding: spiedBinding, stdout: () => {}, stderr: () => {} }),
+          ],
+        });
+
+        try {
+          await server.pluginContainer.buildStart({});
+          assert.equal(readFileSync(barrelA, "utf8"), 'export { A } from "./a";\n');
+          assert.equal(readFileSync(barrelB, "utf8"), 'export { B } from "./b";\n');
+          assert.equal(results.length, 1);
+          const barrelBStat = statSync(barrelB);
+          await new Promise((resolve) => setTimeout(resolve, 150));
+
+          writeFileSync(path.join(cwd, "packages/a/src/a.ts"), "export const A = 1;\nexport const A2 = 2;\n", "utf8");
+          await waitForCondition(() => readFileSync(barrelA, "utf8").includes("A2"));
+          await waitForCondition(() => results.length >= 2);
+          assert.equal(readFileSync(barrelA, "utf8"), 'export { A, A2 } from "./a";\n');
+
+          const rebuild = results[1];
+          assert.equal(rebuild.written, 1);
+          assert.deepEqual(
+            rebuild.entries.map((entry) => [entry.file, entry.changed]),
+            [
+              ["packages/a/src/index.ts", true],
+              ["packages/b/src/index.ts", false],
+            ],
+          );
+          assert.equal(readFileSync(barrelB, "utf8"), 'export { B } from "./b";\n');
+          assert.equal(statSync(barrelB).mtimeMs, barrelBStat.mtimeMs);
         } finally {
           await server.close();
         }

@@ -750,3 +750,53 @@ fn an_edit_that_changes_no_export_keeps_the_cached_facts() {
     assert_eq!((renamed.entries[0].export_count, session.cache.facts_unchanged()), (1, 1));
     assert_eq!(renamed, Session::new().plan_project(&root, None, None, &ProjectOverrides::default()).unwrap());
 }
+
+/// With override `skip` names, a member that fails to plan is planned again alone, so its own error is returned rather
+/// than the workspace's diagnostics; a member that plans while another project fails returns every project's result.
+#[cfg(feature = "cli")]
+#[test]
+fn plan_workspace_member_returns_the_members_own_error_and_reports_other_failed_projects() {
+    let (_dir, root) = canonical_temp_root();
+    let good = root.join("packages/good");
+    std::fs::create_dir_all(good.join("src")).unwrap();
+    std::fs::write(good.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(good.join("src/mod.ts"), "export const Good = 1;\n").unwrap();
+    let bad = root.join("packages/bad");
+    std::fs::create_dir_all(bad.join("src")).unwrap();
+    std::fs::write(bad.join("firkin.toml"), "[broken\n").unwrap();
+    let projects = [good.clone(), bad.clone()];
+    let with_skip = ProjectOverrides { skip: Some(Vec::new()), header: Some(false), ..ProjectOverrides::default() };
+    let session = Session::new();
+
+    let failed = session.plan_workspace_member(&projects, None, &with_skip, &bad).unwrap_err();
+    assert!(
+        matches!(&failed, FirkinError::InvalidConfig { path, .. } if *path == bad.join("firkin.toml")),
+        "expected the member's own config error, got {failed:?}"
+    );
+
+    let MemberPlan::ProjectsFailed(planned) =
+        session.plan_workspace_member(&projects, None, &with_skip, &good).unwrap()
+    else {
+        panic!("a member that planned while another project failed must report every project");
+    };
+    let roots: Vec<&Utf8Path> = planned.plans.iter().map(|plan| plan.project_root.as_path()).collect();
+    assert_eq!(roots, vec![good.as_path()]);
+    let codes: Vec<(&str, Option<&str>)> = planned
+        .diagnostics
+        .iter()
+        .map(|diag| (diag.code.as_str(), diag.fields.get("errorCode").map(String::as_str)))
+        .collect();
+    assert_eq!(
+        codes,
+        vec![("workspace.skip-unchecked", None), ("workspace.project-error", Some("firkin::config::invalid"))]
+    );
+    assert!(planned.has_config_error);
+
+    let without_skip = ProjectOverrides { header: Some(false), ..ProjectOverrides::default() };
+    let MemberPlan::Planned(plan) = session.plan_workspace_member(&projects, None, &without_skip, &good).unwrap()
+    else {
+        panic!("without override `skip` names the member is planned alone");
+    };
+    assert_eq!(plan.project_root, good);
+    assert_eq!(plan.entries[0].content, "export { Good } from \"./mod\";\n");
+}
