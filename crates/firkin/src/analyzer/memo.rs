@@ -1,7 +1,5 @@
-//! State one analysis pass shares across its worker threads: each file's parse, finished star-walk results and
-//! directory stamps.
+//! State one analysis pass shares across its worker threads: each file's facts and finished star-walk results.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -9,63 +7,49 @@ use oxc_allocator::Allocator;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::AnalyzeContext;
+use super::cache::Lookup;
 use super::node::StarNode;
 use super::parse::{SingleFileParse, parse_single_file};
-use super::resolve::hash_dir_entries;
-use crate::file_io::{ContentHash, FileStamp, read_snapshot, read_stamp};
+use crate::file_io::{ContentHash, FileSnapshot, FileStamp, read_snapshot};
 
-/// One file's content stamp and parse, independent of where the star walk met it.
+/// One file's policy-free facts with the stamp and content hash of the bytes they were parsed from.
+#[derive(Debug)]
 pub(super) struct FileFacts {
+    pub(super) path: Utf8PathBuf,
     pub(super) stamp: FileStamp,
     pub(super) hash: ContentHash,
-    pub(super) parse: SingleFileParse,
+    pub(super) parse: Arc<SingleFileParse>,
+}
+
+impl FileFacts {
+    /// The same facts under the stamp of a read that found the same content.
+    pub(super) fn restamped(&self, snap: &FileSnapshot) -> Self {
+        Self { path: self.path.clone(), stamp: snap.stamp, hash: snap.hash, parse: Arc::clone(&self.parse) }
+    }
 }
 
 /// A file's facts, or the message of the error that kept it from being read.
 pub(super) type FactsOutcome = Result<Arc<FileFacts>, String>;
 
-type DirStamp = Option<(FileStamp, ContentHash)>;
-
 /// Per-pass memo. The pass reads and parses each file at most once, however many walks reach it and on however many
 /// threads, and computes a file's star-walk result once whenever that result does not depend on the path that reached
 /// it.
+#[derive(Default)]
 pub(super) struct RunMemo {
-    /// Identifies this pass, so a result can tell whether an earlier pass computed it.
-    pub(super) pass: u64,
     facts: Mutex<FxHashMap<Utf8PathBuf, Arc<OnceLock<FactsOutcome>>>>,
     nodes: RwLock<FxHashMap<Utf8PathBuf, Arc<StarNode>>>,
-    dir_stamps: Mutex<FxHashMap<Utf8PathBuf, DirStamp>>,
     reported: Mutex<FxHashSet<Utf8PathBuf>>,
 }
 
-impl Default for RunMemo {
-    fn default() -> Self {
-        static NEXT_PASS: AtomicU64 = AtomicU64::new(0);
-        Self {
-            pass: NEXT_PASS.fetch_add(1, Ordering::Relaxed),
-            facts: Mutex::default(),
-            nodes: RwLock::default(),
-            dir_stamps: Mutex::default(),
-            reported: Mutex::default(),
-        }
-    }
-}
-
 impl RunMemo {
-    /// Reads and parses `path` the first time any thread asks for it; later callers, and callers that arrive while
-    /// the parse runs, get the same result.
+    /// Takes `path`'s facts from the parse cache, or reads and parses it, the first time any thread asks for it; later
+    /// callers, and callers that arrive while the parse runs, get the same result.
     pub(super) fn facts(&self, path: &Utf8Path, allocator: &mut Allocator, ctx: &AnalyzeContext<'_>) -> FactsOutcome {
         let cell = {
             let mut guard = self.facts.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(guard.entry(path.to_owned()).or_default())
         };
-        cell.get_or_init(|| {
-            let snap = read_snapshot(path).map_err(|err| err.to_string())?;
-            ctx.cache.record_parse();
-            let parse = parse_single_file(allocator, path, &snap.content, ctx.strip_internal);
-            Ok(Arc::new(FileFacts { stamp: snap.stamp, hash: snap.hash, parse }))
-        })
-        .clone()
+        cell.get_or_init(|| load_facts(path, allocator, ctx)).clone()
     }
 
     /// Returns the finished, path-independent star-walk result for `path`, if this pass has one.
@@ -80,27 +64,33 @@ impl RunMemo {
         guard.entry(node.path.clone()).or_insert_with(|| Arc::clone(node));
     }
 
-    /// Whether `node` is the very result this pass recorded for its path, so it needs no revalidation.
-    pub(super) fn holds(&self, node: &Arc<StarNode>) -> bool {
-        self.node(&node.path).is_some_and(|held| Arc::ptr_eq(&held, node))
-    }
-
     /// Whether this is the first time this pass reports `path`'s shared result.
     pub(super) fn first_report(&self, path: &Utf8Path) -> bool {
         let mut guard = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
         guard.insert(path.to_owned())
     }
+}
 
-    /// Stamps and hashes `dir` once per pass; `None` when it cannot be read.
-    pub(super) fn dir_stamp(&self, dir: &Utf8Path) -> DirStamp {
-        if let Some(known) = self.dir_stamps.lock().unwrap_or_else(PoisonError::into_inner).get(dir) {
-            return *known;
+fn load_facts(path: &Utf8Path, allocator: &mut Allocator, ctx: &AnalyzeContext<'_>) -> FactsOutcome {
+    let key = (path.to_owned(), ctx.tsconfig_key.map(Utf8Path::to_path_buf));
+    let previous = match ctx.cache.lookup(&key) {
+        Lookup::Fresh(facts) => {
+            ctx.cache.record_hit();
+            return Ok(facts);
         }
-        let stamp = match (read_stamp(dir), hash_dir_entries(dir)) {
-            (Ok(stamp), Ok(hash)) => Some((stamp, hash)),
-            _ => None,
-        };
-        self.dir_stamps.lock().unwrap_or_else(PoisonError::into_inner).insert(dir.to_owned(), stamp);
-        stamp
-    }
+        Lookup::Stale(facts) => Some(facts),
+        Lookup::Missing => None,
+    };
+    let snap = read_snapshot(path).map_err(|err| err.to_string())?;
+    let facts = if let Some(same) = previous.as_deref().and_then(|prev| ctx.cache.revalidate(prev, &snap)) {
+        ctx.cache.record_hit();
+        same
+    } else {
+        ctx.cache.record_parse();
+        let parse = Arc::new(parse_single_file(allocator, path, &snap.content));
+        let fresh = FileFacts { path: path.to_owned(), stamp: snap.stamp, hash: snap.hash, parse };
+        ctx.cache.settle(previous.as_deref(), fresh)
+    };
+    ctx.cache.insert(key, Arc::clone(&facts));
+    Ok(facts)
 }

@@ -103,6 +103,8 @@ pub enum OmitReason {
     Internal,
     /// Named in the `omit` setting.
     Configured,
+    /// An `export *` of the entry's own barrel, which would re-export the barrel's own output.
+    OwnBarrel,
 }
 
 impl fmt::Display for OmitReason {
@@ -111,6 +113,7 @@ impl fmt::Display for OmitReason {
             Self::DefaultExport => f.write_str("export default"),
             Self::Internal => f.write_str("@internal"),
             Self::Configured => f.write_str("omit"),
+            Self::OwnBarrel => f.write_str("own barrel"),
         }
     }
 }

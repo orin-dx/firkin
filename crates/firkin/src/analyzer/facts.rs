@@ -44,7 +44,6 @@ pub(super) fn analyze_program_semantics(
     source: &str,
     body: &[Statement<'_>],
     comments: &[Comment],
-    strip_internal: bool,
     internal_cache: &mut FxHashMap<u32, bool>,
 ) -> ProgramSemantics {
     let mut exported_fn_overloads: FxHashMap<String, OverloadStats> = FxHashMap::default();
@@ -69,7 +68,7 @@ pub(super) fn analyze_program_semantics(
             }
             Statement::ExportDeclaration(decl) => {
                 let is_internal =
-                    strip_internal && is_statement_internal(source, comments, decl.span.start, internal_cache);
+                    is_statement_internal(source, comments, decl.span.start, internal_cache);
                 match &decl.declaration {
                     Declaration::FunctionDeclaration(func) => {
                         if let Some(id) = &func.id {
@@ -94,7 +93,7 @@ pub(super) fn analyze_program_semantics(
                 }
             }
             other => {
-                record_local_declaration(other, source, comments, strip_internal, internal_cache, &mut local_decls);
+                record_local_declaration(other, source, comments, internal_cache, &mut local_decls);
             }
         }
     }
@@ -118,7 +117,7 @@ pub(super) fn analyze_program_semantics(
         };
         let total = stats.total_non_fn + fn_total;
         let internal = stats.internal_non_fn + fn_internal;
-        if strip_internal && total > 0 && total == internal {
+        if total > 0 && total == internal {
             internal_locals.insert(name.clone());
         }
         if stats.has_uninstantiated_ns && !stats.has_runtime_decl {
@@ -142,13 +141,12 @@ fn record_local_declaration(
     stmt: &Statement<'_>,
     source: &str,
     comments: &[Comment],
-    strip_internal: bool,
     internal_cache: &mut FxHashMap<u32, bool>,
     local_decls: &mut FxHashMap<String, LocalDeclStats>,
 ) {
     match stmt {
         Statement::VariableDeclaration(var) => {
-            let is_internal = strip_internal && is_statement_internal(source, comments, var.span.start, internal_cache);
+            let is_internal = is_statement_internal(source, comments, var.span.start, internal_cache);
             let mut names = Vec::new();
             for declarator in &var.declarations {
                 collect_binding_names(&declarator.id, &mut names);
@@ -165,7 +163,7 @@ fn record_local_declaration(
         Statement::FunctionDeclaration(func) => {
             if let Some(id) = &func.id {
                 let is_internal =
-                    strip_internal && is_statement_internal(source, comments, func.span.start, internal_cache);
+                    is_statement_internal(source, comments, func.span.start, internal_cache);
                 let entry = local_decls.entry(id.name.as_str().to_owned()).or_default();
                 entry.has_runtime_decl = true;
                 if func.r#type == FunctionType::TSDeclareFunction {
@@ -190,7 +188,6 @@ fn record_local_declaration(
                     true,
                     source,
                     comments,
-                    strip_internal,
                     internal_cache,
                 );
             }
@@ -203,7 +200,6 @@ fn record_local_declaration(
                 true,
                 source,
                 comments,
-                strip_internal,
                 internal_cache,
             );
         }
@@ -215,7 +211,6 @@ fn record_local_declaration(
                 false,
                 source,
                 comments,
-                strip_internal,
                 internal_cache,
             );
         }
@@ -227,12 +222,11 @@ fn record_local_declaration(
                 false,
                 source,
                 comments,
-                strip_internal,
                 internal_cache,
             );
         }
         Statement::TSNamespaceDeclaration(ns) => {
-            let is_internal = strip_internal && is_statement_internal(source, comments, ns.span.start, internal_cache);
+            let is_internal = is_statement_internal(source, comments, ns.span.start, internal_cache);
             let entry = local_decls.entry(ns.id.name.as_str().to_owned()).or_default();
             entry.total_non_fn += 1;
             if is_internal {
@@ -248,7 +242,6 @@ fn record_local_declaration(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn record_simple_local(
     local_decls: &mut FxHashMap<String, LocalDeclStats>,
     name: &str,
@@ -256,10 +249,9 @@ fn record_simple_local(
     is_runtime: bool,
     source: &str,
     comments: &[Comment],
-    strip_internal: bool,
     internal_cache: &mut FxHashMap<u32, bool>,
 ) {
-    let is_internal = strip_internal && is_statement_internal(source, comments, span_start, internal_cache);
+    let is_internal = is_statement_internal(source, comments, span_start, internal_cache);
     let entry = local_decls.entry(name.to_owned()).or_default();
     entry.total_non_fn += 1;
     if is_internal {

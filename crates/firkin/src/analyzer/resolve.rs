@@ -6,7 +6,7 @@ use oxc_span::SourceType;
 use rustc_hash::FxHashSet;
 
 use super::graph::StarResolution;
-use crate::file_io::{ContentHash, canonicalize_best_effort, into_utf8_path, normalize_lexical};
+use crate::file_io::{canonicalize_best_effort, into_utf8_path, normalize_lexical};
 
 pub(super) fn resolve_star_target(
     from_file: &Utf8Path,
@@ -170,21 +170,6 @@ pub(super) fn source_type_for_path(path: &Utf8Path) -> SourceType {
 
 pub(super) fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
     canonicalize_best_effort(path)
-}
-
-pub(super) fn hash_dir_entries(dir: &Utf8Path) -> std::io::Result<ContentHash> {
-    let mut names: Vec<Vec<u8>> = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        names.push(entry.file_name().into_encoded_bytes());
-    }
-    names.sort();
-    let mut hasher = blake3::Hasher::new();
-    for name in &names {
-        hasher.update(name);
-        hasher.update(&[0]);
-    }
-    Ok(ContentHash::of(hasher.finalize().as_bytes()))
 }
 
 pub(super) fn format_rel_path(path: &Utf8Path, norm_root: &Utf8Path) -> Utf8PathBuf {

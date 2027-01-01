@@ -4,21 +4,15 @@ use camino::Utf8PathBuf;
 use rustc_hash::FxHashMap;
 
 use super::{StarItem, StarNode};
-use crate::file_io::{ContentHash, FileStamp};
 
 fn node(name: &str, items: Vec<StarItem>) -> StarNode {
     StarNode {
         path: Utf8PathBuf::from(name),
-        pass: 0,
-        stamp: FileStamp { mtime: None, len: 0 },
-        hash: ContentHash::of(b""),
         exports: FxHashMap::default(),
         internal_omitted: 0,
+        own_barrel_skipped: 0,
         imports: Vec::new(),
-        dir_deps: Vec::new(),
         items,
-        skipped_barrel: None,
-        cacheable: true,
         cyclic: false,
         shareable: true,
     }

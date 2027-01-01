@@ -189,6 +189,7 @@ impl Session {
     /// Computes a pure, side-effect-free [`ProjectPlan`] for a single project directory.
     ///
     /// Runs on the planning thread pool, whose threads have a stack deep enough for pathologically nested sources.
+    /// After a successful plan, the parse cache keeps, of the files under the project root, only those this plan read.
     pub fn plan_project(
         &self,
         project_root: &Utf8Path,
@@ -196,7 +197,11 @@ impl Session {
         explicit_config: Option<&Utf8Path>,
         overrides: &ProjectOverrides,
     ) -> Result<ProjectPlan> {
-        on_planning_threads(|| self.plan_project_here(project_root, workspace_defaults, explicit_config, overrides))?
+        let number = self.cache.begin_plan();
+        let plan =
+            on_planning_threads(|| self.plan_project_here(project_root, workspace_defaults, explicit_config, overrides))??;
+        self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
+        Ok(plan)
     }
 
     fn plan_project_here(
@@ -386,13 +391,15 @@ impl Session {
         Ok((plan, generated.matched_omit))
     }
 
-    /// Plans multiple workspace projects in parallel and validates there are no output collisions.
+    /// Plans multiple workspace projects in parallel and validates there are no output collisions. After a successful
+    /// plan, the parse cache keeps, of the files under the planned project roots, only those some project read.
     pub fn plan_workspace(
         &self,
         projects: &[Utf8PathBuf],
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<Vec<ProjectPlan>> {
+        let number = self.cache.begin_plan();
         let mut plans = on_planning_threads(|| {
             projects
                 .par_iter()
@@ -401,12 +408,33 @@ impl Session {
         })??;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
         check_output_collisions(&plans)?;
+        self.prune_unread_under(number, &plans);
         Ok(plans)
     }
 
+    /// Drops the parse cache entries under the roots of `plans` that the plan numbered `number` did not read. A project
+    /// that failed to plan may have stopped before reading what its next plan needs, so its root is left alone.
+    fn prune_unread_under(&self, number: u64, plans: &[ProjectPlan]) {
+        let roots: Vec<Utf8PathBuf> = plans.iter().map(|plan| plan.project_root.clone()).collect();
+        self.cache.prune_unread(number, &roots);
+    }
+
     /// Plans multiple workspace projects in parallel, isolating per-project failures as error
-    /// diagnostics while preserving structured error classification (`has_config_error`).
+    /// diagnostics while preserving structured error classification (`has_config_error`). After the run, the parse
+    /// cache keeps, of the files under the roots of projects that planned, only those some project read.
     pub fn plan_workspace_isolated(
+        &self,
+        projects: &[Utf8PathBuf],
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        overrides: &ProjectOverrides,
+    ) -> Result<WorkspacePlanResult> {
+        let number = self.cache.begin_plan();
+        let planned = self.plan_workspace_isolated_here(projects, workspace_defaults, overrides)?;
+        self.prune_unread_under(number, &planned.plans);
+        Ok(planned)
+    }
+
+    fn plan_workspace_isolated_here(
         &self,
         projects: &[Utf8PathBuf],
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,

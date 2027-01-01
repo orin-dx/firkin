@@ -8,6 +8,7 @@ fn make_file(rel: &str, exports: &[(&str, ExportKind)]) -> FileExports {
         abs_path: Utf8PathBuf::from(format!("/pkg/src/{rel}")),
         exports: exports.iter().map(|&(name, kind)| ExportItem { name: name.to_owned(), kind, origin: None }).collect(),
         internal_omitted: 0,
+        own_barrel_skipped: 0,
     }
 }
 

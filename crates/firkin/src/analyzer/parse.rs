@@ -21,10 +21,13 @@ pub(super) struct RecordedImport {
     pub(super) is_type_only: bool,
 }
 
-/// Owned representation of a single parsed file's module record.
+/// One file's module facts: what it exports, re-exports and imports, independent of any entry's policy.
+///
+/// Every export is kept, with whether an `@internal` tag precedes it; [`Self::published`] applies the policy.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct SingleFileParse {
-    pub(super) exports: FxHashMap<String, ParsedExport>,
-    pub(super) internal_omitted: usize,
+    /// Named exports in module-record order: local exports first, then indirect ones.
+    pub(super) exports: Vec<FactExport>,
     pub(super) star_exports: Vec<StarExport>,
     pub(super) imports: Vec<RecordedImport>,
     pub(super) parse_errors: Vec<String>,
@@ -32,12 +35,17 @@ pub(super) struct SingleFileParse {
 }
 
 /// One export as written in a single file, before its re-export target is resolved.
-pub(super) struct ParsedExport {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FactExport {
+    pub(super) name: String,
     pub(super) kind: ExportKind,
     pub(super) origin: OriginRef,
+    /// Whether an `@internal` tag marks this export.
+    pub(super) internal: bool,
 }
 
 /// Where a single file says an export's binding lives.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum OriginRef {
     /// Declared in this file under the given local name.
     Local(String),
@@ -45,6 +53,34 @@ pub(super) enum OriginRef {
     Module { specifier: String, name: String },
     /// No binding a barrel could compare (for example `import source`).
     Unknown,
+}
+
+/// A file's exports after the `@internal` policy, merged by name, and how many tagged exports the policy left out.
+pub(super) struct Published<'a> {
+    pub(super) exports: FxHashMap<&'a str, (ExportKind, &'a OriginRef)>,
+    pub(super) internal_omitted: usize,
+}
+
+impl SingleFileParse {
+    /// Applies `@internal` stripping to this file's own exports. A name is omitted only when every export of it is
+    /// tagged; an `@internal` `export *` counts as one omitted export.
+    pub(super) fn published(&self, strip_internal: bool) -> Published<'_> {
+        let mut exports: FxHashMap<&str, (ExportKind, &OriginRef)> = FxHashMap::default();
+        let mut internal_names: FxHashSet<&str> = FxHashSet::default();
+        for export in &self.exports {
+            if strip_internal && export.internal {
+                internal_names.insert(&export.name);
+                continue;
+            }
+            exports
+                .entry(&export.name)
+                .and_modify(|existing| existing.0 = existing.0.merge(export.kind))
+                .or_insert((export.kind, &export.origin));
+        }
+        let internal_stars = if strip_internal { self.star_exports.iter().filter(|star| star.internal).count() } else { 0 };
+        let internal_omitted = internal_names.iter().filter(|name| !exports.contains_key(*name)).count() + internal_stars;
+        Published { exports, internal_omitted }
+    }
 }
 
 /// Kind and declaring binding of one export while a file's `export *` chain is walked.
@@ -57,18 +93,16 @@ pub(super) struct Binding {
 pub(super) type BindingMap = FxHashMap<String, Binding>;
 
 /// Owned `export *` / `export type *` specifier extracted from a module record.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct StarExport {
     pub(super) specifier: String,
     pub(super) is_type: bool,
+    /// Whether an `@internal` tag marks the statement.
+    pub(super) internal: bool,
 }
 
-/// Parses a single source buffer in `allocator`, extracts fully owned data, and resets `allocator`.
-pub(super) fn parse_single_file(
-    allocator: &mut Allocator,
-    path: &Utf8Path,
-    source: &str,
-    strip_internal: bool,
-) -> SingleFileParse {
+/// Parses a single source buffer in `allocator`, extracts fully owned facts, and resets `allocator`.
+pub(super) fn parse_single_file(allocator: &mut Allocator, path: &Utf8Path, source: &str) -> SingleFileParse {
     let parsed = {
         let source_type = source_type_for_path(path);
         let ret = parse_module(allocator, source, source_type);
@@ -76,33 +110,19 @@ pub(super) fn parse_single_file(
         if let (true, Some(module_record)) = (ret.diagnostics.is_empty(), &ret.module_record) {
             let mut internal_cache: FxHashMap<u32, bool> = FxHashMap::default();
             let comments = &ret.program.comments;
-            let semantics =
-                analyze_program_semantics(source, &ret.program.body, comments, strip_internal, &mut internal_cache);
-            let mut exports: FxHashMap<String, ParsedExport> = FxHashMap::default();
-            let mut internal_names: FxHashSet<String> = FxHashSet::default();
-            let mut internal_stars = 0usize;
+            // Facts record every tag; whether a tag strips its export is the entry's policy, applied later.
+            let semantics = analyze_program_semantics(source, &ret.program.body, comments, &mut internal_cache);
+            let mut exports: Vec<FactExport> = Vec::new();
 
             for entry in &module_record.local_export_entries {
-                if strip_internal {
-                    let internal = is_statement_internal(
-                        source,
-                        comments,
-                        entry.statement_span.start,
-                        &mut internal_cache,
-                    ) || semantics.internal_impl_spans.contains(&entry.statement_span.start)
-                        || ((semantics.export_named_spans.contains(&entry.statement_span.start)
-                            || semantics.export_default_ident_spans.contains(&entry.statement_span.start))
-                            && matches!(
-                                &entry.local_name,
-                                ExportLocalName::Name(local) if semantics.internal_locals.contains(local.name.as_str())
-                            ));
-                    if internal {
-                        if let Some(name) = export_entry_name(&entry.export_name) {
-                            internal_names.insert(name.to_owned());
-                        }
-                        continue;
-                    }
-                }
+                let internal = is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
+                    || semantics.internal_impl_spans.contains(&entry.statement_span.start)
+                    || ((semantics.export_named_spans.contains(&entry.statement_span.start)
+                        || semantics.export_default_ident_spans.contains(&entry.statement_span.start))
+                        && matches!(
+                            &entry.local_name,
+                            ExportLocalName::Name(local) if semantics.internal_locals.contains(local.name.as_str())
+                        ));
                 let is_uninstantiated_ns = semantics
                     .uninstantiated_namespace_spans
                     .contains(&entry.statement_span.start)
@@ -112,50 +132,36 @@ pub(super) fn parse_single_file(
                             ExportLocalName::Name(local) if semantics.uninstantiated_local_namespaces.contains(local.name.as_str())
                         ));
                 let origin = local_origin(module_record, &entry.local_name, &entry.export_name);
-                record_parsed_export(&mut exports, &entry.export_name, entry.is_type || is_uninstantiated_ns, origin);
+                push_fact_export(&mut exports, &entry.export_name, entry.is_type || is_uninstantiated_ns, origin, internal);
             }
 
             for entry in &module_record.indirect_export_entries {
                 let declared = declared_export(&semantics.export_declaration_spans, entry);
                 // A declared export's own statement carries its `@internal` tag, not the import it shadows.
                 let statement_start = declared.map_or(entry.statement_span.start, |(span, _)| span.start);
-                if strip_internal && is_statement_internal(source, comments, statement_start, &mut internal_cache) {
-                    if let Some(name) = export_entry_name(&entry.export_name) {
-                        internal_names.insert(name.to_owned());
-                    }
-                    continue;
-                }
+                let internal = is_statement_internal(source, comments, statement_start, &mut internal_cache);
                 let declared_is_type = declared.map(|(_, is_type)| is_type);
                 let origin = indirect_origin(entry, declared_is_type.is_some());
                 let is_type = declared_is_type.unwrap_or(entry.is_type);
-                record_parsed_export(&mut exports, &entry.export_name, is_type, origin);
+                push_fact_export(&mut exports, &entry.export_name, is_type, origin, internal);
             }
 
             let mut star_exports = Vec::new();
             for entry in &module_record.star_export_entries {
-                if strip_internal
-                    && is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache)
-                {
-                    internal_stars += 1;
-                    continue;
-                }
+                let internal = is_statement_internal(source, comments, entry.statement_span.start, &mut internal_cache);
                 if let Some(module_request) = &entry.module_request {
                     star_exports.push(StarExport {
                         specifier: module_request.name.as_str().to_owned(),
                         is_type: entry.is_type,
+                        internal,
                     });
                 }
             }
 
-            let imports = extract_recorded_imports(module_record);
-            let internal_omitted =
-                internal_names.iter().filter(|name| !exports.contains_key(name.as_str())).count() + internal_stars;
-
             SingleFileParse {
                 exports,
-                internal_omitted,
                 star_exports,
-                imports,
+                imports: extract_recorded_imports(module_record),
                 parse_errors: Vec::new(),
                 has_export_assignment: semantics.has_export_assignment,
             }
@@ -165,8 +171,7 @@ pub(super) fn parse_single_file(
                 parse_errors.push("parser returned no module record".to_owned());
             }
             SingleFileParse {
-                exports: FxHashMap::default(),
-                internal_omitted: 0,
+                exports: Vec::new(),
                 star_exports: Vec::new(),
                 imports: Vec::new(),
                 parse_errors,
@@ -205,20 +210,18 @@ pub(super) fn record_export_entry(
     exports.entry(name.to_owned()).and_modify(|existing| *existing = existing.merge(kind)).or_insert(kind);
 }
 
-fn record_parsed_export(
-    exports: &mut FxHashMap<String, ParsedExport>,
+fn push_fact_export(
+    exports: &mut Vec<FactExport>,
     export_name: &ExportExportName<'_>,
     is_type: bool,
     origin: OriginRef,
+    internal: bool,
 ) {
     let Some(name) = export_entry_name(export_name) else {
         return;
     };
     let kind = if is_type { ExportKind::Type } else { ExportKind::Value };
-    exports
-        .entry(name.to_owned())
-        .and_modify(|existing| existing.kind = existing.kind.merge(kind))
-        .or_insert(ParsedExport { kind, origin });
+    exports.push(FactExport { name: name.to_owned(), kind, origin, internal });
 }
 
 /// Names the binding an indirect export refers to; a `declared` one is the file's own declaration under its name.
