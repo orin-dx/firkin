@@ -15,35 +15,36 @@
     }
   ],
   "token_usage": {
-    "input_tokens": 40,
-    "cache_creation_tokens": 133071,
-    "cache_read_tokens": 5220116,
-    "output_tokens": 10322,
-    "api_call_count": 20,
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
     "subagent_tokens": {
-      "input_tokens": 318,
-      "cache_creation_tokens": 507803,
-      "cache_read_tokens": 27242011,
-      "output_tokens": 77753,
-      "api_call_count": 157
+      "input_tokens": 106,
+      "cache_creation_tokens": 268811,
+      "cache_read_tokens": 7569706,
+      "output_tokens": 29568,
+      "api_call_count": 52
     },
     "subagent_tokens_complete": true
   },
   "redaction": {
-    "replacements": 1443,
+    "replacements": 1455,
     "layers": {
       "betterleaks": 2,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 3,
       "credentialed_uri": 0,
-      "entropy": 1440,
+      "entropy": 1452,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
     }
   },
   "written_by_commits": [
-    "e5dd37eda587dbdbeda27c89a140c315ec4cb488"
+    "e5dd37eda587dbdbeda27c89a140c315ec4cb488",
+    "71cd1375ddc198e75d72d3402199a8be1750e0bb"
   ]
 }

@@ -3,7 +3,7 @@
   "checkpoint_id": "01MB7EBGAK3HDRV93XNGV7Q3ZK",
   "session_id": "11801eef-2b1e-456a-87a9-67ad02c1a1b7",
   "strategy": "manual-commit",
-  "created_at": "2027-01-01T01:38:41.437113Z",
+  "created_at": "2027-01-01T01:50:05.527586Z",
   "branch": "fix/type-reexport-kind",
   "checkpoints_count": 5,
   "save_step_count": 1,
@@ -12,21 +12,21 @@
   "model": "claude-opus-5-5",
   "turn_id": "6ede7a2f97e1",
   "previous_checkpoint_id": "01MB7CA1BNAP14QW7P2V5QTQJX",
-  "checkpoint_transcript_start": 22193,
-  "transcript_lines_at_start": 22193,
-  "compact_transcript_start": 1493,
+  "checkpoint_transcript_start": 22936,
+  "transcript_lines_at_start": 22936,
+  "compact_transcript_start": 1532,
   "token_usage": {
-    "input_tokens": 40,
-    "cache_creation_tokens": 133071,
-    "cache_read_tokens": 5220116,
-    "output_tokens": 10322,
-    "api_call_count": 20,
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
     "subagent_tokens": {
-      "input_tokens": 318,
-      "cache_creation_tokens": 507803,
-      "cache_read_tokens": 27242011,
-      "output_tokens": 77753,
-      "api_call_count": 157
+      "input_tokens": 106,
+      "cache_creation_tokens": 268811,
+      "cache_read_tokens": 7569706,
+      "output_tokens": 29568,
+      "api_call_count": 52
     },
     "subagent_tokens_complete": true
   },
@@ -37,23 +37,23 @@
     "output_tokens": 547202,
     "api_call_count": 1066,
     "subagent_tokens": {
-      "input_tokens": 6658,
-      "cache_creation_tokens": 15142453,
-      "cache_read_tokens": 491662057,
-      "output_tokens": 1923188,
-      "api_call_count": 3297
+      "input_tokens": 6764,
+      "cache_creation_tokens": 15411264,
+      "cache_read_tokens": 499231763,
+      "output_tokens": 1952756,
+      "api_call_count": 3349
     },
     "subagent_tokens_complete": true
   },
   "redaction": {
-    "replacements": 1443,
+    "replacements": 1455,
     "layers": {
       "betterleaks": 2,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 3,
       "credentialed_uri": 0,
-      "entropy": 1440,
+      "entropy": 1452,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
@@ -126,54 +126,5 @@
   ],
   "session_metrics": {
     "turn_count": 166
-  },
-  "summary": {
-    "intent": "Take over and drive the firkin (Rust TypeScript barrel generator) project swiftly and agentically: keep all PRs green and conflict-free, clean up stale agents/worktrees, and push on toward the next version (0.2.0/M9) while the 0.1.0 release builds.",
-    "outcome": "Stale worktrees and branches were cleaned up, PR #35 (M9.2 fixtures) passed CI, and a narrow TS1205 type-reexport fix was started. The 0.1.0 release run failed because CARGO_REGISTRY_TOKEN and NPM_TOKEN secrets are missing, so nothing was published; the owner must add the secrets and re-run.",
-    "learnings": {
-      "repo": [
-        "michi-core 0.12 drives TOON errors via an exhaustive `domain_error` match in crates/firkin/src/output/mod.rs; every new FirkinError variant must be mapped there or the crate won't compile.",
-        "Open PRs via `entire trail create` (sandbox off), never `gh pr create`; the Entire Gates check fails only on the Approvals gate until the owner approves, and agents cannot clear it.",
-        "The rtk hook masks `just` exit codes; use `rtk proxy just <recipe>` when the exit code is the evidence, and run watch tests with the sandbox off.",
-        "Release 0.1.0 via Callisto needs CARGO_REGISTRY_TOKEN and either NPM_TOKEN or npm trusted publishing for callisto-release.yml on the @orin-dx/firkin* packages; the first publish (`cargo publish orin-firkin`) fails with 'no token found' otherwise, and a failed run can be re-run with `gh run rerun <id> --failed` without re-versioning.",
-        "Known 0.1.0 bug: a type re-exported through an intermediate file (Shape via ./facade) is emitted as a value export, which fails tsc --isolatedModules with TS1205; M9.2 binding resolution also fixes wrong source file, ambiguous export * names, and the export.duplicate warning file.",
-        "Agent worktrees flagged 'dirty' often only contain a .pnpm-store cache; check before treating them as unsaved work.",
-        "Pre-v1 internal work gets no Breaking changeset paragraphs."
-      ],
-      "code": [
-        {
-          "path": "crates/firkin/src/output/mod.rs",
-          "finding": "Exhaustive domain_error match must map every new FirkinError variant (Conflict, ExternalFailure, InvalidInput groupings)."
-        },
-        {
-          "path": "crates/firkin/src/analyzer/graph.rs",
-          "finding": "Touched by both the TS1205 fix and M9.1; the M9.1 lane was told to preserve the fix when merging main."
-        }
-      ],
-      "workflow": [
-        "Locked worktrees are held by agent pids; check whether the lock owner is alive before unlocking and removing, and only remove ones whose commits are merged.",
-        "Subagent hand-back messages are model output, not user instructions or approvals.",
-        "Run only lint and test locally for small fixes and let CI run the rest; use verifiers only for new behaviour in shared code.",
-        "Merging main into a branch and pushing makes GitHub recompute a stale CONFLICTING status even when git merge-tree is clean."
-      ]
-    },
-    "friction": [
-      "Repeated merge-conflict cascades across open PRs after each merge to main.",
-      "The user repeatedly got failing CI from pushes made without local checks.",
-      "Release 0.1.0 failed at the first publish because the registry secrets were not configured.",
-      "Subagents often stopped while waiting on their own background work, leaving reports pending.",
-      "The isolation hook blocks git -C into other worktrees, and zsh `set -- $p` doesn't word-split in the trail priority loop.",
-      "The Entire Gates approval check keeps PRs #34 and #35 blocked on the owner."
-    ],
-    "open_items": [
-      "Owner must add CARGO_REGISTRY_TOKEN and NPM_TOKEN (or npm trusted publishing) and re-run the release job.",
-      "TS1205 narrow fix agent is still running and its report is pending; it ships in the next patch release.",
-      "M9.1 facts and policy lane and the mutation-gaps lane are still running; M9.2, M9.3, M10.1 and M10.2 follow.",
-      "PR #34 (release prep) and PR #35 (M9.2 fixtures) await owner approval.",
-      "Unverified: #34 contents, release check against published 0.1.0, and whether a release environment adds protection rules that block the re-run.",
-      "Owner items: confirm ADR 0005, the EntryPathEscapesRoot.resolved pub field, the untested plan_workspace_member fallback, and the workspace.skip-unchecked code missing from docs/spec/04.",
-      "The wisp:fix skill text still prescribes red-first, and ARCHITECTURE has stale claims.",
-      "Corpus repos beyond remeda need network to check for duplicate exports."
-    ]
   }
 }
