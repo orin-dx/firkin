@@ -77,8 +77,10 @@ impl SingleFileParse {
                 .and_modify(|existing| existing.0 = existing.0.merge(export.kind))
                 .or_insert((export.kind, &export.origin));
         }
-        let internal_stars = if strip_internal { self.star_exports.iter().filter(|star| star.internal).count() } else { 0 };
-        let internal_omitted = internal_names.iter().filter(|name| !exports.contains_key(*name)).count() + internal_stars;
+        let internal_stars =
+            if strip_internal { self.star_exports.iter().filter(|star| star.internal).count() } else { 0 };
+        let internal_omitted =
+            internal_names.iter().filter(|name| !exports.contains_key(*name)).count() + internal_stars;
         Published { exports, internal_omitted }
     }
 }
@@ -132,7 +134,13 @@ pub(super) fn parse_single_file(allocator: &mut Allocator, path: &Utf8Path, sour
                             ExportLocalName::Name(local) if semantics.uninstantiated_local_namespaces.contains(local.name.as_str())
                         ));
                 let origin = local_origin(module_record, &entry.local_name, &entry.export_name);
-                push_fact_export(&mut exports, &entry.export_name, entry.is_type || is_uninstantiated_ns, origin, internal);
+                push_fact_export(
+                    &mut exports,
+                    &entry.export_name,
+                    entry.is_type || is_uninstantiated_ns,
+                    origin,
+                    internal,
+                );
             }
 
             for entry in &module_record.indirect_export_entries {

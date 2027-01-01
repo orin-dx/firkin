@@ -305,11 +305,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 &self.env.norm_files,
             ) {
                 StarResolution::Resolved(target) => target,
-                StarResolution::ExternalPackage => {
-                    self.push_unresolved_bare_diag(from, specifier);
-                    return Step::Done;
-                }
-                StarResolution::UnresolvedBare => {
+                StarResolution::ExternalPackage | StarResolution::UnresolvedBare => {
                     self.push_unresolved_bare_diag(from, specifier);
                     return Step::Done;
                 }

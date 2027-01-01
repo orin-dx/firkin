@@ -67,8 +67,7 @@ pub(super) fn analyze_program_semantics(
                 }
             }
             Statement::ExportDeclaration(decl) => {
-                let is_internal =
-                    is_statement_internal(source, comments, decl.span.start, internal_cache);
+                let is_internal = is_statement_internal(source, comments, decl.span.start, internal_cache);
                 match &decl.declaration {
                     Declaration::FunctionDeclaration(func) => {
                         if let Some(id) = &func.id {
@@ -162,8 +161,7 @@ fn record_local_declaration(
         }
         Statement::FunctionDeclaration(func) => {
             if let Some(id) = &func.id {
-                let is_internal =
-                    is_statement_internal(source, comments, func.span.start, internal_cache);
+                let is_internal = is_statement_internal(source, comments, func.span.start, internal_cache);
                 let entry = local_decls.entry(id.name.as_str().to_owned()).or_default();
                 entry.has_runtime_decl = true;
                 if func.r#type == FunctionType::TSDeclareFunction {
@@ -242,6 +240,7 @@ fn record_local_declaration(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_simple_local(
     local_decls: &mut FxHashMap<String, LocalDeclStats>,
     name: &str,

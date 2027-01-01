@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use rustc_hash::FxHashMap;
 
 use super::memo::FileFacts;
-use crate::file_io::{FileSnapshot, read_stamp};
+use crate::file_io::read_stamp;
 
 pub(super) type ParseCacheKey = (Utf8PathBuf, Option<Utf8PathBuf>);
 
@@ -22,8 +22,8 @@ struct Slot {
 ///
 /// An entry holds what one file exports, re-exports and imports, with its stamp and content hash. It holds no entry
 /// policy: the entry's own barrel and `@internal` stripping are applied to the facts on every analysis pass, so one
-/// entry's settings can never leak into another entry's result. Entries a plan did not read are dropped after it by
-/// [`Self::prune_unread`], so renamed and deleted files do not accumulate.
+/// entry's settings can never leak into another entry's result. Entries under a plan's project roots that it did not
+/// read are dropped after it by [`Self::prune_unread`], so renamed and deleted files do not accumulate.
 #[derive(Debug)]
 pub struct ParseCache {
     entries: RwLock<FxHashMap<ParseCacheKey, Slot>>,
@@ -169,13 +169,7 @@ impl ParseCache {
         }
     }
 
-    /// Facts for a file read again after [`Lookup::Stale`]: the cached ones when the content or the facts are
-    /// unchanged, so a touch or an edit that changes no export keeps them; otherwise `None`, and the caller parses.
-    pub(super) fn revalidate(&self, previous: &FileFacts, snap: &FileSnapshot) -> Option<Arc<FileFacts>> {
-        (snap.hash == previous.hash).then(|| Arc::new(previous.restamped(snap)))
-    }
-
-    /// Records a parse of a file that had cached facts, keeping the cached facts when the new ones equal them.
+    /// Takes a fresh parse, keeping the file's previously cached facts instead when the new ones equal them.
     pub(super) fn settle(&self, previous: Option<&FileFacts>, fresh: FileFacts) -> Arc<FileFacts> {
         match previous {
             Some(previous) if previous.parse == fresh.parse => {

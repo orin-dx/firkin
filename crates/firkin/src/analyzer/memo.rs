@@ -82,7 +82,9 @@ fn load_facts(path: &Utf8Path, allocator: &mut Allocator, ctx: &AnalyzeContext<'
         Lookup::Missing => None,
     };
     let snap = read_snapshot(path).map_err(|err| err.to_string())?;
-    let facts = if let Some(same) = previous.as_deref().and_then(|prev| ctx.cache.revalidate(prev, &snap)) {
+    // Same bytes under a new stamp, as after a touch: the facts hold.
+    let same = previous.as_deref().filter(|prev| prev.hash == snap.hash).map(|prev| Arc::new(prev.restamped(&snap)));
+    let facts = if let Some(same) = same {
         ctx.cache.record_hit();
         same
     } else {

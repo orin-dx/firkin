@@ -108,7 +108,7 @@ proptest! {
         for step in steps {
             match step {
                 Step::Write { file, statements } => {
-                    let body: String = statements.iter().map(|&s| format!("{}\n", STATEMENTS[s])).collect();
+                    let body = statements.iter().map(|&s| STATEMENTS[s]).collect::<Vec<_>>().join("\n");
                     write(&root, FILES[file], &body, &mut tick);
                 }
                 Step::Delete { file } => drop(std::fs::remove_file(root.join(FILES[file]))),

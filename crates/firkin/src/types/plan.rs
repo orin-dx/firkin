@@ -214,7 +214,7 @@ pub struct RunStats {
     pub files_scanned: usize,
     /// Total files freshly parsed with OXC.
     pub files_parsed: usize,
-    /// Parse cache hits across the run.
+    /// Files whose cached facts the run used without parsing them again.
     pub cache_hits: usize,
     /// Distinct tsconfig resolvers created.
     pub resolvers_created: usize,

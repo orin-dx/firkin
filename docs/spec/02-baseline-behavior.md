@@ -79,10 +79,10 @@ The analyzer records, per export, whether a block comment containing `@internal`
 A process-lifetime cache (part of the unified `Session`) avoids re-parsing across entries, workspace projects, watch rebuilds and plugin invocations.
 
 - Key: `(canonical_path, Option<tsconfig_path>)`. tsconfig `paths` changes how specifiers resolve; nothing else does. Per-entry policy is not part of the key or the value, so one entry's own barrel or `strip_internal` setting can never leak into another entry's result.
-- Value: the file's facts, its resolved export edges, and its `(mtime, len)` and BLAKE3 content hash computed from the bytes read.
-- After each plan, entries for files the plan did not read are dropped, so renames and deletes in a long-lived session do not grow the cache. There is no size bound: an earlier bounded cache forced re-parses of unchanged files ([11](11-research-and-decisions.md#performance-and-model-review-2026-12-30)).
-- When a re-parsed file yields the same facts as before, work downstream of it is skipped (early cutoff).
-- Lookup validates each dependency: if `(mtime, len)` matches, take the fast path; otherwise re-read the file and compare the BLAKE3 hash. Any hash mismatch is a miss, so editing `helpers.ts` invalidates a facade that does `export * from "./helpers"`, while touch-only mtime bumps avoid re-parsing.
+- Value: the file's facts (each export's name, kind, origin specifier and `@internal` flag; each `export *` specifier and its flag; its imports) and its `(mtime, len)` and BLAKE3 content hash computed from the bytes read. Specifiers are resolved on every pass, not cached: a plan clears the resolver's file-system cache anyway, the barrel import check resolves the same specifiers in the same pass, and per-pass resolution needs no directory stamps ([11](11-research-and-decisions.md#facts-and-policy-m91-2026-12-31)).
+- After each successful plan, entries under the planned project roots that the plan did not read are dropped, so renames and deletes in a long-lived session do not grow the cache. Entries under other project roots are left for those projects' plans. There is no size bound: an earlier bounded cache forced re-parses of unchanged files ([11](11-research-and-decisions.md#performance-and-model-review-2026-12-30)).
+- When a re-parsed file yields the same facts as before, the cached facts are kept (early cutoff).
+- Lookup validates the file: if `(mtime, len)` matches, take the fast path; otherwise re-read the file and compare the BLAKE3 hash. A hash mismatch re-parses that file only; a facade that does `export * from "./helpers"` keeps its facts and its walk on the next pass picks up the edit, while touch-only mtime bumps avoid re-parsing.
 - Recording the BLAKE3 hash from the read buffer closes the predecessor's read-then-stat race (resolves [open question 5](11-research-and-decisions.md#open-questions)).
 - Validation clones a reference-counted entry under a read lock and releases the lock before touching the file system.
 
@@ -92,7 +92,7 @@ Each entry's export list is a projection of the facts of the files it scans:
 
 1. Resolve each scanned file's exports to bindings: a local export is bound to its own declaration; a named re-export to the binding it names in the target; a star re-export to every binding the target exports except `default`, with a local export shadowing a star export of the same name (ECMA-262).
 2. A name exported by star from two files with different bindings is ambiguous and is not exported through that star, as in ECMA-262; a `export.duplicate` diagnostic names both files.
-3. Apply the entry's policy, in this order, counting what each step removes: the entry's own barrel, `@internal` when stripping is enabled, `omit`, and the convention excludes.
+3. Apply the entry's policy, in this order, counting what each step removes: the entry's own barrel (an `export *` of it is never followed and counts as `own barrel`), `@internal` when stripping is enabled, `omit`, and the convention excludes (counted with the scanner's excluded files).
 4. A re-export of a peer entry's barrel takes that barrel's exports from the peer's plan in the same run, not from the file on disk, so mutually re-exporting barrels converge in one run. Entries are planned in dependency order; a cycle between barrels is `cycle.export-star`.
 
 A binding is identified by the file that declares it and its local name. Two files that export the same binding are not duplicates: the barrel re-exports it once, from the file that declares it when that file is scanned, otherwise from the first file in sorted order. The binding's kind (`type` or `value`) comes from its declaration, so an unannotated `export { T } from "./a"` of a type alias never turns `T` into a value.
@@ -105,7 +105,7 @@ Input is the per-entry export list from [Facts and policy](#facts-and-policy) pl
 
 1. Sort files by relative path, ascending.
 2. For each file with exports, compute the specifier from the relative path: strip `.ts`, `.tsx`, `.mts`, or `.cts` (or rewrite to `.js`/`.mjs`/`.cjs` under `nodenext`), then strip a trailing `/index` when extensionless (unless the whole path is just `index`). The strip applies in every depth mode.
-3. Leave out every `default` export and every name in `omit`, counting each per reason (`export default`, `omit`, `@internal`). A name in the project's own `omit` that no file exports is a `config.unmatched-omit` warning.
+3. Leave out every `default` export and every name in `omit`, counting each per reason (`export default`, `omit`, `@internal`, and `own barrel` for an `export *` of the entry's own barrel). A name in the project's own `omit` that no file exports is a `config.unmatched-omit` warning.
 4. Dedupe by binding: a binding exported by several files is emitted once ([Facts and policy](#facts-and-policy)).
 5. Two different bindings with the same name are a duplicate. The first file in sorted order wins, and a warn diagnostic names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
 6. Emit per type format:
