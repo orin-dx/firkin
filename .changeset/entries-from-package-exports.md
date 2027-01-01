@@ -9,5 +9,7 @@
 - A subpath behind any condition maps: `types`, `import` and `default` first, then `require`, `node` or any other condition in key order.
 - A `null` subpath, or one whose conditions are all `null`, is an exclusion and is skipped without a diagnostic.
 - Two subpaths that map to the same source (`.` and `./index.js`) give one entry, named after the shorter key.
-- Explicit entries (`--entry`, plugin `entries`) replace the entries `exports` implies, unless `entries = "package-json"` asks for both. `entries = "config"` (or `workspace: { entries: "config" }` in the plugin) ignores `exports`.
-- `firkin init` writes no `[entries]` table for entries `exports` already defines.
+- Explicit entries (`--entry`, plugin `entries`) replace the entries `exports` implies, unless `entries = "package-json"` asks for both.
+- `firkin init` no longer writes an `[entries]` table for entries `exports` already defines, and the workspace root config it writes no longer sets `[workspace] entries = "config"`.
+
+**Breaking:** a package with `exports` used to get only `src/index.ts`; it now gets one barrel per mapped barrel subpath. To keep the old behavior, set `entries = "config"` in `firkin.toml` (or under `[workspace]` or `[defaults]`), or `workspace: { entries: "config" }` in the plugin options.

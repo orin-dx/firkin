@@ -1,5 +1,5 @@
 ---
-"cargo/orin-firkin": minor
+"cargo/orin-firkin": patch
 ---
 
-**One declaration reached twice is not a duplicate:** when two member files re-export the same original declaration (`compat.ts` re-exporting `./array/chunk`), firkin keeps the first without `export.duplicate`. Two different declarations with one name still warn, and the first file in path order wins.
+**No `export.duplicate` for one declaration reached twice:** when two member files re-export the same original declaration (`compat.ts` re-exporting `./array/chunk`), firkin keeps the first and reports nothing. Two different declarations with one name still warn, and the first file in path order still wins.
