@@ -47,7 +47,7 @@ The predecessor lost information in places the source spec shows. Each is surfac
 | `export * from "pkg"` (bare specifier) | Names omitted; no diagnostic | warn `star.unresolved`: names from `pkg` cannot be listed. Lists the specifier |
 | `export * from "./missing"` | Empty list | warn `star.missing-target` with the specifier and the resolved path tried |
 | Star re-export cycle | Empty list | `cycle.export-star` (above) |
-| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields when the two files export different bindings. The same binding reached through two files is not a duplicate |
+| Duplicate name across files | Warn, first path wins | warn `export.duplicate` with `symbol`, `winning`, and `losing` fields when the two files export different bindings. The same binding reached through two files is not a duplicate. A name two `export *` targets of one file bind differently is left out of that file (ECMA-262): warn `export.duplicate` on that file with `symbol`, `first`, and `second` (the declaring files) |
 | `export default` in a member file | Lifted as `export { default }` | Left out of the barrel and counted under `export default` |
 | `@internal` and `omit` exports | Not counted | Counted per reason on the entry, in the generate summary and in `explain` |
 | `skip` name or `[entry.<name>]` table that names no entry | Ignored | error `firkin::config::unknown_entry` naming the name and the closest entry. File lists and tables are checked per project. In a `--workspace` run a CLI or programmatic `skip` name needs to exist in only one project, and the suggestion comes from the union of entry names ([06](06-config.md#files-and-precedence)) |
@@ -84,7 +84,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
 | `entries.module-target` | `info` | A `package.json` subpath maps to a file that declares its own exports; it is published as written and is not an entry |
 | `entries.unmapped` | `warn` / `info` | A `package.json` `exports` key could not be mapped unambiguously to a source file when entries come from `package.json` (`info` for wildcard subpaths, which expose files directly) |
-| `export.duplicate` | `warn` | Two scanned files export different bindings under the same name |
+| `export.duplicate` | `warn` | Two scanned files export different bindings under the same name, or two `export *` targets of one file do |
 | `export.specifier-collision` | `warn` | Two source files resolve to the same generated module specifier |
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |

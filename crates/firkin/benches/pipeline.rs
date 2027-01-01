@@ -150,6 +150,7 @@ fn bench_generator(c: &mut Criterion) {
             });
             FileExports {
                 abs_path: Utf8PathBuf::from(format!("/proj/src/{rel}")),
+                module: Utf8PathBuf::from(format!("/proj/src/{rel}")),
                 rel_path: RelativePath::new(rel),
                 exports,
                 internal_omitted: 0,
@@ -165,6 +166,7 @@ fn bench_generator(c: &mut Criterion) {
             .collect();
         files.push(FileExports {
             abs_path: Utf8PathBuf::from(format!("/proj/src/{rel}")),
+            module: Utf8PathBuf::from(format!("/proj/src/{rel}")),
             rel_path: RelativePath::new(rel),
             exports,
             internal_omitted: 0,

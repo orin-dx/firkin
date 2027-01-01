@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::error::FirkinError;
 use crate::file_io::atomic_write;
-use crate::types::DiagnosticLevel;
+use crate::types::{DiagnosticLevel, ExportOrigin};
 
 struct FixtureDir {
     _temp: TempDir,
@@ -1142,11 +1142,12 @@ fn star_export_into_peer_barrel_follows_peer_exports() {
     let peer_diag = first.diagnostics.iter().find(|d| d.code == "cycle.peer-barrel-import").unwrap();
     assert_eq!(peer_diag.level, DiagnosticLevel::Warn);
 
-    // A followed peer barrel's facts are cached like any file's: an unchanged second pass parses nothing.
-    assert_eq!(cache.stats(), (2, 0));
+    // A followed peer barrel's facts are cached like any file's, and so are those of `star.ts`, read to resolve the peer's
+    // named re-export to its binding: an unchanged second pass parses nothing.
+    assert_eq!(cache.stats(), (3, 0));
     let second = analyze_files(&[ui], &ctx);
     assert_eq!(second, first);
-    assert_eq!(cache.stats(), (2, 2));
+    assert_eq!(cache.stats(), (3, 3));
 }
 
 #[test]

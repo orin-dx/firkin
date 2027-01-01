@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use oxc_syntax::identifier::is_identifier_name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -98,12 +98,13 @@ fn format_export_name(name: &str) -> Cow<'_, str> {
     }
 }
 
-struct Winner<'a> {
+/// One member file's export of a name.
+struct Occurrence<'a> {
     file_idx: usize,
-    rel_path: RelativePath,
-    abs_path: camino::Utf8PathBuf,
     kind: ExportKind,
     origin: Option<&'a ExportOrigin>,
+    /// Whether the file declares the binding under this name.
+    declares: bool,
 }
 
 struct EmitGroup<'a> {
@@ -189,12 +190,13 @@ fn leave_out_unpublished<'a>(coalesced: Vec<(&'a FileExports, Vec<Symbol<'a>>)>,
 
 /// Generates deterministic barrel contents from analyzed per-file exports.
 ///
-/// Files are ordered ascending by relative path. When multiple files export the same symbol name,
-/// the first file wins unless it only exported a `Type` and a later file exports a runtime `Value`,
-/// in which case the runtime `Value` takes precedence so runtime exports are never erased. Two exports with the same
-/// [`ExportOrigin`] are one binding and raise no duplicate warning. A member file's `default` export and every name in
-/// [`GenerateOptions::omit`] are left out and counted in [`GeneratedBarrel::omitted`], together with the `@internal`
-/// exports the analyzer already removed.
+/// Exports with the same [`ExportOrigin`] are one binding: it is emitted once, from the member file that declares it,
+/// or else from the first member file in path order that exports it as a runtime value, or else the first one. When
+/// member files export one name with different bindings, the first binding in path order wins unless it is only a
+/// `Type` and a later one is a runtime `Value`, so runtime exports are never erased; each file that loses reports an
+/// `export.duplicate` warning. An export whose origin is unknown is its own binding. A member file's `default` export
+/// and every name in [`GenerateOptions::omit`] are left out and counted in [`GeneratedBarrel::omitted`], together with
+/// the `@internal` exports the analyzer already removed.
 ///
 /// # Examples
 /// ```
@@ -204,6 +206,7 @@ fn leave_out_unpublished<'a>(coalesced: Vec<(&'a FileExports, Vec<Symbol<'a>>)>,
 /// let files = vec![FileExports {
 ///     rel_path: RelativePath::new("button.ts"),
 ///     abs_path: Utf8PathBuf::from("/pkg/src/button.ts"),
+///     module: Utf8PathBuf::from("/pkg/src/button.ts"),
 ///     exports: vec![ExportItem { name: "Button".to_owned(), kind: ExportKind::Value, origin: None }],
 ///     internal_omitted: 0,
 ///     own_barrel_skipped: 0,
@@ -232,80 +235,20 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
         })
         .collect();
 
-    let mut seen: FxHashMap<String, Winner<'_>> = FxHashMap::default();
-    let mut expected_exports: BTreeSet<String> = BTreeSet::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let mut per_file_surviving: Vec<(&FileExports, Vec<(&str, ExportKind)>)> = Vec::with_capacity(coalesced.len());
-
-    for (file, merged) in coalesced {
-        let cur_idx = per_file_surviving.len();
-        let mut surviving: Vec<(&str, ExportKind)> = Vec::with_capacity(merged.len());
-
-        for (name, kind, origin) in merged {
-            if let Some(winner) = seen.get_mut(name) {
-                let same_binding = origin.is_some() && winner.origin == origin;
-                if winner.rel_path == file.rel_path {
-                    // Duplicate FileExports entry for the same relative path: merge kinds silently.
-                    if winner.kind == ExportKind::Type && kind == ExportKind::Value {
-                        winner.kind = ExportKind::Value;
-                        for (sym, sym_kind) in &mut per_file_surviving[winner.file_idx].1 {
-                            if *sym == name {
-                                *sym_kind = ExportKind::Value;
-                            }
-                        }
-                    }
-                    continue;
-                }
-
-                if winner.kind == ExportKind::Type && kind == ExportKind::Value {
-                    // Runtime Value supersedes an earlier Type-only export so values are never erased;
-                    // always emit a warning (even across re-export chains) to surface the mismatch.
-                    let prev_idx = winner.file_idx;
-                    let prev_rel = winner.rel_path.clone();
-                    let prev_abs = winner.abs_path.clone();
-                    per_file_surviving[prev_idx].1.retain(|(sym, _)| *sym != name);
-
-                    winner.file_idx = cur_idx;
-                    winner.rel_path = file.rel_path.clone();
-                    winner.abs_path = file.abs_path.clone();
-                    winner.kind = ExportKind::Value;
-                    winner.origin = origin;
-                    surviving.push((name, ExportKind::Value));
-                    if same_binding {
-                        continue;
-                    }
-
-                    diagnostics.push(duplicate_export_diagnostic(name, &prev_rel, &file.rel_path, prev_abs));
-                    continue;
-                }
-
-                if !same_binding && !is_reexport_chain(&winner.rel_path, &file.rel_path) {
-                    diagnostics.push(duplicate_export_diagnostic(
-                        name,
-                        &file.rel_path,
-                        &winner.rel_path,
-                        file.abs_path.clone(),
-                    ));
-                }
-                continue;
-            }
-
-            seen.insert(
-                name.to_owned(),
-                Winner {
-                    file_idx: cur_idx,
-                    rel_path: file.rel_path.clone(),
-                    abs_path: file.abs_path.clone(),
-                    kind,
-                    origin,
-                },
-            );
-            expected_exports.insert(name.to_owned());
-            surviving.push((name, kind));
-        }
-
-        per_file_surviving.push((file, surviving));
-    }
+    let chosen = choose_emitting_files(&coalesced, &mut diagnostics);
+    let expected_exports: BTreeSet<String> = chosen.keys().map(|name| (*name).to_owned()).collect();
+    let per_file_surviving: Vec<(&FileExports, Vec<(&str, ExportKind)>)> = coalesced
+        .iter()
+        .enumerate()
+        .map(|(idx, (file, symbols))| {
+            let surviving = symbols
+                .iter()
+                .filter_map(|&(name, ..)| chosen.get(name).filter(|(at, _)| *at == idx).map(|&(_, kind)| (name, kind)))
+                .collect();
+            (*file, surviving)
+        })
+        .collect();
 
     let lines = emit_export_lines(per_file_surviving, opts, &non_index_stems, &mut diagnostics);
 
@@ -339,6 +282,66 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
         matched_omit,
         diagnostics,
     }
+}
+
+/// Picks, for each exported name, the member file the barrel re-exports it from and its kind there, and reports every
+/// file whose different binding of the name loses.
+fn choose_emitting_files<'a>(
+    coalesced: &[(&'a FileExports, Vec<Symbol<'a>>)],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> BTreeMap<&'a str, (usize, ExportKind)> {
+    let mut by_name: BTreeMap<&str, Vec<Occurrence<'_>>> = BTreeMap::new();
+    for (file_idx, (file, symbols)) in coalesced.iter().enumerate() {
+        for &(name, kind, origin) in symbols {
+            let declares = origin.is_some_and(|origin| origin.module == file.module && origin.name == name);
+            by_name.entry(name).or_default().push(Occurrence { file_idx, kind, origin, declares });
+        }
+    }
+
+    let mut chosen = BTreeMap::new();
+    for (name, occurrences) in by_name {
+        let bindings = group_by_binding(occurrences);
+        let is_value = |binding: &Vec<Occurrence<'_>>| binding.iter().any(|occ| occ.kind == ExportKind::Value);
+        let Some(win) = bindings.iter().position(is_value).or((!bindings.is_empty()).then_some(0)) else {
+            continue;
+        };
+        let winner = &bindings[win];
+        let Some(emit) = winner
+            .iter()
+            .find(|occ| occ.declares)
+            .or_else(|| winner.iter().find(|occ| occ.kind == ExportKind::Value))
+            .or_else(|| winner.first())
+        else {
+            continue;
+        };
+        let (winning, _) = coalesced[emit.file_idx];
+        for loser in bindings.iter().enumerate().filter(|(idx, _)| *idx != win).flat_map(|(_, binding)| binding) {
+            let (losing, _) = coalesced[loser.file_idx];
+            diagnostics.push(duplicate_export_diagnostic(
+                name,
+                &losing.rel_path,
+                &winning.rel_path,
+                losing.abs_path.clone(),
+            ));
+        }
+        chosen.insert(name, (emit.file_idx, emit.kind));
+    }
+    chosen
+}
+
+/// Splits one name's exports into bindings, in the order each is first exported. An unknown origin is its own binding.
+fn group_by_binding(occurrences: Vec<Occurrence<'_>>) -> Vec<Vec<Occurrence<'_>>> {
+    let mut bindings: Vec<Vec<Occurrence<'_>>> = Vec::new();
+    for occ in occurrences {
+        let same = occ.origin.and_then(|origin| {
+            bindings.iter().position(|binding| binding.first().is_some_and(|first| first.origin == Some(origin)))
+        });
+        match same {
+            Some(idx) => bindings[idx].push(occ),
+            None => bindings.push(vec![occ]),
+        }
+    }
+    bindings
 }
 
 fn strip_ts_extension(path: &str) -> &str {
@@ -377,44 +380,6 @@ fn merge_file_exports(exports: &[ExportItem]) -> Vec<Symbol<'_>> {
     let mut merged: Vec<Symbol<'_>> = by_name.into_iter().map(|(name, (kind, origin))| (name, kind, origin)).collect();
     merged.sort_by(|(left, ..), (right, ..)| compare_symbol_names(left, right));
     merged
-}
-
-fn is_reexport_chain(winning: &RelativePath, losing: &RelativePath) -> bool {
-    let empty = Utf8Path::new("");
-    let winning_path = Utf8Path::new(winning.as_str());
-    let losing_path = Utf8Path::new(losing.as_str());
-
-    let winning_parent = winning_path.parent().unwrap_or(empty);
-    let losing_parent = losing_path.parent().unwrap_or(empty);
-    let winning_stem = winning_path.file_stem().unwrap_or("");
-    let losing_stem = losing_path.file_stem().unwrap_or("");
-
-    if winning_parent == losing_parent && (winning_stem == "index" || losing_stem == "index") {
-        return true;
-    }
-
-    if (winning_parent.as_str().is_empty() && winning_stem == "index" && !losing_parent.as_str().is_empty())
-        || (losing_parent.as_str().is_empty() && losing_stem == "index" && !winning_parent.as_str().is_empty())
-    {
-        return true;
-    }
-
-    let winning_mod = Utf8Path::new(strip_ts_extension(winning.as_str()));
-    let losing_mod = Utf8Path::new(strip_ts_extension(losing.as_str()));
-    if winning_mod != losing_mod
-        && ((!winning_mod.as_str().is_empty() && losing_path.starts_with(winning_mod))
-            || (!losing_mod.as_str().is_empty() && winning_path.starts_with(losing_mod)))
-    {
-        return true;
-    }
-
-    winning_parent != losing_parent
-        && ((!winning_parent.as_str().is_empty()
-            && winning_stem == "index"
-            && losing_parent.starts_with(winning_parent))
-            || (!losing_parent.as_str().is_empty()
-                && losing_stem == "index"
-                && winning_parent.starts_with(losing_parent)))
 }
 
 fn format_export_lines(symbols: &[(&str, ExportKind)], spec: &str, type_format: TypeFormat, out: &mut Vec<String>) {

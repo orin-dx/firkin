@@ -10,9 +10,11 @@ use oxc_resolver::Resolver;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, ExportOrigin, FileExports, RelativePath};
+use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, FileExports, RelativePath};
 
+mod binding;
 mod cache;
+mod diagnose;
 mod facts;
 mod graph;
 mod memo;
@@ -21,8 +23,9 @@ mod parse;
 mod resolve;
 
 pub use self::cache::ParseCache;
+use self::diagnose::emit_star_cycle_diagnostics;
 use self::facts::{declared_export, export_declaration_spans};
-use self::graph::{analyze_one_file, emit_star_cycle_diagnostics};
+use self::graph::analyze_one_file;
 use self::memo::RunMemo;
 use self::parse::{OriginRef, local_origin, parse_module, record_export_entry, sorted_export_items};
 use self::resolve::{normalize_path, normalize_scanned, source_type_for_path};
@@ -89,7 +92,6 @@ struct SharedEnv<'a> {
 
 /// Per-file parallel worker outcome before deterministic aggregation.
 struct PerFileOutcome {
-    norm_path: Utf8PathBuf,
     file_exports: FileExports,
     /// The diagnostics of this file's walk that no other file's outcome in the pass carries.
     diagnostics: Vec<Diagnostic>,
@@ -136,7 +138,6 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
         .collect();
 
     per_file.sort_by(|a, b| a.file_exports.rel_path.cmp(&b.file_exports.rel_path));
-    resolve_origin_chains(&mut per_file);
 
     let mut out_files = Vec::with_capacity(per_file.len());
     let mut diagnostics = Vec::new();
@@ -157,61 +158,6 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     Diagnostic::sort_deterministic(&mut diagnostics);
     diagnostics.dedup();
     AnalyzeOutput { files: out_files, diagnostics }
-}
-
-/// Follows each export's origin through the other analyzed files until it reaches the declaring binding, and makes
-/// the export type-only when the declaration or any file on the way exports it as a type.
-///
-/// A file only knows the next hop of a named re-export (`export { a } from "./b"`), so `b.ts`'s own record of `a`
-/// supplies the following hop. Chains are bounded by the number of known bindings, which also breaks re-export loops.
-/// A re-export written without `type` says nothing about the binding's kind, so the kind comes from along the chain;
-/// a chain that leaves the analyzed files keeps the kind the last analyzed file gave it.
-fn resolve_origin_chains(per_file: &mut [PerFileOutcome]) {
-    let mut next_hop: FxHashMap<ExportOrigin, ExportOrigin> = FxHashMap::default();
-    // Keyed by the name a file exports the binding under, and by the binding a file declares, which may differ.
-    let mut exported_kind: FxHashMap<ExportOrigin, ExportKind> = FxHashMap::default();
-    let mut declared_kind: FxHashMap<ExportOrigin, ExportKind> = FxHashMap::default();
-    for outcome in per_file.iter() {
-        for item in &outcome.file_exports.exports {
-            let key = ExportOrigin { module: outcome.norm_path.clone(), name: item.name.clone() };
-            if let Some(origin) = &item.origin {
-                if origin.module == outcome.norm_path {
-                    declared_kind
-                        .entry(origin.clone())
-                        .and_modify(|kind| *kind = kind.merge(item.kind))
-                        .or_insert(item.kind);
-                }
-                if &key != origin {
-                    next_hop.insert(key.clone(), origin.clone());
-                }
-            }
-            exported_kind.insert(key, item.kind);
-        }
-    }
-    if next_hop.is_empty() {
-        return;
-    }
-    for outcome in per_file.iter_mut() {
-        for item in &mut outcome.file_exports.exports {
-            let Some(mut origin) = item.origin.take() else {
-                continue;
-            };
-            let mut is_type = item.kind == ExportKind::Type;
-            let mut hops = 0usize;
-            while let Some(next) = next_hop.get(&origin)
-                && hops < next_hop.len()
-            {
-                is_type |= exported_kind.get(&origin) == Some(&ExportKind::Type);
-                origin = next.clone();
-                hops += 1;
-            }
-            is_type |= declared_kind.get(&origin).or_else(|| exported_kind.get(&origin)) == Some(&ExportKind::Type);
-            if is_type {
-                item.kind = ExportKind::Type;
-            }
-            item.origin = Some(origin);
-        }
-    }
 }
 
 /// Parses barrel source text with OXC and classifies its exports and pure-barrel status.

@@ -54,6 +54,7 @@ fn file_exports_strategy() -> impl Strategy<Value = FileExports> {
             let rel = format!("{}.{ext}", segs.join("/"));
             FileExports {
                 abs_path: Utf8PathBuf::from(format!("/proj/src/{rel}")),
+                module: Utf8PathBuf::from(format!("/proj/src/{rel}")),
                 rel_path: RelativePath::new(rel),
                 exports,
                 internal_omitted: 0,

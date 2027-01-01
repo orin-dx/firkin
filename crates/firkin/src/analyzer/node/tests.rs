@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
-use rustc_hash::FxHashMap;
 
 use super::{StarItem, StarNode};
+use crate::analyzer::binding::ResolvedExports;
 
 fn node(name: &str, items: Vec<StarItem>) -> StarNode {
     StarNode {
         path: Utf8PathBuf::from(name),
-        exports: FxHashMap::default(),
+        bindings: ResolvedExports::default(),
         internal_omitted: 0,
         own_barrel_skipped: 0,
         imports: Vec::new(),

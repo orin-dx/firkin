@@ -94,6 +94,8 @@ pub struct FileExports {
     pub rel_path: RelativePath,
     /// Absolute file path on disk.
     pub abs_path: Utf8PathBuf,
+    /// Canonical path an [`ExportOrigin`](crate::types::ExportOrigin) names this file by.
+    pub module: Utf8PathBuf,
     /// Exported symbols sorted deterministically.
     pub exports: Vec<ExportItem>,
     /// Exports this file declares but left out because they are tagged `@internal`.
