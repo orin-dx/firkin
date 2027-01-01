@@ -100,7 +100,8 @@ pub struct FileExports {
     pub exports: Vec<ExportItem>,
     /// Exports this file declares but left out because they are tagged `@internal`.
     pub internal_omitted: usize,
-    /// `export *` declarations of this file that name the entry's own barrel, which are never followed.
+    /// `export *` declarations of this file that name the entry's own barrel, which are never followed, and exports
+    /// that reach back to the own barrel through a peer barrel with no member binding the name another way.
     pub own_barrel_skipped: usize,
 }
 
@@ -115,8 +116,16 @@ pub struct EntryPlan {
     pub content: String,
     /// Number of exported symbols in the generated barrel.
     pub export_count: usize,
+    /// Sorted unique export names the barrel emits, which `verify` compares against the file on disk.
+    pub export_names: Vec<String>,
     /// Counts of exports left out of the barrel keyed by reason.
     pub omitted_exports: BTreeMap<OmitReason, usize>,
+    /// Absolute paths this plan read, sorted: every source file analyzed or reached through an export edge, each peer
+    /// barrel taken from its plan together with that plan's inputs, the directories scanned, the project's
+    /// `firkin.toml`, `package.json`, tsconfig and `extends` chain, and each path a relative re-export named without
+    /// finding a file, with its directory. Editing, adding or removing any other file in a directory not listed here
+    /// leaves the plan unchanged, except a newly nearer tsconfig or a file a bare or `paths` specifier now resolves to.
+    pub inputs: Vec<Utf8PathBuf>,
     /// Relative paths of files included in this entry.
     pub matched_files: Vec<Utf8PathBuf>,
     /// Counts of excluded files keyed by exclusion reason.

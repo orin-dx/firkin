@@ -22,7 +22,7 @@ use super::node::{StarItem, StarNode};
 use super::parse::{OriginRef, StarExport, sorted_bindings};
 use super::resolve::{
     format_rel_path, is_in_node_modules, is_relative_specifier, normalize_resolved, normalize_scanned,
-    resolve_relative_fallback, resolve_star_target,
+    relative_target_path, resolve_planned_barrel, resolve_relative_fallback, resolve_star_target,
 };
 use super::{PerFileOutcome, SharedEnv};
 use crate::file_io::into_utf8_path;
@@ -296,7 +296,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             let published = facts.parse.published(self.env.ctx.strip_internal);
             frame.internal_omitted = published.internal_omitted;
             let (own, named_targets) = self.bind_parsed_exports(&frame, &published.exports);
-            frame.table = ExportTable::new(own);
+            frame.table = ExportTable::new(own, self.env.norm_own_barrel.clone());
             frame.named_targets = named_targets;
         }
         frame
@@ -354,10 +354,29 @@ impl<'w, 'e> StarWalk<'w, 'e> {
         {
             Some(normalize_resolved(&utf8, &self.env.norm_files))
         } else if is_relative_specifier(specifier) {
-            resolve_relative_fallback(&frame.path, specifier)
+            let found =
+                resolve_relative_fallback(&frame.path, specifier).or_else(|| self.planned_peer(&frame.path, specifier));
+            if found.is_none()
+                && let Some(named) = relative_target_path(&frame.path, specifier)
+            {
+                self.env.memo.note_missing(&named);
+            }
+            found
         } else {
-            None
+            self.planned_peer(&frame.path, specifier)
         }
+    }
+
+    /// The own barrel or a peer barrel planned in this run that `specifier` names from `from`, when the file is not on
+    /// disk yet, so a first run treats it as later runs will.
+    fn planned_peer(&self, from: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
+        resolve_planned_barrel(
+            from,
+            specifier,
+            self.env.ctx.resolver,
+            self.env.norm_own_barrel.as_deref(),
+            self.env.ctx.peer_plans,
+        )
     }
 
     /// Takes a finished file off the path and publishes its result when no path-dependent cut shaped it.
@@ -385,12 +404,23 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             ) {
                 StarResolution::Resolved(target) => target,
                 StarResolution::ExternalPackage | StarResolution::UnresolvedBare => {
-                    self.push_unresolved_bare_diag(from, specifier);
-                    return Step::Done;
+                    if let Some(peer) = self.planned_peer(&from.path, specifier) {
+                        peer
+                    } else {
+                        self.push_unresolved_bare_diag(from, specifier);
+                        return Step::Done;
+                    }
                 }
                 StarResolution::MissingTarget { tried } => {
-                    self.push_missing_target_diag(from, specifier, tried.as_deref());
-                    return Step::Done;
+                    if let Some(peer) = self.planned_peer(&from.path, specifier) {
+                        peer
+                    } else {
+                        if let Some(tried) = &tried {
+                            self.env.memo.note_missing(tried);
+                        }
+                        self.push_missing_target_diag(from, specifier, tried.as_deref());
+                        return Step::Done;
+                    }
                 }
             };
 
@@ -398,6 +428,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             // a zombie-export feedback loop. A peer entry's barrel is an ordinary module and is followed.
             if self.env.norm_own_barrel.as_deref() == Some(target.as_path()) {
                 from.own_barrel_skipped += 1;
+                from.table.note_cut_star();
                 return Step::Done;
             }
 
@@ -405,6 +436,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 let mut chain = self.path[start..].to_vec();
                 chain.push(target);
                 from.items.push(StarItem::Cycle(chain));
+                from.table.note_cut_star();
                 from.low = from.low.min(start);
                 from.cyclic = true;
                 return Step::Done;

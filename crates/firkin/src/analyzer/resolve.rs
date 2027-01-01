@@ -36,9 +36,7 @@ pub(super) fn resolve_star_target(
         if let Some(found) = resolve_relative_fallback(from_file, specifier) {
             return StarResolution::Resolved(found);
         }
-        let cleaned_spec = strip_query_fragment(specifier);
-        let tried = from_file.parent().map(|dir| normalize_path(&dir.join(cleaned_spec)));
-        return StarResolution::MissingTarget { tried };
+        return StarResolution::MissingTarget { tried: relative_target_path(from_file, specifier) };
     }
 
     StarResolution::UnresolvedBare
@@ -122,6 +120,41 @@ fn names_own_package(resolver: &Resolver, from_file: &Utf8Path, specifier: &str)
         .is_some_and(|name| specifier.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
+/// The path a relative `specifier` names from `from_file`, before any extension or `index` probing.
+pub(super) fn relative_target_path(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
+    let cleaned_spec = strip_query_fragment(specifier);
+    from_file.parent().map(|dir| normalize_path(&dir.join(cleaned_spec)))
+}
+
+/// Resolves `specifier` to the entry's own barrel or a peer barrel planned in this run, either of which may not exist
+/// on disk yet: a relative specifier by the paths it could name, and any other by the tsconfig `paths` or `baseUrl`
+/// substitutions `resolver` applies.
+pub(super) fn resolve_planned_barrel(
+    from_file: &Utf8Path,
+    specifier: &str,
+    resolver: Option<&Resolver>,
+    own_barrel: Option<&Utf8Path>,
+    peer_plans: &[(Utf8PathBuf, String)],
+) -> Option<Utf8PathBuf> {
+    if peer_plans.is_empty() && own_barrel.is_none() {
+        return None;
+    }
+    let candidates = if is_relative_specifier(specifier) {
+        relative_candidate_paths(from_file, specifier)
+    } else {
+        let tsconfig = resolver.and_then(|resolver| resolver.find_tsconfig(from_file.as_std_path()).ok().flatten())?;
+        tsconfig
+            .resolve_path_alias_or_base_url(specifier)
+            .into_iter()
+            .filter_map(|path| Utf8PathBuf::from_path_buf(path).ok())
+            .flat_map(|base| candidate_paths(&normalize_lexical(&base)))
+            .collect()
+    };
+    candidates.iter().map(|candidate| normalize_path(candidate)).find(|candidate| {
+        own_barrel == Some(candidate.as_path()) || peer_plans.iter().any(|(peer, _)| peer == candidate)
+    })
+}
+
 pub(super) fn resolve_relative_fallback(from_file: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
     for candidate in relative_candidate_paths(from_file, specifier) {
         if candidate.is_file() {
@@ -136,7 +169,13 @@ fn relative_candidate_paths(from_file: &Utf8Path, specifier: &str) -> Vec<Utf8Pa
         return Vec::new();
     };
     let cleaned = strip_query_fragment(specifier);
-    let base = normalize_lexical(&parent.join(cleaned));
+    candidate_paths(&normalize_lexical(&parent.join(cleaned)))
+}
+
+/// The files a module path without its resolution may name: TypeScript sources for a `.js`-style extension, the path
+/// with each source extension, and its `index` files.
+fn candidate_paths(base: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let base = base.to_path_buf();
     let base_str = base.as_str();
 
     let mut candidates = Vec::new();

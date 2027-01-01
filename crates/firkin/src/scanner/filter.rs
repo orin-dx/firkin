@@ -17,6 +17,8 @@ pub(super) struct FilterState {
     pub(super) excluded_counts: BTreeMap<ExcludeReason, usize>,
     pub(super) diagnostics: Vec<Diagnostic>,
     pub(super) boundary_files: Vec<Utf8PathBuf>,
+    /// Pruned directories whose contents decided the pruning: nested projects and directory-module boundaries.
+    pub(super) probed_dirs: Vec<Utf8PathBuf>,
 }
 
 pub(super) struct DirFilterConfig {
@@ -158,6 +160,7 @@ pub(super) fn filter_dir_entry(config: &DirFilterConfig, dir_entry: &DirEntry) -
             if reason == ExcludeReason::NestedProject {
                 let mut guard = config.state.lock().unwrap_or_else(PoisonError::into_inner);
                 *guard.excluded_counts.entry(reason).or_insert(0) += 1;
+                guard.probed_dirs.push(utf8_path.to_owned());
                 guard.diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Info,
                     "scan.nested-project",
@@ -173,6 +176,7 @@ pub(super) fn filter_dir_entry(config: &DirFilterConfig, dir_entry: &DirEntry) -
             let mut guard = config.state.lock().unwrap_or_else(PoisonError::into_inner);
             *guard.excluded_counts.entry(ExcludeReason::DepthBoundary).or_insert(0) += 1;
             guard.boundary_files.push(index_file);
+            guard.probed_dirs.push(utf8_path.to_owned());
             false
         }
     }

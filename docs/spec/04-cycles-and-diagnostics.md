@@ -88,13 +88,14 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |
 | `parse.syntax-error` | `error` | OXC parser reported syntax errors in a source file |
+| `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels never settle: a replanning pass brings back an earlier state, or 64 passes go by; `entries` lists them, and their barrels are from the last pass |
 | `scan.empty-tsconfig-match` | `warn` | `tsconfig.json` `include`/`files` matched zero files in the entry's source directory |
 | `scan.invalid-pattern` | `warn` | User-supplied exclude glob failed to compile |
 | `scan.missing-source-dir` | `warn` | Entry's source directory does not exist on disk |
 | `scan.nested-project` | `info` | Scanner skipped a nested project directory containing its own `package.json` and `tsconfig.json` |
 | `scan.non-utf8-path` | `warn` | Scanner skipped a filesystem path that is not valid UTF-8 |
 | `scan.walk-error` | `warn` | Filesystem walk error encountered while scanning; scanning continues |
-| `star.missing-target` | `warn` | Relative or alias `export *` target does not exist on disk |
+| `star.missing-target` | `warn` | Relative or alias `export *` target does not exist on disk and is not a peer barrel planned in the same run |
 | `star.unresolved` | `warn` | Bare or external `export *` specifier cannot be enumerated |
 | `tsconfig.allow-js` | `info` | `tsconfig.json` enables `allowJs`, while `.js`/`.jsx` files are not scanned |
 | `tsconfig.content-mappers` | `info` | `tsconfig.json` defines `contentMappers`, while mapped non-TypeScript assets are not scanned |

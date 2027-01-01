@@ -1,15 +1,13 @@
 //! Project and workspace planning: settings, entries and scanned file decisions per project.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::Ordering;
+use std::collections::BTreeSet;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use rayon::prelude::*;
 
 use super::Session;
+use super::entry::ProjectScope;
 use super::threads::on_planning_threads;
-use super::tsconfig_cache::CachedTsconfig;
-use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
     DefaultsToml, FirkinToml, ProjectOverrides, ScopedOverrides, SkipScope, check_workspace_skip, configured_tsconfig,
     join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
@@ -17,12 +15,8 @@ use crate::config::{
 };
 use crate::error::Result;
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
-use crate::generator::{GenerateOptions, generate_barrel};
-use crate::scanner::{ScanRequest, exclude_reason, scan_entry};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
-use crate::types::{
-    Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectPlan, ProjectSettings, ResolvedEntry, ValueSource,
-};
+use crate::types::{Diagnostic, DiagnosticLevel, ProjectPlan, ResolvedEntry, ValueSource};
 use crate::workspace::check_output_collisions;
 
 /// Outcome of isolated parallel workspace planning.
@@ -34,25 +28,6 @@ pub struct WorkspacePlanResult {
     pub diagnostics: Vec<Diagnostic>,
     /// Whether any failed project hit a configuration or usage error (exit code 2).
     pub has_config_error: bool,
-}
-
-/// Warns when tsconfig selection rejected every candidate file in an entry, so an empty barrel is not silent.
-fn empty_tsconfig_match_diagnostic(
-    tsconfig: Option<&crate::tsconfig::LoadedTsconfig>,
-    files: &[(crate::types::RelativePath, Utf8PathBuf)],
-    excluded_counts: &BTreeMap<ExcludeReason, usize>,
-    source_dir: &Utf8Path,
-) -> Option<Diagnostic> {
-    let ts = tsconfig?;
-    if !files.is_empty() || excluded_counts.get(&ExcludeReason::Tsconfig).copied().unwrap_or(0) == 0 {
-        return None;
-    }
-    Some(Diagnostic::new(
-        DiagnosticLevel::Warn,
-        "scan.empty-tsconfig-match",
-        format!("tsconfig.json excluded all candidate files in `{source_dir}`; check {}", ts.selection_fields()),
-        Some(source_dir.to_owned()),
-    ))
 }
 
 /// Warns for each `omit` name no barrel of this project exports. Workspace `[defaults]` names are shared by every
@@ -288,109 +263,36 @@ impl Session {
         let barrel_targets: Vec<Utf8PathBuf> =
             settings.entries.value.iter().map(|e| canonicalize_best_effort(&e.output_path)).collect();
 
-        let mut entry_plans = Vec::new();
+        let mut config_inputs = vec![config_path.clone(), project_root.join("package.json")];
+        config_inputs.extend(settings.tsconfig_path.value.iter().cloned());
+        config_inputs.extend(settings.tsconfig_extends.iter().cloned());
+        config_inputs.extend(workspace_defaults.map(|(path, _)| path.to_owned()));
+        let scope = ProjectScope {
+            project_root: &project_root,
+            settings: &settings,
+            loaded_tsconfig: loaded_tsconfig.as_ref(),
+            barrel_targets: &barrel_targets,
+            config_inputs: &config_inputs,
+        };
+        let live: Vec<&ResolvedEntry> = settings.entries.value.iter().filter(|e| !e.skipped).collect();
+        let (planned, unsettled) = self.plan_entries(&live, &scope)?;
+
+        let mut entry_plans = Vec::with_capacity(planned.len());
         let mut matched_omit: BTreeSet<String> = BTreeSet::new();
-        for entry in settings.entries.value.iter().filter(|e| !e.skipped) {
-            let (plan, matched) =
-                self.plan_entry(entry, &project_root, &settings, loaded_tsconfig.as_ref(), &barrel_targets)?;
-            entry_plans.push(plan);
-            matched_omit.extend(matched);
+        for entry in planned {
+            entry_plans.push(entry.plan);
+            matched_omit.extend(entry.matched_omit);
         }
-
         entry_plans.sort_by(|a, b| a.name.cmp(&b.name));
+        project_diagnostics.extend(unsettled);
 
-        let unmatched = unmatched_omit_diagnostics(&settings, &matched_omit);
-        if !unmatched.is_empty() {
-            project_diagnostics.extend(unmatched);
-            Diagnostic::sort_deterministic(&mut project_diagnostics);
-            project_diagnostics.dedup();
-        }
+        project_diagnostics.extend(unmatched_omit_diagnostics(&settings, &matched_omit));
+        Diagnostic::sort_deterministic(&mut project_diagnostics);
+        project_diagnostics.dedup();
 
         let plan = ProjectPlan { project_root, settings, entries: entry_plans, diagnostics: project_diagnostics };
         check_output_collisions(std::slice::from_ref(&plan))?;
         Ok(plan)
-    }
-
-    /// Scans, analyzes and generates one entry of a project, returning the `omit` names its barrel matched.
-    fn plan_entry(
-        &self,
-        entry: &ResolvedEntry,
-        project_root: &Utf8Path,
-        settings: &ProjectSettings,
-        loaded_tsconfig: Option<&CachedTsconfig>,
-        barrel_targets: &[Utf8PathBuf],
-    ) -> Result<(EntryPlan, BTreeSet<String>)> {
-        let resolver_ref = loaded_tsconfig.map(|t| t.1.as_ref());
-        let tsconfig_ref = loaded_tsconfig.map(|t| &t.0);
-        let tsconfig_filter = tsconfig_ref.map(|ts| move |p: &Utf8Path| ts.includes_file(p));
-        let scan_req = ScanRequest {
-            project_root,
-            entry,
-            user_exclude_globs: &settings.exclude.value,
-            exclude_reason: exclude_reason(&settings.exclude.source),
-            tsconfig_filter: tsconfig_filter.as_ref().map(|f| f as &(dyn Fn(&Utf8Path) -> bool + Sync)),
-        };
-        let scan = scan_entry(&scan_req)?;
-        self.files_scanned.fetch_add(scan.files.len(), Ordering::Relaxed);
-
-        let own_barrel = canonicalize_best_effort(&entry.output_path);
-        let analyze_ctx = AnalyzeContext {
-            cache: &self.cache,
-            resolver: resolver_ref,
-            tsconfig_key: loaded_tsconfig.as_ref().map(|t| t.0.path.as_path()),
-            strip_internal: settings.strip_internal.value,
-            cycle_policy: settings.cycles.value,
-            own_barrel: Some(own_barrel.as_path()),
-            barrel_targets,
-            project_root,
-        };
-        let analyzed = analyze_files(&scan.files, &analyze_ctx);
-
-        let gen_opts = GenerateOptions {
-            type_format: settings.type_format.value,
-            extension: settings.specifier_extension.value,
-            header: settings.header.value,
-            omit: &settings.omit.value,
-        };
-        let generated = generate_barrel(&analyzed.files, &gen_opts);
-
-        let mut diagnostics = scan.diagnostics;
-        diagnostics.extend(empty_tsconfig_match_diagnostic(
-            tsconfig_ref,
-            &scan.files,
-            &scan.excluded_counts,
-            &entry.source_dir,
-        ));
-        diagnostics.extend(analyzed.diagnostics);
-        diagnostics.extend(generated.diagnostics);
-        for diag in &mut diagnostics {
-            if let Some(file) = &mut diag.file
-                && file.is_relative()
-            {
-                *file = project_root.join(file.as_path());
-            }
-        }
-        Diagnostic::sort_deterministic(&mut diagnostics);
-        diagnostics.dedup();
-
-        let matched_files = scan
-            .files
-            .iter()
-            .map(|(_, abs)| abs.strip_prefix(project_root).map_or_else(|_| abs.clone(), Utf8Path::to_path_buf))
-            .collect();
-
-        let plan = EntryPlan {
-            name: entry.name.clone(),
-            output_path: entry.output_path.clone(),
-            content: generated.content,
-            export_count: generated.export_count,
-            omitted_exports: generated.omitted,
-            matched_files,
-            excluded_counts: scan.excluded_counts,
-            file_decisions: scan.file_decisions,
-            diagnostics,
-        };
-        Ok((plan, generated.matched_omit))
     }
 
     /// Plans multiple workspace projects in parallel and validates there are no output collisions. After a successful

@@ -83,6 +83,9 @@ pub struct ScanResult {
     pub file_decisions: Vec<FileDecision>,
     /// Deterministically sorted diagnostics emitted during scanning.
     pub diagnostics: Vec<Diagnostic>,
+    /// Directories whose listings the walk read, including pruned nested projects and directory modules whose
+    /// contents decided the pruning; the source directory first, then sorted.
+    pub directories: Vec<Utf8PathBuf>,
 }
 
 /// Computes path-rooted peer boundaries across all resolved entries in a project.
@@ -251,6 +254,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
             Some(req.entry.source_dir.clone()),
         ));
         Diagnostic::sort_deterministic(&mut result.diagnostics);
+        result.directories.push(req.entry.source_dir.clone());
         return Ok(result);
     }
 
@@ -304,6 +308,13 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
             continue;
         }
 
+        if dir_entry.file_type().is_some_and(|ft| ft.is_dir()) {
+            if let Some(dir) = Utf8Path::from_path(dir_entry.path()) {
+                result.directories.push(dir.to_owned());
+            }
+            continue;
+        }
+
         if !dir_entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
         }
@@ -318,6 +329,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
 
     let (dir_counts, dir_diagnostics, boundary_files) = {
         let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+        result.directories.append(&mut guard.probed_dirs);
         (
             std::mem::take(&mut guard.excluded_counts),
             std::mem::take(&mut guard.diagnostics),
@@ -334,6 +346,8 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
         evaluate_file(&eval_ctx, boundary_file, &mut result);
     }
 
+    result.directories.sort();
+    result.directories.insert(0, req.entry.source_dir.clone());
     result.files.sort_by(|a, b| a.0.cmp(&b.0));
     result.file_decisions.sort_by(|a, b| {
         a.path.cmp(&b.path).then_with(|| a.entry.cmp(&b.entry)).then_with(|| a.excluded_by.cmp(&b.excluded_by))
