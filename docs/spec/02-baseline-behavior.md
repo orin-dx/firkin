@@ -59,7 +59,7 @@ Source of truth is OXC's module record: local exports, indirect exports (`export
 | `export * from "./x"` | Follow transitively when the specifier resolves to a file. Names merge as above |
 | `export type * from "./x"` | Same, and every resulting kind is forced to `type` |
 | `export * as ns from "./x"` | One `value` export named `ns`. Assumed from the module-record model; spike 0.2 confirms how OXC reports it |
-| Star re-export chain or cycle | Walked iteratively with an explicit stack and one memo per analyze pass (one entry barrel), so each file's star exports are computed once per entry and chain depth is limited only by memory, never by the thread stack. A file met again on the current path is a cycle: diagnostic with the cycle path ([04](04-cycles-and-diagnostics.md)) |
+| Re-export chain or cycle | Export edges (`export *` targets and the files named re-exports name) are walked iteratively with an explicit stack and one memo per analyze pass (one entry barrel), so each file's exports are computed once per entry and chain depth is limited only by memory, never by the thread stack. A named re-export's target is followed by the rule `export *` uses: a relative specifier, or a project file outside `node_modules`. A file met again on the current path is a cycle and is cut there; only an `export *` cycle is a diagnostic with the cycle path ([04](04-cycles-and-diagnostics.md)), since files may legally re-export each other's names |
 | Missing target file | Empty export list for that target, plus a diagnostic. **Changed.** The predecessor returned empty without saying why |
 | Bare specifier star re-export (`export * from "pkg"`) | Names cannot be enumerated without a resolver. **Changed.** Warn diagnostic naming the specifier ([04](04-cycles-and-diagnostics.md#silent-drops-to-fix)) |
 
@@ -91,11 +91,11 @@ A process-lifetime cache (part of the unified `Session`) avoids re-parsing acros
 Each entry's export list is a projection of the facts of the files it scans:
 
 1. Resolve each scanned file's exports to bindings: a local export is bound to its own declaration; a named re-export to the binding it names in the target; a star re-export to every binding the target exports except `default`, with a local export shadowing a star export of the same name (ECMA-262).
-2. A name exported by star from two files with different bindings is ambiguous and is not exported through that star, as in ECMA-262; a `export.duplicate` diagnostic names both files.
+2. A name exported by star from two files with different bindings is ambiguous and is not exported through that star, as in ECMA-262; an `export.duplicate` diagnostic on the file whose stars conflict names both declaring files (`first`, `second`). A file that reaches the name through `export *` leaves it out too, without a second diagnostic. A named re-export whose target cannot be walked, or does not export the name, keeps the target as its origin.
 3. Apply the entry's policy, in this order, counting what each step removes: the entry's own barrel (an `export *` of it is never followed and counts as `own barrel`), `@internal` when stripping is enabled, `omit`, and the convention excludes (counted with the scanner's excluded files).
 4. A re-export of a peer entry's barrel takes that barrel's exports from the peer's plan in the same run, not from the file on disk, so mutually re-exporting barrels converge in one run. Entries are planned in dependency order; a cycle between barrels is `cycle.export-star`.
 
-A binding is identified by the file that declares it and its local name. Two files that export the same binding are not duplicates: the barrel re-exports it once, from the file that declares it when that file is scanned, otherwise from the first file in sorted order. The binding's kind (`type` or `value`) comes from its declaration, so an unannotated `export { T } from "./a"` of a type alias never turns `T` into a value.
+A binding is identified by the file that declares it and its local name. Two files that export the same binding are not duplicates: the barrel re-exports it once, from the file that declares it under that name when that file is scanned, otherwise from the first file in sorted order that exports it as a value, otherwise from the first. The binding's kind (`type` or `value`) comes from its declaration, and any `export type` or `import type` on the way makes it a type, so an unannotated `export { T } from "./a"` of a type alias never turns `T` into a value. An export whose origin is unknown is its own binding.
 
 The plan records every file, directory and config it read (its inputs). Watch mode, the NAPI addon and the plugins use those inputs to decide whether a change is relevant; none of them keeps its own relevance rule.
 
@@ -107,7 +107,7 @@ Input is the per-entry export list from [Facts and policy](#facts-and-policy) pl
 2. For each file with exports, compute the specifier from the relative path: strip `.ts`, `.tsx`, `.mts`, or `.cts` (or rewrite to `.js`/`.mjs`/`.cjs` under `nodenext`), then strip a trailing `/index` when extensionless (unless the whole path is just `index`). The strip applies in every depth mode.
 3. Leave out every `default` export and every name in `omit`, counting each per reason (`export default`, `omit`, `@internal`, and `own barrel` for an `export *` of the entry's own barrel). A name in the project's own `omit` that no file exports is a `config.unmatched-omit` warning.
 4. Dedupe by binding: a binding exported by several files is emitted once ([Facts and policy](#facts-and-policy)).
-5. Two different bindings with the same name are a duplicate. The first file in sorted order wins, and a warn diagnostic names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
+5. Two different bindings with the same name are a duplicate. The first binding in sorted order wins, unless it is only a type and a later one is a value; every file exporting a losing binding gets a warn diagnostic that names both files (`Duplicate export "X" from "<losing>", already exported from "<winning>"`). Path-shape heuristics are not used: same binding is never a duplicate, different bindings always are.
 6. Emit per type format:
    - `declaration` (default): `export { v1, v2 } from "<path>";` then, when there are types, `export type { t1, t2 } from "<path>";`.
    - `modifier`: one line, `export { v1, type t1 } from "<path>";`.
@@ -170,9 +170,9 @@ Golden outputs the parity milestone must reproduce byte for byte. Layout: `fixtu
 | `type-only-package` | A pure type file plus an enum file | `export { Status } from "./enums";` / `export type { Baz, Foo } from "./interfaces";` |
 | `mixed-exports` | One file with a value component, an interface and an enum | `export { Comp, Size } from "./component";` / `export type { CompProps } from "./component";`. Modifier format: `export { Comp, type CompProps, Size } from "./component";` |
 | `destructured-exports` | Destructuring and multiple declarators | Every bound name listed |
-| `re-exports` | `export { Base as Alias } from "./base"` plus `export type { BaseProps }` in a facade | Names from `base` and the alias from `facade`, first-file-wins dedupe |
+| `re-exports` | `export { Base as Alias } from "./base"` plus `export type { BaseProps }` in a facade | Names from `base` and the alias from `facade`: `BaseProps` is one binding, emitted from its declaring file |
 | `minimal-tsconfig` | Near-empty tsconfig | Defaults applied |
-| `star-reexport` | Facade with `export * from "./helpers"` and its own export | Facade owns the helper names (it sorts before `helpers`), so `helpers` is dropped by dedupe |
+| `star-reexport` | Facade with `export * from "./helpers"` and its own export | The facade's own export from `facade`; the helper names from `helpers`, their declaring file, with no duplicate warning |
 | `function-overloads` | Three overload signatures plus implementation | One value export |
 | `directory-modules` | Boundary detection at nested `index.tsx` files, plus directories without an index | One line per boundary or loose file, for example `export { PaymentIcon, PaypalIcon } from "./icons/functional/payments";` |
 | `multi-entry-package` | Two entries plus a skip list, `stripInternal` on | Main barrel no longer re-exports the nested entry's files; `InternalCtx` is dropped |
