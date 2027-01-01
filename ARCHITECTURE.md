@@ -17,7 +17,7 @@ Core Rust engine (`crates/firkin`), NAPI-RS bindings (`crates/firkin-napi`), and
 7. **Core types are not wire types.** Result types in the core do not derive `Serialize`. The output layer maps them to camelCase wire types, and the CLI's JSON, the plugins' logs and the Node addon all render from those.
 8. **Agent output goes through michi.** Sections, `AgentResponse`, TOON lists, structured errors and hints come from `michi-core`. They are never hand-rolled.
 9. **User-facing errors are diagnosable.** They derive `miette::Diagnostic` with a code and a fix. Library errors are one `thiserror` enum, `FirkinError`, composed with `#[from]` and `#[source]`, and file I/O failures are a structured `FileIoError`.
-10. **The NAPI edge is contained.** Every entry point runs inside the panic-containment helper (`#[napi(catch_unwind)]`), converts options once through a single `TryFrom`, and returns either a value or a real `Error`. Every option the binding accepts is read, and tests show each one changes output.
+10. **The NAPI edge is contained.** Every entry point runs inside the panic-containment helper (`contain_panic`, which also wraps the async task's work on the libuv pool), converts options once through a single `TryFrom`, and returns either a value or a real `Error`. Every option the binding accepts is read, and tests show each one changes output.
 11. **macOS and Linux only.** Four targets: `aarch64` and `x86_64` for both.
 
 Licensing: firkin is MIT. `michi-core`, which the output layer uses, is FSL-1.1-MIT.
@@ -170,22 +170,26 @@ flowchart TD
 | --- | --- |
 | `crates/firkin` | The library: `scanner`, `analyzer`, `generator`, `file_io`, `verify`, `config`, `tsconfig`, `types`, `error`, `session`, `watch`, `workspace`, `report`, and `output`. With feature `cli`, the `firkin` and `frk` binaries |
 | `crates/firkin-napi` | The only crate allowed `unsafe` (macro-generated FFI glue). Separate from the library so the library never depends on napi, and free of CLI deps (`clap`, terminal formatting) |
-| `packages/firkin` | `@orin-dx/firkin`: types, `defineConfig`, `./vite-plugin`, `./rolldown-plugin`, shared `territory.ts`/`controller.ts`, and `firkin` / `frk` bin launcher (`FIRKIN_BIN` override supported) |
+| `packages/firkin` | `@orin-dx/firkin`: types, `defineConfig`, `./vite-plugin`, `./rolldown-plugin`, shared `controller.ts` (coalesced runs) and `relevance.ts` (input matching), and `firkin` / `frk` bin launcher (`FIRKIN_BIN` override supported) |
 | `packages/firkin/npm/*` | Platform package manifests (`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) holding the `.node` addon and native `firkin` binary as optional dependencies |
 
 It is one library crate with a `cli` feature, not a core crate plus an agent crate, following monokl. The line between core (plumbing, no serde on result types) and the agent layer (michi, budgets, wire types) is enforced by a test, not by a crate split.
 
 ## Node surface
 
-The addon exports `generate`, `verify`, `explain`, and `clearCache`. Each call is stateless from the caller's view, backed by the process-lifetime `Session` so repeated calls from a dev server stay cheap. The `firkin` / `frk` bin launcher in `@orin-dx/firkin` launches the native `firkin` binary shipped in `@orin-dx/firkin-<platform>` alongside the `.node` addon (or `FIRKIN_BIN` when set), eliminating Node startup overhead and keeping `crates/firkin-napi` free of CLI dependencies.
+The addon exports `generate`, `generateAsync`, `verify`, `explain`, and `clearCache`. Each call is stateless from the caller's view, backed by the process-lifetime `Session` so repeated calls from a dev server stay cheap. Each resolves its target with `resolve_execution_target`, the CLI's function, as the CLI does without `--workspace` or `--root`: a workspace root with no `src/` and no `[entries]` runs every member, anything else is one project. A bundler fallback entry (`defaultEntries`) counts as an explicit entry, so a Vite library at a workspace root stays one project. `explain` at a workspace root is a usage error naming the fix. A member whose generate fails rejects the call. `generateAsync` runs on the libuv thread pool and returns a `Promise` of the same result. Every entry point runs inside `contain_panic`, because `#[napi(catch_unwind)]` does not cover the pool thread, where an unwinding panic would abort the host. A generate result carries `root` (the directory entry paths are relative to) and `inputs`: the sorted union of every entry plan's `inputs`. The `firkin` / `frk` bin launcher in `@orin-dx/firkin` launches the native `firkin` binary shipped in `@orin-dx/firkin-<platform>` alongside the `.node` addon (or `FIRKIN_BIN` when set), eliminating Node startup overhead and keeping `crates/firkin-napi` free of CLI dependencies.
 
 Options cross the boundary as a flat object of primitives, strings, string lists and maps of those, converted once through `TryFrom<&NapiOptions>`. An unrecognized enum string is an error naming the value.
 
 The loader resolves the platform package with `createRequire`, checks the exported functions exist, and throws an error naming the missing package and the fix. A conformance test calls the same lookup function production uses.
 
-**Vite plugin** (`firkin`, `enforce: "pre"`). `config` and `configResolved` normalize `build.lib.entry` (string, array or record) into low-precedence fallback entries and compute their territories. `buildStart` generates, invalidates changed barrels in the module graph, and fails the build on error-level diagnostics. `configureServer` subscribes to `add` and `unlink` watcher events alongside `handleHotUpdate`, ignoring changes outside entry territories and config files.
+Both plugins call `generateAsync` and decide relevance from the last result's `inputs`, as `watch` does for content edits. Before the first result every event is relevant. A content change is relevant only when the path is an input. A create or remove is relevant when it is a TypeScript source under an input directory, or a config file (`tsconfig*.json`, `firkin.toml`, `package.json`) in a directory at or above an input, since either may become an input. A create under a directory the scanner never enters (`node_modules`, `dist` and the like) is not. Barrels the last run wrote are ignored unless removed. At a workspace root the result also lists `unplannedRoots`, `memberParentDirs` and `workspaceMarkers`: a source or config event under a member that failed to plan is relevant, so fixing its config retries it; so is any event on a marker file, and a config file created or removed in a package directory under a member directory. Events are matched as spelled and canonicalized. No JavaScript code reads tsconfig or resolves a target.
 
-**Rolldown plugin** (`firkin`). `buildStart` (order `pre`) normalizes `input` and returns early if nothing relevant changed. `watchChange` sets a pending flag only for ids under a territory or relevant config file. The flag starts true, so the first build always runs. If generate throws, the flag is restored so the next build retries.
+Runs are coalesced: at most one `generateAsync` is in flight, and any request during it marks one follow-up run, so a burst of events costs at most two generates. In build mode a thrown error or an error diagnostic rejects; in serve mode it is logged.
+
+**Vite plugin** (`firkin`, `enforce: "pre"`). `config` and `configResolved` normalize `build.lib.entry` (string, array or record) into low-precedence fallback entries. `buildStart` generates and fails the build on error-level diagnostics. Each run invalidates its changed barrels in the module graph, under the result's `root` and under the root as Vite spells it. `configureServer` subscribes to `add` and `unlink` watcher events; `handleHotUpdate` handles content changes and waits for the run.
+
+**Rolldown plugin** (`firkin`). `buildStart` (order `pre`) normalizes `input` and returns early if nothing relevant changed. `watchChange` sets a pending flag when the id is relevant, reading `create`, `update` and `delete` from its second argument (an absent event is judged as a create). The flag starts true, so the first build always runs. If generate rejects, the flag is restored so the next build retries.
 
 ## Monorepo
 
@@ -240,7 +244,7 @@ Details: [`docs/spec/09-testing.md`](docs/spec/09-testing.md).
 | --- | --- |
 | `oxc_resolver` `TsConfig` loading, `extends` chain, and `${configDir}` | Shipped ([03](docs/spec/03-tsconfig.md#using-oxc_resolver)) |
 | OXC module-record export classification and `@internal` stripping | Shipped ([02](docs/spec/02-baseline-behavior.md#analyzer)) |
-| NAPI panic containment (`#[napi(catch_unwind)]`) and `michi-core` structured output | Shipped ([08](docs/spec/08-napi-and-plugins.md#napi-boundary-rules)) |
+| NAPI panic containment (`contain_panic`, including `generateAsync` on the libuv pool) and `michi-core` structured output | Shipped ([08](docs/spec/08-napi-and-plugins.md#napi-boundary-rules)) |
 | `globset`-based TypeScript `include`/`exclude` matching verified against `tsc` | Shipped ([03](docs/spec/03-tsconfig.md#file-set)) |
 | Specifier extension auto-detection verified against TS 7.1.2 `tsc --noEmit` | Shipped ([03](docs/spec/03-tsconfig.md#specifier-extensions)) |
 | `package.json` `exports` reverse mapping (default when `exports` exists) | Shipped ([05](docs/spec/05-monorepo.md#entries-from-packagejson)) |

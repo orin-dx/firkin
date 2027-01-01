@@ -184,7 +184,7 @@ export default defineConfig({
 });
 ```
 
-Plugins inherit entry points from `build.lib.entry` (via `config` and `configResolved` in Vite) or `input` (in Rolldown) when `entries` is not configured in options or `firkin.toml`. During Vite dev, the plugin regenerates on edits, file additions (`add`), and removals (`unlink`) inside entry territories or config files (`tsconfig*.json`, `firkin.toml`, `package.json`), ignores self-edits to generated barrels, and fails the build when error-level diagnostics fire.
+Plugins inherit entry points from `build.lib.entry` (via `config` and `configResolved` in Vite) or `input` (in Rolldown) when `entries` is not configured in options or `firkin.toml`. Plugins generate off the main thread (`generateAsync`) and rebuild only when a change can matter: an edit to a file the last run read (a source, an `export *` target anywhere, a config file), or a new or removed source under a scanned directory. Editing a test file or a README is quiet. A burst of events runs at most two generates. Self-edits to generated barrels are ignored, and the build fails when error-level diagnostics fire. At a workspace root with no `src/`, the plugins run every member, as the CLI does.
 
 ### Plugin options (`FirkinOptions`)
 

@@ -10,6 +10,7 @@ export {
   type RolldownInputOptions,
   type RolldownPlugin,
   type RolldownPluginRuntimeHooks,
+  type RolldownWatchChange,
 } from "./rolldown-plugin.ts";
 export {
   defineConfig,

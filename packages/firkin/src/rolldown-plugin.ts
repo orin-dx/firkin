@@ -2,7 +2,8 @@ import {
   createBundlerController,
   type BundlerRuntimeHooks,
 } from "./controller.ts";
-import type { BundlerEntryInput } from "./territory.ts";
+import type { BundlerEntryInput } from "./paths.ts";
+import type { ChangeKind } from "./relevance.ts";
 import type { FirkinOptions } from "./types.ts";
 
 export type RolldownInput = BundlerEntryInput;
@@ -13,16 +14,34 @@ export interface RolldownInputOptions {
 
 export interface RolldownBuildStartHook {
   order: "pre";
-  handler(inputOptions?: RolldownInputOptions): void;
+  handler(inputOptions?: RolldownInputOptions): Promise<void>;
+}
+
+/** The second argument Rolldown passes to `watchChange`. */
+export interface RolldownWatchChange {
+  event: "create" | "update" | "delete";
 }
 
 export interface RolldownPlugin {
   name: string;
   buildStart: RolldownBuildStartHook;
-  watchChange(id: string): void;
+  watchChange(id: string, change?: RolldownWatchChange): void;
 }
 
 export type RolldownPluginRuntimeHooks = BundlerRuntimeHooks;
+
+function changeKind(change: RolldownWatchChange | undefined): ChangeKind {
+  switch (change?.event) {
+    case "update":
+      return "change";
+    case "delete":
+      return "unlink";
+    // With no event given, judge it as a create, the kind the most changes are relevant to.
+    case "create":
+    case undefined:
+      return "add";
+  }
+}
 
 export function firkinRolldownPlugin(
   options: FirkinOptions = {},
@@ -36,27 +55,23 @@ export function firkinRolldownPlugin(
 
     buildStart: {
       order: "pre",
-      handler(inputOptions?: RolldownInputOptions): void {
+      async handler(inputOptions?: RolldownInputOptions): Promise<void> {
         controller.setFallbackEntries(inputOptions?.input);
-
         if (!pending) {
           return;
         }
-
-        const snapshot = pending;
         pending = false;
-
         try {
-          controller.runGenerate("build");
+          await controller.schedule("build");
         } catch (error) {
-          pending = snapshot;
+          pending = true;
           throw error;
         }
       },
     },
 
-    watchChange(id: string): void {
-      if (controller.isRelevantChange(id)) {
+    watchChange(id: string, change?: RolldownWatchChange): void {
+      if (controller.isRelevantChange(id, changeKind(change))) {
         pending = true;
       }
     },
