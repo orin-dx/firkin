@@ -169,7 +169,7 @@ pub(super) fn explain_file_level_exclusion(
         return FileDecision { path: rel, entry: None, excluded_by: Some(reason), detail: Some(pattern.to_owned()) };
     }
 
-    if let Some(ts_path) = &plan.settings.tsconfig_path
+    if let Some(ts_path) = &plan.settings.tsconfig_path.value
         && let Ok((loaded, _)) = load_tsconfig(ts_path)
         && !loaded.includes_file(abs)
     {

@@ -115,7 +115,8 @@ pub struct PipelineArgs {
     #[arg(long = "entry")]
     pub entries: Vec<String>,
 
-    /// Skip generating an entry by name while keeping its directory excluded from other barrels.
+    /// Skip generating an entry by name while keeping its directory excluded from other barrels (repeatable;
+    /// replaces `skip` in firkin.toml).
     #[arg(long = "skip")]
     pub skip: Vec<String>,
 

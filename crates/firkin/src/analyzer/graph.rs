@@ -16,11 +16,11 @@ use super::memo::FileFacts;
 use super::node::{StarItem, StarNode};
 use super::parse::{Binding, BindingMap, OriginRef, RecordedImport, StarExport, sorted_bindings};
 use super::resolve::{
-    format_rel_path, is_relative_specifier, normalize_path, resolve_barrel_target,
+    format_rel_path, is_relative_specifier, normalize_resolved, normalize_scanned, resolve_barrel_target,
     resolve_relative_fallback, resolve_star_target,
 };
 use super::{PerFileOutcome, SharedEnv};
-use crate::file_io::{into_utf8_path, normalize_lexical};
+use crate::file_io::into_utf8_path;
 use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
 
 /// Classification of a star re-export target lookup.
@@ -37,12 +37,7 @@ pub(super) fn analyze_one_file(
     abs_path: &Utf8Path,
     env: &SharedEnv<'_>,
 ) -> PerFileOutcome {
-    // Avoid a `realpath` syscall per file when already anchored beneath the canonical project root.
-    let norm_path = if abs_path.is_absolute() && abs_path.starts_with(&env.norm_root) {
-        normalize_lexical(abs_path)
-    } else {
-        normalize_path(abs_path)
-    };
+    let norm_path = normalize_scanned(abs_path, &env.norm_root);
 
     let node = if let Some(node) = env.memo.node(&norm_path) {
         node
@@ -278,7 +273,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             && let Ok(res) = resolver.resolve_file(frame.path.as_std_path(), specifier)
             && let Ok(utf8) = into_utf8_path(res.into_path_buf())
         {
-            Some(normalize_path(&utf8))
+            Some(normalize_resolved(&utf8, &self.env.norm_files))
         } else if is_relative_specifier(specifier) {
             resolve_relative_fallback(&frame.path, specifier)
         } else {
@@ -302,7 +297,13 @@ impl<'w, 'e> StarWalk<'w, 'e> {
     fn follow(&mut self, from: &mut Frame, specifier: &str, is_type: bool) -> Step {
         let mut retry_stale_resolution = true;
         loop {
-            let target = match resolve_star_target(&from.path, specifier, self.env.ctx.resolver, &self.env.norm_root) {
+            let target = match resolve_star_target(
+                &from.path,
+                specifier,
+                self.env.ctx.resolver,
+                &self.env.norm_root,
+                &self.env.norm_files,
+            ) {
                 StarResolution::Resolved(target) => target,
                 StarResolution::ExternalPackage => {
                     self.push_unresolved_bare_diag(from, specifier);
@@ -485,7 +486,7 @@ fn barrel_import_diagnostics(file_path: &Utf8Path, imports: &[RecordedImport], e
     imports.dedup();
     for import in &imports {
         let Some(barrel_path) =
-            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels)
+            resolve_barrel_target(file_path, &import.specifier, env.ctx.resolver, &env.norm_barrels, &env.norm_files)
         else {
             continue;
         };

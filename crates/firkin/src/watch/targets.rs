@@ -43,7 +43,7 @@ impl WatchTargets {
             planned_roots.insert(root.clone());
             project_roots.push(root);
 
-            if let Some(tsconfig_path) = &plan.settings.tsconfig_path {
+            if let Some(tsconfig_path) = &plan.settings.tsconfig_path.value {
                 tsconfig_files.push(canonicalize_best_effort(tsconfig_path));
             }
             for ext in &plan.settings.tsconfig_extends {

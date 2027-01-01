@@ -56,7 +56,7 @@ For CI or coding agents, run `firkin init --yes` to accept detected defaults non
 
 ## Configuration (`firkin.toml`)
 
-All keys are optional. Unknown keys and invalid enum values are errors with suggestions rather than silent defaults.
+All keys are optional. Unknown keys, invalid enum values, and entry names in `skip` or `[entry.<name>]` that match no entry are errors with suggestions rather than silent defaults.
 
 ```toml
 tsconfig = "tsconfig.build.json"   # default: nearest tsconfig.json
@@ -88,7 +88,9 @@ cycles = "error"
 
 Precedence: CLI flags (or plugin options) > project `firkin.toml` > workspace root `[defaults]` > `tsconfig.json` > `package.json` > built-in default.
 
-`[defaults]` in a workspace root `firkin.toml` accepts nine keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, `omit`, and `entries`. List keys such as `exclude` replace the inherited list rather than merging with it.
+`[defaults]` in a workspace root `firkin.toml` accepts nine keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, `omit`, and `entries`.
+
+Lists replace, they never merge. `exclude` and `omit` in a project `firkin.toml` replace the `[defaults]` list, and an `exclude` or `skip` CLI flag, or an `exclude`, `omit` or `skip` plugin option, replaces the file's list. With `skip = ["icons"]` in `firkin.toml`, `firkin generate --skip server` skips only `server`; to skip both, pass `--skip icons --skip server`.
 
 ### Editor completion (Taplo / VS Code)
 
@@ -201,7 +203,7 @@ Plugins inherit entry points from `build.lib.entry` (via `config` and `configRes
 | `enabled` | `boolean` | Set `false` to disable generation |
 | `exclude` | `string[]` | Project-relative exclude globs (replaces the inherited list and the `internal/`/`_` default) |
 | `omit` | `string[]` | Export names left out of every barrel |
-| `skip` | `string[]` | Entry names skipped while keeping peer boundaries |
+| `skip` | `string[]` | Entry names skipped while keeping peer boundaries (replaces `firkin.toml` `skip`) |
 | `entries` | `Record<string, string>` | Explicit entry map; overrides `firkin.toml` `[entries]` |
 | `entry` | `Record<string, { depth?, excludeDirs? }>` | Per-entry `depth` (`"recursive" \| "shallow" \| "directory-modules"`) and `excludeDirs` |
 | `workspace` | `{ entries?: "config" \| "package-json" }` | Maps to `[workspace] entries` in `firkin.toml`; `"config"` turns off entries from `package.json` `exports` |
@@ -227,11 +229,11 @@ GitHub Actions CI check:
   run: npx firkin verify --workspace
 ```
 
-`firkin explain` prints resolved settings (including `exclude` and per-entry `depth`), provenance, and any file diagnostics; `firkin explain <path>` answers why a single file is included or excluded:
+`firkin explain` prints resolved settings (including the tsconfig path, `exclude`, `enabled`, and per-entry `depth`), the source of each, and any file diagnostics; `firkin explain <path>` answers why a single file is included or excluded:
 
 ```text
 $ firkin explain
-tsconfig: tsconfig.json (extends tsconfig.base.json)
+tsconfig: tsconfig.json (extends tsconfig.base.json) (default)
 type_format: declaration (default)
 strip_internal: true (default)
 specifier_extension: js (tsconfig (moduleResolution=nodenext with package.json type="module"))
@@ -239,6 +241,7 @@ cycles: warn (default)
 header: true (default)
 exclude: **/__fixtures__/** (firkin.toml)
 omit: none (default)
+enabled: true (default)
 entries: index=src/index.ts (default)
 files: 14 matched, 3 excluded (default floor (test/story/spec/.d.ts) 2, firkin.toml exclude 1)
 exports: 3 left out (@internal 2, export default 1)
@@ -289,7 +292,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | `--config <path>` | `generate`, `verify`, `explain`, `watch` | Explicit `firkin.toml` path |
 | `--tsconfig <path>` | `generate`, `verify`, `explain`, `watch` | Explicit `tsconfig.json` path |
 | `--entry <name=path>` | `generate`, `verify`, `explain`, `watch` | Add or override an entry (repeatable) |
-| `--skip <name>` | `generate`, `verify`, `explain`, `watch` | Skip an entry while keeping its peer boundary (repeatable) |
+| `--skip <name>` | `generate`, `verify`, `explain`, `watch` | Skip an entry while keeping its peer boundary (repeatable; replaces `firkin.toml` `skip`) |
 | `--type-format <declaration\|modifier>` | `generate`, `verify`, `explain`, `watch` | Type export syntax |
 | `--strip-internal` / `--no-strip-internal` | `generate`, `verify`, `explain`, `watch` | Leave out or keep `@internal` exports (default: leave out) |
 | `--specifier-extension <auto\|none\|js\|ts>` | `generate`, `verify`, `explain`, `watch` | Specifier extension style |
@@ -309,6 +312,7 @@ Both `firkin` and its short alias `frk` accept the same subcommands and flags.
 | Code / Error | Why it happened | How to fix it |
 | --- | --- | --- |
 | `NonBarrelTarget` (`firkin::write::non_barrel_target`) | The target barrel file contains hand-written statements besides exports, comments, or `export {};`. | Move the hand-written code into a sibling module, add the entry name to `skip`, or pass `--force` once to replace it. |
+| `UnknownEntry` (`firkin::config::unknown_entry`) | A `skip` name or `[entry.<name>]` table names no entry. | Fix the name (the error suggests the closest entry), declare the entry under `[entries]`, or remove the reference. |
 | `EmptyBarrel` (`firkin::write::empty_barrel`) | The entry matched no exports, and the existing barrel has some. Usually the tsconfig file set matched no scanned files, as with a `files`-only tsconfig. | Run `firkin explain` to see why files were excluded and fix `files`/`include`; pass `--force` if an empty barrel is intended. |
 | `EntryPathEscapesRoot` (`firkin::config::entry_escape`) | An entry output path leaves the project root, lexically (`../x.ts`) or through a symlinked directory such as `src` pointing elsewhere. Exit code 2. | Point the entry at a path inside the project, or replace the symlink with a real directory. |
 | `OutputCollision` (`firkin::workspace::output_collision`) | Two entries, in one project or two, write the same file. Paths are compared after resolving symlinks and folding case, so `src/a/index.ts` and `src/A/index.ts` collide. | Give each entry a distinct output path. |

@@ -1,11 +1,11 @@
 //! Precedence resolution of project settings across CLI, `firkin.toml`, workspace defaults and tsconfig.
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 
-use super::ProjectOverrides;
 use super::entries::resolve_entries;
 use super::firkin_toml::{DefaultsToml, FirkinToml};
 use super::package_json::{PackageJsonInfo, read_nearest_package_type};
+use super::{ProjectOverrides, ScopedOverrides, SkipScope};
 use crate::error::Result;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
@@ -23,6 +23,26 @@ pub fn resolve_project_settings(
     pkg_json: Option<&PackageJsonInfo>,
     overrides: &ProjectOverrides,
 ) -> Result<ProjectSettings> {
+    resolve_project_settings_scoped(
+        project_root,
+        project_toml,
+        workspace_defaults,
+        tsconfig,
+        pkg_json,
+        ScopedOverrides { overrides, skip_scope: SkipScope::Project },
+    )
+}
+
+/// [`resolve_project_settings`] with the scope in which override `skip` names are checked.
+pub(crate) fn resolve_project_settings_scoped(
+    project_root: &Utf8Path,
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+    tsconfig: Option<&LoadedTsconfig>,
+    pkg_json: Option<&PackageJsonInfo>,
+    scoped: ScopedOverrides<'_>,
+) -> Result<ProjectSettings> {
+    let ScopedOverrides { overrides, skip_scope } = scoped;
     let type_format = resolve_type_format(overrides, project_toml, workspace_defaults);
     let strip_internal = resolve_strip_internal(overrides, project_toml, workspace_defaults);
     let specifier_extension =
@@ -31,11 +51,15 @@ pub fn resolve_project_settings(
     let header = resolve_header(overrides, project_toml, workspace_defaults);
     let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
     let omit = resolve_omit(overrides, project_toml, workspace_defaults);
-    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides)?;
+    let entries = resolve_entries(project_root, project_toml, workspace_defaults, pkg_json, overrides, skip_scope)?;
 
     Ok(ProjectSettings {
         project_root: project_root.to_owned(),
-        tsconfig_path: tsconfig.map(|ts| ts.path.clone()),
+        tsconfig_path: Provenanced::new(
+            tsconfig.map(|ts| ts.path.clone()),
+            configured_tsconfig(overrides, project_toml, workspace_defaults)
+                .map_or(ValueSource::Default, |configured| configured.source),
+        ),
         tsconfig_extends: tsconfig.map_or_else(Vec::new, |ts| ts.extended_paths.clone()),
         type_format,
         strip_internal,
@@ -45,7 +69,49 @@ pub fn resolve_project_settings(
         exclude,
         omit,
         entries,
+        enabled: resolve_enabled(overrides, project_toml),
     })
+}
+
+/// Returns the `tsconfig` path as written in the most specific layer that sets one. `None` means the nearest
+/// `tsconfig.json` applies.
+pub(crate) fn configured_tsconfig<'a>(
+    overrides: &'a ProjectOverrides,
+    project_toml: Option<(&Utf8Path, &'a FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &'a DefaultsToml)>,
+) -> Option<Provenanced<&'a str>> {
+    if let Some(value) = overrides.tsconfig.as_deref() {
+        return Some(Provenanced::new(value, overrides.source.value_source()));
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.tsconfig.as_deref()
+    {
+        return Some(Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned())));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.tsconfig.as_deref()
+    {
+        return Some(Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned())));
+    }
+    None
+}
+
+/// Resolves the configured `tsconfig` against `project_root`: an absolute path is kept, a relative one joined.
+pub(crate) fn join_configured_tsconfig(project_root: &Utf8Path, configured: &str) -> Utf8PathBuf {
+    let path = Utf8Path::new(configured);
+    if path.is_absolute() { path.to_path_buf() } else { project_root.join(path) }
+}
+
+fn resolve_enabled(overrides: &ProjectOverrides, project_toml: Option<(&Utf8Path, &FirkinToml)>) -> Provenanced<bool> {
+    if let Some(value) = overrides.enabled {
+        return Provenanced::new(value, overrides.source.value_source());
+    }
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.enabled
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    Provenanced::new(true, ValueSource::Default)
 }
 
 fn resolve_type_format(

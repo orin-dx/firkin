@@ -115,7 +115,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
         project_root: base.clone(),
         settings: ProjectSettings {
             project_root: base.clone(),
-            tsconfig_path,
+            tsconfig_path: Provenanced::new(tsconfig_path, ValueSource::Default),
             tsconfig_extends,
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
             strip_internal: Provenanced::new(
@@ -127,6 +127,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
             header: Provenanced::new(false, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             exclude: Provenanced::new(vec!["src/secret.ts".to_owned()], ValueSource::Default),
             entries: Provenanced::new(entries_cfg, ValueSource::ProjectConfig(base.join("firkin.toml"))),
+            enabled: Provenanced::new(true, ValueSource::Default),
             omit: Provenanced::new(Vec::new(), ValueSource::Default),
         },
         entries: vec![entry_plan],
@@ -190,6 +191,21 @@ fn render_error_toon_states_the_class_and_process_exit_code() {
     assert_eq!(rendered.lines().nth(2), Some("exit_code: 1"));
     let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/proj/tsconfig.json"), limit: 64 };
     assert_eq!(render_error(&too_deep, RenderFormat::Toon).unwrap().lines().next(), Some("error: invalid_input"));
+}
+
+#[test]
+fn render_error_toon_classes_unknown_entry_as_invalid_input() {
+    let err = FirkinError::UnknownEntry {
+        key: crate::error::EntryRefKey::Skip,
+        name: "iconz".to_owned(),
+        origin: ValueSource::CliFlag,
+        suggestion: Some("icons".to_owned()),
+        known: vec!["icons".to_owned(), "index".to_owned()],
+    };
+    assert_eq!(
+        render_error(&err, RenderFormat::Toon).unwrap(),
+        "error: invalid_input\nmessage: \"[firkin::config::unknown_entry] unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index\"\nexit_code: 2\nhelp[1]: \"name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries\""
+    );
 }
 
 #[test]
@@ -662,7 +678,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let plan_extends = sample_plan(Some(("tsconfig.build.json", &["tsconfig.base.json"])), true);
 
     let text = render_explain(&plan_extends, None, RenderOptions::default()).unwrap();
-    assert!(text.contains("tsconfig: tsconfig.build.json (extends tsconfig.base.json)"));
+    assert!(text.contains("tsconfig: tsconfig.build.json (extends tsconfig.base.json) (default)\n"));
     assert!(text.contains("type_format: declaration (default)"));
     assert!(text.contains("strip_internal: true (workspace defaults (/ws/firkin.toml))"));
     assert!(text.contains("specifier_extension: js (CLI flag)"));
@@ -673,6 +689,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
         text.contains("entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)")
     );
     assert!(text.contains("files: 1 matched, 3 excluded ("));
+    assert!(text.contains("enabled: true (default)\n"));
 
     let json =
         render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() })
@@ -681,9 +698,14 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     assert_eq!(parsed["projectRoot"], "/proj");
     assert_eq!(parsed["tsconfig"], "tsconfig.build.json");
     assert_eq!(parsed["tsconfigExtends"], serde_json::json!(["tsconfig.base.json"]));
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 7);
-    assert_eq!(parsed["settings"][6], serde_json::json!({ "setting": "omit", "value": "none", "source": "default" }));
-    assert_eq!(parsed["settings"][5]["setting"], "exclude");
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        parsed["settings"][0],
+        serde_json::json!({"setting": "tsconfig", "value": "tsconfig.build.json", "source": "default"})
+    );
+    assert_eq!(parsed["settings"][6]["setting"], "exclude");
+    assert_eq!(parsed["settings"][7], serde_json::json!({ "setting": "omit", "value": "none", "source": "default" }));
+    assert_eq!(parsed["settings"][8], serde_json::json!({"setting": "enabled", "value": "true", "source": "default"}));
     assert_eq!(parsed["entries"][1]["skipped"], true);
     assert_eq!(parsed["matchedFiles"], 1);
     assert!(parsed.get("fileQuery").is_none());
@@ -691,19 +713,21 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let toon =
         render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() })
             .unwrap();
-    assert!(toon.contains("settings[7]{setting,value,source}:"));
+    assert!(toon.contains("settings[9]{setting,value,source}:"));
+    assert!(toon.contains("tsconfig,tsconfig.build.json,default"));
+    assert!(toon.contains("enabled,\"true\",default"));
     assert!(toon.contains("type_format,declaration,default"));
     assert!(toon.contains("exclude,src/secret.ts,default"));
     assert!(!toon.contains("included:"));
 
     let plan_plain_ts = sample_plan(Some(("tsconfig.json", &[])), false);
     let plain_text = render_explain(&plan_plain_ts, None, RenderOptions::default()).unwrap();
-    assert!(plain_text.contains("tsconfig: tsconfig.json\n"));
+    assert!(plain_text.contains("tsconfig: tsconfig.json (default)\n"));
     assert!(plain_text.contains("files: 1 matched, 0 excluded\n"));
 
     let plan_no_ts = sample_plan(None, false);
     let no_ts_text = render_explain(&plan_no_ts, None, RenderOptions::default()).unwrap();
-    assert!(no_ts_text.contains("tsconfig: none\n"));
+    assert!(no_ts_text.contains("tsconfig: none (default)\n"));
     let no_ts_json =
         render_explain(&plan_no_ts, None, RenderOptions { format: RenderFormat::Json, ..RenderOptions::default() })
             .unwrap();

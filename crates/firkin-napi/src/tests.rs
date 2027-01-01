@@ -79,7 +79,7 @@ fn try_from_maps_every_option_field_faithfully() {
     assert_eq!(parsed.overrides.enabled, Some(false));
     assert_eq!(parsed.overrides.exclude, Some(vec!["**/*.stories.ts".to_owned()]));
     assert_eq!(parsed.overrides.omit, Some(vec!["legacy".to_owned()]));
-    assert_eq!(parsed.overrides.skip, vec!["icons".to_owned()]);
+    assert_eq!(parsed.overrides.skip, Some(vec!["icons".to_owned()]));
     assert_eq!(parsed.overrides.entries.get("index").map(String::as_str), Some("src/index.ts"));
     assert_eq!(parsed.overrides.fallback_entries.get("fallback").map(String::as_str), Some("src/fallback.ts"));
     assert_eq!(
@@ -238,9 +238,11 @@ fn generate_verify_explain_per_run_stats_and_clear_cache_end_to_end() {
     let explained = explain_with_session(&session, Some(&opts), Some("src/alpha.ts")).unwrap();
     assert_eq!(explained.tsconfig.as_deref(), Some("tsconfig.json"));
     assert_eq!(explained.matched_files, 1);
-    assert_eq!(explained.settings.len(), 7);
-    assert_eq!(explained.settings[6].setting, "omit");
-    assert_eq!(explained.settings[5].setting, "exclude");
+    assert_eq!(explained.settings.len(), 9);
+    assert_eq!(explained.settings[0].setting, "tsconfig");
+    assert_eq!(explained.settings[6].setting, "exclude");
+    assert_eq!(explained.settings[7].setting, "omit");
+    assert_eq!(explained.settings[8].setting, "enabled");
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].name, "index");
     assert_eq!(explained.entries[0].output, "src/index.ts");
@@ -720,4 +722,19 @@ fn default_entries_yield_to_firkin_toml_and_explain_normalizes_dotdot() {
     let forced_enabled = generate(Some(NapiOptions { enabled: Some(true), ..base_options(&disabled_dir) })).unwrap();
     assert_eq!(forced_enabled.written, 1);
     assert!(disabled_dir.path().join("src/index.ts").is_file());
+    let explained_enabled =
+        explain(Some(NapiOptions { enabled: Some(true), ..base_options(&disabled_dir) }), None).unwrap();
+    let enabled_row = explained_enabled.settings.iter().find(|s| s.setting == "enabled").unwrap();
+    assert_eq!((enabled_row.value.as_str(), enabled_row.source.as_str()), ("true", "programmatic option"));
+
+    // A plugin `skip` list replaces the file's list; `skip: []` clears it.
+    write_file(
+        disabled_dir.path(),
+        "firkin.toml",
+        "skip = [\"server\"]\n\n[entries]\nindex = \"src/index.ts\"\nserver = \"src/server/index.ts\"\n",
+    );
+    write_file(disabled_dir.path(), "src/server/s.ts", "export const S = 1;\n");
+    let cleared = generate(Some(NapiOptions { skip: Some(Vec::new()), ..base_options(&disabled_dir) })).unwrap();
+    let names: Vec<&str> = cleared.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, vec!["index", "server"]);
 }

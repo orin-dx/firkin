@@ -328,6 +328,69 @@ fn cli_entry_override_adds_entry_and_rejects_escape() {
     assert!(matches!(err, FirkinError::EntryPathEscapesRoot { .. }));
 }
 
+#[test]
+fn unknown_entry_name_in_skip_or_entry_table_is_an_error() {
+    let entries = "[entries]\nindex = \"src/index.ts\"\nhooks = \"src/hooks/index.ts\"\n";
+    for (config, key, name) in [
+        (format!("skip = [\"nope\"]\n\n{entries}"), "skip", "nope"),
+        (format!("{entries}\n[entry.typo]\ndepth = \"shallow\"\n"), "[entry.typo]", "typo"),
+    ] {
+        let (_dir, root) = temp_root();
+        write(&root, "firkin.toml", &config);
+        write(&root, "src/a.ts", "export const A = 1;\n");
+
+        let err = Session::new().plan_project(&root, None, None, &CliOverrides::default()).unwrap_err();
+        assert_eq!(err.code(), "firkin::config::unknown_entry");
+        let toml_path = Utf8PathBuf::from_path_buf(std::fs::canonicalize(root.join("firkin.toml")).unwrap()).unwrap();
+        assert_eq!(
+            err.to_string(),
+            format!("unknown entry `{name}` in `{key}` ({toml_path}); entries are: hooks, index"),
+            "config: {config}"
+        );
+        assert!(!root.join("src/index.ts").exists(), "nothing is planned or written");
+    }
+}
+
+#[test]
+fn workspace_planning_checks_override_skip_against_all_projects_and_file_skip_per_project() {
+    let (_dir, root) = temp_root();
+    write(&root, "core/tsconfig.json", "{}\n");
+    write(&root, "core/src/a.ts", "export const A = 1;\n");
+    write(&root, "ui/tsconfig.json", "{}\n");
+    write(&root, "ui/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "ui/src/a.ts", "export const A = 1;\n");
+    let projects = vec![root.join("core"), root.join("ui")];
+    let session = Session::new();
+    let skip = |name: &str| CliOverrides { skip: Some(vec![name.to_owned()]), ..CliOverrides::default() };
+
+    let plans = session.plan_workspace(&projects, None, &skip("icons")).unwrap();
+    let skipped: Vec<(&str, bool)> = plans
+        .iter()
+        .flat_map(|plan| plan.settings.entries.value.iter().map(|e| (e.name.as_str(), e.skipped)))
+        .collect();
+    assert_eq!(skipped, vec![("index", false), ("icons", true), ("index", false)]);
+    let isolated = session.plan_workspace_isolated(&projects, None, &skip("icons")).unwrap();
+    assert_eq!((isolated.plans.len(), isolated.diagnostics.len()), (2, 0));
+
+    for err in [
+        session.plan_workspace(&projects, None, &skip("nope")).unwrap_err(),
+        session.plan_workspace_isolated(&projects, None, &skip("nope")).unwrap_err(),
+    ] {
+        assert_eq!(err.to_string(), "unknown entry `nope` in `skip` (CLI flag); entries are: icons, index");
+    }
+
+    // A file `skip` list is still checked against its own project only.
+    write(&root, "core/firkin.toml", "skip = [\"icons\"]\n");
+    let isolated = session.plan_workspace_isolated(&projects, None, &CliOverrides::default()).unwrap();
+    assert_eq!(isolated.plans.len(), 1);
+    assert!(isolated.has_config_error);
+    let core_toml = Utf8PathBuf::from_path_buf(std::fs::canonicalize(root.join("core/firkin.toml")).unwrap()).unwrap();
+    assert_eq!(
+        isolated.diagnostics[0].message,
+        format!("unknown entry `icons` in `skip` ({core_toml}); entries are: index")
+    );
+}
+
 fn no_header() -> CliOverrides {
     CliOverrides { header: Some(false), ..CliOverrides::default() }
 }

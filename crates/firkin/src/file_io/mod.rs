@@ -1,13 +1,14 @@
 //! Atomic file I/O, LF-normalized idempotent writes, and race-free content reading.
 
+mod read;
 mod write;
 
+pub use read::{read_snapshot, read_stamp};
 pub use write::{atomic_write, write_if_changed};
 pub(crate) use write::{ensure_output_contained, output_identity};
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::time::SystemTime;
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
@@ -113,23 +114,6 @@ pub struct FileSnapshot {
     pub stamp: FileStamp,
     /// BLAKE3 digest of the exact bytes read.
     pub hash: ContentHash,
-}
-
-/// Reads a UTF-8 file, its metadata stamp, and its BLAKE3 content hash from a single open handle.
-pub fn read_snapshot(path: &Utf8Path) -> Result<FileSnapshot, FileIoError> {
-    let mut file = File::open(path).map_err(|e| FileIoError::new(FileIoOp::Read, path, e))?;
-    let meta = file.metadata().map_err(|e| FileIoError::new(FileIoOp::Metadata, path, e))?;
-    let stamp = FileStamp { mtime: meta.modified().ok(), len: meta.len() };
-    let mut content = String::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
-    file.read_to_string(&mut content).map_err(|e| FileIoError::new(FileIoOp::Read, path, e))?;
-    let hash = ContentHash::of(content.as_bytes());
-    Ok(FileSnapshot { content, stamp, hash })
-}
-
-/// Reads the current filesystem stamp (`mtime`, `len`) for `path`.
-pub fn read_stamp(path: &Utf8Path) -> Result<FileStamp, FileIoError> {
-    let meta = fs::metadata(path).map_err(|e| FileIoError::new(FileIoOp::Metadata, path, e))?;
-    Ok(FileStamp { mtime: meta.modified().ok(), len: meta.len() })
 }
 
 /// Normalizes CRLF line endings to LF for idempotent comparison.

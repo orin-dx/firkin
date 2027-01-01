@@ -11,8 +11,9 @@ use super::threads::on_planning_threads;
 use super::tsconfig_cache::CachedTsconfig;
 use crate::analyzer::{AnalyzeContext, analyze_files};
 use crate::config::{
-    DefaultsToml, FirkinToml, ProjectOverrides, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
-    resolve_project_settings, uses_package_json_entries,
+    DefaultsToml, FirkinToml, ProjectOverrides, ScopedOverrides, SkipScope, check_workspace_skip, configured_tsconfig,
+    join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
+    resolve_project_settings_scoped, uses_package_json_entries,
 };
 use crate::error::Result;
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
@@ -198,18 +199,21 @@ impl Session {
         overrides: &ProjectOverrides,
     ) -> Result<ProjectPlan> {
         let number = self.cache.begin_plan();
-        let plan =
-            on_planning_threads(|| self.plan_project_here(project_root, workspace_defaults, explicit_config, overrides))??;
+        let plan = on_planning_threads(|| {
+            self.plan_project_scoped(project_root, workspace_defaults, explicit_config, overrides, SkipScope::Project)
+        })??;
         self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
         Ok(plan)
     }
 
-    fn plan_project_here(
+    /// [`Self::plan_project`] on the calling thread, with the scope in which override `skip` names are checked.
+    fn plan_project_scoped(
         &self,
         project_root: &Utf8Path,
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         explicit_config: Option<&Utf8Path>,
         overrides: &ProjectOverrides,
+        skip_scope: SkipScope,
     ) -> Result<ProjectPlan> {
         let project_root = canonicalize_utf8(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let (config_path, project_toml): (Utf8PathBuf, Option<FirkinToml>) = if let Some(path) = explicit_config {
@@ -220,17 +224,13 @@ impl Session {
             (default_path, loaded)
         };
 
-        let configured_tsconfig = overrides
-            .tsconfig
-            .as_deref()
-            .or_else(|| project_toml.as_ref().and_then(|c| c.common.tsconfig.as_deref()))
-            .or_else(|| workspace_defaults.and_then(|(_, d)| d.common.tsconfig.as_deref()));
-
-        let tsconfig_path = match configured_tsconfig {
-            Some(rel) => {
-                let p = Utf8Path::new(rel);
-                Some(if p.is_absolute() { p.to_path_buf() } else { project_root.join(p) })
-            }
+        let configured = configured_tsconfig(
+            overrides,
+            project_toml.as_ref().map(|c| (config_path.as_path(), c)),
+            workspace_defaults,
+        );
+        let tsconfig_path = match configured {
+            Some(configured) => Some(join_configured_tsconfig(&project_root, configured.value)),
             None => find_nearest_tsconfig(&project_root),
         };
 
@@ -243,13 +243,13 @@ impl Session {
         let root_dir = loaded_tsconfig.as_ref().and_then(|t| t.0.root_dir.as_deref());
         let pkg_json = read_package_json(&project_root, out_dir, root_dir)?;
 
-        let settings = resolve_project_settings(
+        let settings = resolve_project_settings_scoped(
             &project_root,
             project_toml.as_ref().map(|c| (config_path.as_path(), c)),
             workspace_defaults,
             loaded_tsconfig.as_ref().map(|t| &t.0),
             pkg_json.as_ref(),
-            overrides,
+            ScopedOverrides { overrides, skip_scope },
         )?;
 
         let mut project_diagnostics = collect_project_diagnostics(
@@ -261,13 +261,15 @@ impl Session {
             overrides,
         );
 
-        let effective_enabled =
-            overrides.enabled.or_else(|| project_toml.as_ref().and_then(|c| c.enabled)).unwrap_or(true);
-        if !effective_enabled {
-            let file = if overrides.enabled == Some(false) {
-                None
-            } else {
-                project_toml.as_ref().map(|_| config_path.clone())
+        if !settings.enabled.value {
+            let file = match &settings.enabled.source {
+                ValueSource::ProjectConfig(path) => Some(path.clone()),
+                ValueSource::CliFlag
+                | ValueSource::ProgrammaticOverride
+                | ValueSource::WorkspaceDefaults(_)
+                | ValueSource::Tsconfig(_)
+                | ValueSource::PackageJson(_)
+                | ValueSource::Default => None,
             };
             project_diagnostics.push(Diagnostic::new(
                 DiagnosticLevel::Info,
@@ -403,10 +405,11 @@ impl Session {
         let mut plans = on_planning_threads(|| {
             projects
                 .par_iter()
-                .map(|root| self.plan_project_here(root, workspace_defaults, None, overrides))
+                .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
                 .collect::<Result<Vec<_>>>()
         })??;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        check_skip_union(overrides, &plans)?;
         check_output_collisions(&plans)?;
         self.prune_unread_under(number, &plans);
         Ok(plans)
@@ -429,12 +432,48 @@ impl Session {
         overrides: &ProjectOverrides,
     ) -> Result<WorkspacePlanResult> {
         let number = self.cache.begin_plan();
-        let planned = self.plan_workspace_isolated_here(projects, workspace_defaults, overrides)?;
+        let planned = self.plan_members(projects, workspace_defaults, overrides)?;
+        check_output_collisions(&planned.plans)?;
         self.prune_unread_under(number, &planned.plans);
         Ok(planned)
     }
 
-    fn plan_workspace_isolated_here(
+    /// Plans `member` as one project of the workspace `projects`, so override `skip` names are checked against
+    /// every project's entries, not only the member's.
+    #[cfg(feature = "cli")]
+    pub(crate) fn plan_workspace_member(
+        &self,
+        projects: &[Utf8PathBuf],
+        workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+        overrides: &ProjectOverrides,
+        member: &Utf8Path,
+    ) -> Result<MemberPlan> {
+        let number = self.cache.begin_plan();
+        if overrides.skip.is_some() {
+            let planned = self.plan_members(projects, workspace_defaults, overrides)?;
+            self.prune_unread_under(number, &planned.plans);
+            if planned.plans.iter().any(|plan| plan.project_root == member) {
+                if !planned.diagnostics.is_empty() {
+                    // The skip names were not checked against the failed projects, so the member's plan alone
+                    // would hide their errors.
+                    return Ok(MemberPlan::ProjectsFailed(planned));
+                }
+                if let Some(plan) = planned.plans.into_iter().find(|plan| plan.project_root == member) {
+                    return Ok(MemberPlan::Planned(Box::new(plan)));
+                }
+            }
+        }
+        // Without override `skip` names there is nothing to check across projects; a member that failed above is
+        // planned again here so its own error is returned.
+        let plan = on_planning_threads(|| {
+            self.plan_project_scoped(member, workspace_defaults, None, overrides, SkipScope::Workspace)
+        })??;
+        self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
+        Ok(MemberPlan::Planned(Box::new(plan)))
+    }
+
+    /// Plans every project in parallel with workspace scope, isolating per-project failures as diagnostics.
+    fn plan_members(
         &self,
         projects: &[Utf8PathBuf],
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
@@ -443,7 +482,9 @@ impl Session {
         let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = on_planning_threads(|| {
             projects
                 .par_iter()
-                .map(|root| (root, self.plan_project_here(root, workspace_defaults, None, overrides)))
+                .map(|root| {
+                    (root, self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                })
                 .collect()
         })?;
 
@@ -470,9 +511,48 @@ impl Session {
             }
         }
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
-        check_output_collisions(&plans)?;
+        if diagnostics.is_empty() {
+            check_skip_union(overrides, &plans)?;
+        } else if let Some(skip) = &overrides.skip {
+            // A failed project's entry names are unknown, so the names cannot be checked; say so instead of
+            // accepting them silently.
+            diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    "workspace.skip-unchecked",
+                    format!(
+                        "--skip names not checked against every project because a project failed to plan: {}",
+                        skip.join(", ")
+                    ),
+                    None,
+                )
+                .with_field("names", skip.join(",")),
+            );
+        }
         Diagnostic::sort_deterministic(&mut diagnostics);
         diagnostics.dedup();
         Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
     }
+}
+
+/// Outcome of planning one workspace member.
+#[cfg(feature = "cli")]
+#[derive(Debug)]
+pub(crate) enum MemberPlan {
+    /// The member planned and every other project did too, or there were no override `skip` names to check.
+    Planned(Box<ProjectPlan>),
+    /// The member planned but another project failed; the result carries every project's plan and diagnostics.
+    ProjectsFailed(WorkspacePlanResult),
+}
+
+/// Checks override `skip` names against the union of every planned project's entry names. Callers run it only when
+/// every project planned. With no projects there is nothing to skip and no run to fail, so any name passes.
+fn check_skip_union(overrides: &ProjectOverrides, plans: &[ProjectPlan]) -> Result<()> {
+    if plans.is_empty() {
+        return Ok(());
+    }
+    check_workspace_skip(
+        overrides,
+        plans.iter().flat_map(|plan| plan.settings.entries.value.iter().map(|entry| entry.name.as_str())),
+    )
 }

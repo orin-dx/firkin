@@ -54,7 +54,7 @@ pub struct NapiOptions {
     pub exclude: Option<Vec<String>>,
     /// Export names left out of every barrel.
     pub omit: Option<Vec<String>>,
-    /// Entry names skipped during generation while preserving peer boundaries.
+    /// Entry names skipped during generation while preserving peer boundaries; replaces `skip` in `firkin.toml`.
     pub skip: Option<Vec<String>>,
     /// Mapping of logical entry names to project-relative barrel output paths.
     pub entries: Option<HashMap<String, String>>,
