@@ -142,7 +142,11 @@ fn sample_explain_plan() -> ProjectPlan {
         project_root: base.clone(),
         settings: ProjectSettings {
             project_root: base.clone(),
-            tsconfig_path: Some(base.join("tsconfig.build.json")),
+            tsconfig_path: Provenanced::new(
+                Some(base.join("tsconfig.build.json")),
+                ValueSource::ProjectConfig(base.join("firkin.toml")),
+            ),
+            enabled: Provenanced::new(true, ValueSource::Default),
             tsconfig_extends: vec![base.join("tsconfig.base.json")],
             type_format: Provenanced::new(TypeFormat::Declaration, ValueSource::Default),
             strip_internal: Provenanced::new(
@@ -410,6 +414,11 @@ fn assert_explain_project_json_snapshot(json: &str) {
       ],
       "settings": [
         {
+          "setting": "tsconfig",
+          "value": "tsconfig.build.json",
+          "source": "/proj/firkin.toml"
+        },
+        {
           "setting": "type_format",
           "value": "declaration",
           "source": "default"
@@ -442,6 +451,11 @@ fn assert_explain_project_json_snapshot(json: &str) {
         {
           "setting": "omit",
           "value": "none",
+          "source": "default"
+        },
+        {
+          "setting": "enabled",
+          "value": "true",
           "source": "default"
         }
       ],
@@ -478,7 +492,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
     insta::assert_snapshot!(
         text,
         @"
-    tsconfig: tsconfig.build.json (extends tsconfig.base.json)
+    tsconfig: tsconfig.build.json (extends tsconfig.base.json) (/proj/firkin.toml)
     type_format: declaration (default)
     strip_internal: true (workspace defaults (/ws/firkin.toml))
     specifier_extension: js (CLI flag)
@@ -486,6 +500,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
     header: false (/proj/firkin.toml)
     exclude: src/secret.ts (default)
     omit: none (default)
+    enabled: true (default)
     entries: index=src/index.ts, hooks=src/hooks/index.ts (shallow) [skipped] (/proj/firkin.toml)
     files: 1 matched, 3 excluded (default floor (test/story/spec/.d.ts) 2, firkin.toml exclude 1)
     "
@@ -500,7 +515,8 @@ fn assert_explain_project(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[7]{setting,value,source}:
+    settings[9]{setting,value,source}:
+      tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
       strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
@@ -508,6 +524,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
       omit,none,default
+      enabled,"true",default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
       hooks,src/hooks/index.ts,shallow,true
@@ -518,10 +535,20 @@ fn assert_explain_project(plan: &ProjectPlan) {
 
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["matchedFiles"], 1);
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 7);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 9);
     assert_eq!(parsed.get("fileQuery"), None);
     for rendered in [text.as_str(), json.as_str(), toon.as_str()] {
-        for setting in ["type_format", "strip_internal", "specifier_extension", "cycles", "header", "exclude", "omit"] {
+        for setting in [
+            "tsconfig",
+            "type_format",
+            "strip_internal",
+            "specifier_extension",
+            "cycles",
+            "header",
+            "exclude",
+            "omit",
+            "enabled",
+        ] {
             assert!(rendered.contains(setting));
         }
         assert!(rendered.contains("workspace defaults (/ws/firkin.toml)"));
@@ -541,6 +568,11 @@ fn assert_explain_included_json_snapshot(json: &str) {
         "tsconfig.base.json"
       ],
       "settings": [
+        {
+          "setting": "tsconfig",
+          "value": "tsconfig.build.json",
+          "source": "/proj/firkin.toml"
+        },
         {
           "setting": "type_format",
           "value": "declaration",
@@ -574,6 +606,11 @@ fn assert_explain_included_json_snapshot(json: &str) {
         {
           "setting": "omit",
           "value": "none",
+          "source": "default"
+        },
+        {
+          "setting": "enabled",
+          "value": "true",
           "source": "default"
         }
       ],
@@ -631,7 +668,8 @@ fn assert_explain_included_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[7]{setting,value,source}:
+    settings[9]{setting,value,source}:
+      tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
       strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
@@ -639,6 +677,7 @@ fn assert_explain_included_file(plan: &ProjectPlan) {
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
       omit,none,default
+      enabled,"true",default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
       hooks,src/hooks/index.ts,shallow,true
@@ -674,6 +713,11 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
       ],
       "settings": [
         {
+          "setting": "tsconfig",
+          "value": "tsconfig.build.json",
+          "source": "/proj/firkin.toml"
+        },
+        {
           "setting": "type_format",
           "value": "declaration",
           "source": "default"
@@ -706,6 +750,11 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
         {
           "setting": "omit",
           "value": "none",
+          "source": "default"
+        },
+        {
+          "setting": "enabled",
+          "value": "true",
           "source": "default"
         }
       ],
@@ -764,7 +813,8 @@ fn assert_explain_excluded_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[7]{setting,value,source}:
+    settings[9]{setting,value,source}:
+      tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
       strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
@@ -772,6 +822,7 @@ fn assert_explain_excluded_file(plan: &ProjectPlan) {
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
       omit,none,default
+      enabled,"true",default
     entries[2]{name,output,depth,skipped}:
       index,src/index.ts,recursive,false
       hooks,src/hooks/index.ts,shallow,true

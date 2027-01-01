@@ -10,7 +10,7 @@ use camino::Utf8Path;
 use crate::file_io::{canonicalize_best_effort, rel_display};
 use crate::session::{aggregate_excluded_counts, aggregate_omitted_exports, explain_file_decision};
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ProjectPlan, RunStats,
+    DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ProjectPlan, RunStats, ValueSource,
 };
 
 /// Diagnostic projected relative to a presentation base directory.
@@ -269,7 +269,7 @@ pub struct ExplainReport {
     pub tsconfig: Option<String>,
     /// Transitive `extends` paths relative to the project root.
     pub tsconfig_extends: Vec<String>,
-    /// Resolved settings with provenance, including `exclude`.
+    /// Resolved settings with provenance, from `tsconfig` through `enabled`.
     pub settings: Vec<ExplainSetting>,
     /// Resolved barrel entries including skipped entries.
     pub entries: Vec<ExplainEntry>,
@@ -290,45 +290,7 @@ impl ExplainReport {
     #[must_use]
     pub fn from_plan(plan: &ProjectPlan, query_path: Option<&Utf8Path>, include_derived: bool) -> Self {
         let base = &plan.project_root;
-        let list_value = |list: &[String]| if list.is_empty() { "none".to_owned() } else { list.join(", ") };
-
-        let settings = vec![
-            ExplainSetting {
-                setting: "type_format".to_owned(),
-                value: plan.settings.type_format.value.to_string(),
-                source: plan.settings.type_format.source.to_string(),
-            },
-            ExplainSetting {
-                setting: "strip_internal".to_owned(),
-                value: plan.settings.strip_internal.value.to_string(),
-                source: plan.settings.strip_internal.source.to_string(),
-            },
-            ExplainSetting {
-                setting: "specifier_extension".to_owned(),
-                value: plan.settings.specifier_extension.value.to_string(),
-                source: plan.settings.specifier_extension.source.to_string(),
-            },
-            ExplainSetting {
-                setting: "cycles".to_owned(),
-                value: plan.settings.cycles.value.to_string(),
-                source: plan.settings.cycles.source.to_string(),
-            },
-            ExplainSetting {
-                setting: "header".to_owned(),
-                value: plan.settings.header.value.to_string(),
-                source: plan.settings.header.source.to_string(),
-            },
-            ExplainSetting {
-                setting: "exclude".to_owned(),
-                value: list_value(&plan.settings.exclude.value),
-                source: plan.settings.exclude.source.to_string(),
-            },
-            ExplainSetting {
-                setting: "omit".to_owned(),
-                value: list_value(&plan.settings.omit.value),
-                source: plan.settings.omit.source.to_string(),
-            },
-        ];
+        let settings = explain_settings(plan);
 
         let matched_files: usize = plan.entries.iter().map(|entry| entry.matched_files.len()).sum();
         let excluded_files: BTreeMap<String, usize> =
@@ -340,7 +302,7 @@ impl ExplainReport {
 
         Self {
             project_root: plan.project_root.to_string(),
-            tsconfig: plan.settings.tsconfig_path.as_deref().map(|path| rel_display(path, base)),
+            tsconfig: plan.settings.tsconfig_path.value.as_deref().map(|path| rel_display(path, base)),
             tsconfig_extends: plan.settings.tsconfig_extends.iter().map(|path| rel_display(path, base)).collect(),
             settings,
             entries: plan
@@ -362,6 +324,37 @@ impl ExplainReport {
             file_query,
         }
     }
+}
+
+/// Projects every resolved setting with its provenance, in the order `explain` prints them.
+fn explain_settings(plan: &ProjectPlan) -> Vec<ExplainSetting> {
+    let settings = &plan.settings;
+    let row = |setting: &str, value: String, source: &ValueSource| ExplainSetting {
+        setting: setting.to_owned(),
+        value,
+        source: source.to_string(),
+    };
+    let tsconfig_value = settings
+        .tsconfig_path
+        .value
+        .as_deref()
+        .map_or_else(|| "none".to_owned(), |p| rel_display(p, &plan.project_root));
+    let list_value = |list: &[String]| if list.is_empty() { "none".to_owned() } else { list.join(", ") };
+    vec![
+        row("tsconfig", tsconfig_value, &settings.tsconfig_path.source),
+        row("type_format", settings.type_format.value.to_string(), &settings.type_format.source),
+        row("strip_internal", settings.strip_internal.value.to_string(), &settings.strip_internal.source),
+        row(
+            "specifier_extension",
+            settings.specifier_extension.value.to_string(),
+            &settings.specifier_extension.source,
+        ),
+        row("cycles", settings.cycles.value.to_string(), &settings.cycles.source),
+        row("header", settings.header.value.to_string(), &settings.header.source),
+        row("exclude", list_value(&settings.exclude.value), &settings.exclude.source),
+        row("omit", list_value(&settings.omit.value), &settings.omit.source),
+        row("enabled", settings.enabled.value.to_string(), &settings.enabled.source),
+    ]
 }
 
 /// Filters and projects a slice of core diagnostics relative to `base_dir`.

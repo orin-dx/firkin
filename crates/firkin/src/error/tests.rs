@@ -67,6 +67,17 @@ fn every_error_variant_has_code_help_and_exit_classification() {
             "firkin::config::entry_escape",
             true,
         ),
+        (
+            FirkinError::UnknownEntry {
+                key: EntryRefKey::Skip,
+                name: "nope".to_owned(),
+                origin: ValueSource::CliFlag,
+                suggestion: None,
+                known: vec!["index".to_owned()],
+            },
+            "firkin::config::unknown_entry",
+            true,
+        ),
         (FirkinError::Usage { message: "bad usage".to_owned() }, "firkin::usage", true),
         (
             FirkinError::TsconfigLoad { path: Utf8PathBuf::from("tsconfig.json"), reason: "bad".to_owned() },
@@ -118,7 +129,10 @@ fn every_error_variant_has_code_help_and_exit_classification() {
         assert_eq!(err.is_config_or_usage_error(), expected_config_class);
         assert!(!err.help_text().is_empty(), "missing help_text for {expected_code}");
     }
+}
 
+#[test]
+fn extends_depth_and_non_barrel_errors_render_their_messages() {
     let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/p/tsconfig.json"), limit: 64 };
     assert_eq!(too_deep.to_string(), "tsconfig `extends` chain from /p/tsconfig.json is deeper than 64 configs");
     assert_eq!(too_deep.help_text(), "shorten the `extends` chain; real chains are a handful of configs deep");

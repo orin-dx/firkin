@@ -162,7 +162,7 @@ fn formats_json_and_toon_work_across_generate_verify_and_explain() {
 
     let (code, stdout, _) = run_exec(&["explain", "--format", "toon", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(stdout.contains("settings[7]{setting,value,source}:"));
+    assert!(stdout.contains("settings[9]{setting,value,source}:"));
 
     let (code, _, stderr) = run_bin(&["generate", "--format", "yaml", "--cwd", root.as_str()], None);
     assert_eq!(code, 2);
@@ -180,7 +180,8 @@ fn explain_reports_project_overview_and_single_file_decisions() {
     let (code, stdout, stderr) = run_exec(&["explain", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(stderr, "");
-    assert!(stdout.contains("tsconfig: tsconfig.json"));
+    assert!(stdout.starts_with("tsconfig: tsconfig.json (default)\n"), "stdout: {stdout}");
+    assert!(stdout.contains("\nenabled: true (default)\n"), "stdout: {stdout}");
     assert!(stdout.contains("entries: index=src/index.ts"));
     assert!(stdout.contains("files: 1 matched, 1 excluded"));
 
@@ -1184,6 +1185,258 @@ fn bin_watch_subprocess_regenerates_live_and_exits_cleanly_on_sigint() {
         String::from_utf8_lossy(&stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn unknown_entry_reference_exits_2_with_structured_code() {
+    let (_dir, root) = temp_root();
+    write(&root, "firkin.toml", "skip = [\"index2\"]\n");
+    write(&root, "src/a.ts", "export const A = 1;\n");
+
+    let (code, stdout, stderr) = run_exec(&["generate", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(stdout, "");
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["code"], "firkin::config::unknown_entry");
+    assert_eq!(
+        parsed["error"]["message"],
+        format!("unknown entry `index2` in `skip` ({root}/firkin.toml); did you mean `index`?; entries are: index")
+    );
+    assert!(!root.join("src/index.ts").exists());
+
+    // `--skip` replaces the file's list, so the typo in the file is not applied; an unknown flag value is.
+    let (code, _, _) = run_exec(&["generate", "--skip", "index", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    write(&root, "firkin.toml", "");
+    let (code, _, stderr) = run_exec(&["verify", "--skip", "nope", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::from(2));
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["message"], "unknown entry `nope` in `skip` (CLI flag); entries are: index");
+}
+
+#[test]
+fn explain_reports_tsconfig_and_enabled_provenance() {
+    let (_dir, root) = temp_root();
+    write(&root, "tsconfig.json", "{}\n");
+    write(&root, "tsconfig.build.json", "{}\n");
+    write(&root, "firkin.toml", "tsconfig = \"tsconfig.build.json\"\nenabled = false\n");
+    write(&root, "src/a.ts", "export const A = 1;\n");
+    let toml_path = root.join("firkin.toml");
+
+    let (code, stdout, _) = run_exec(&["explain", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(stdout.starts_with(&format!("tsconfig: tsconfig.build.json ({toml_path})\n")), "stdout: {stdout}");
+    assert!(stdout.contains(&format!("\nenabled: false ({toml_path})\n")), "stdout: {stdout}");
+
+    let (code, stdout, _) =
+        run_exec(&["explain", "--tsconfig", "tsconfig.json", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        parsed["settings"][0],
+        serde_json::json!({"setting": "tsconfig", "value": "tsconfig.json", "source": "CLI flag"})
+    );
+    assert_eq!(
+        parsed["settings"][8],
+        serde_json::json!({"setting": "enabled", "value": "false", "source": toml_path.as_str()})
+    );
+}
+
+#[test]
+fn workspace_skip_name_needs_to_exist_in_one_project_only() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["core", "ui"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}\n");
+        write(&root, &format!("packages/{pkg}/src/a.ts"), "export const A = 1;\n");
+    }
+    write(&root, "packages/ui/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "packages/ui/src/icons/star.ts", "export const Star = 1;\n");
+
+    // `icons` exists only in `ui`; `core` has no such entry and skips nothing.
+    let (code, _, stderr) = run_exec(&["generate", "--workspace", "--skip", "icons", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {stderr}");
+    assert!(root.join("packages/core/src/index.ts").is_file());
+    assert!(root.join("packages/ui/src/index.ts").is_file());
+    assert!(!root.join("packages/ui/src/icons/index.ts").exists());
+
+    // A name no project has is still an error, with suggestions from every project's entries.
+    let (code, stdout, stderr) =
+        run_exec(&["verify", "--workspace", "--skip", "iconz", "--format", "json", "--cwd", root.as_str()]);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(stdout, "");
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["code"], "firkin::config::unknown_entry");
+    assert_eq!(
+        parsed["error"]["message"],
+        "unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index"
+    );
+}
+
+#[test]
+fn workspace_skip_name_owned_by_a_failed_project_keeps_that_project_error() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["a", "b"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}\n");
+        write(&root, &format!("packages/{pkg}/src/x.ts"), "export const X = 1;\n");
+    }
+    // Only `a` has an `icons` entry, and its tsconfig does not load.
+    write(&root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "packages/a/tsconfig.json", "{ \"compilerOptions\": [ }\n");
+
+    let run = |extra: &[&str]| {
+        std::fs::remove_file(root.join("packages/b/src/index.ts")).ok();
+        let mut args = vec!["generate", "--workspace", "--format", "json", "--cwd", root.as_str()];
+        args.extend_from_slice(extra);
+        let (code, stdout, stderr) = run_exec(&args);
+        assert_eq!(stderr, "");
+        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let errors: Vec<(String, String)> = parsed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "workspace.project-error")
+            .map(|d| (d["file"].as_str().unwrap().to_owned(), d["fields"]["errorCode"].as_str().unwrap().to_owned()))
+            .collect();
+        assert!(root.join("packages/b/src/index.ts").is_file(), "b is still written");
+        (code, errors)
+    };
+
+    let without_skip = run(&[]);
+    let with_skip = run(&["--skip", "icons"]);
+    assert_eq!(without_skip.0, ExitCode::from(1));
+    assert_eq!(with_skip, without_skip);
+    assert_eq!(with_skip.1, vec![("packages/a".to_owned(), "firkin::tsconfig::load".to_owned())]);
+
+    let unchecked = |extra: &[&str]| {
+        let mut args = vec!["generate", "--workspace", "--format", "json", "--cwd", root.as_str()];
+        args.extend_from_slice(extra);
+        let parsed: serde_json::Value = serde_json::from_str(&run_exec(&args).1).unwrap();
+        parsed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "workspace.skip-unchecked")
+            .map(|d| (d["level"].as_str().unwrap().to_owned(), d["fields"]["names"].as_str().unwrap().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unchecked(&[]), Vec::<(String, String)>::new());
+    assert_eq!(unchecked(&["--skip", "icons"]), vec![("warn".to_owned(), "icons".to_owned())]);
+}
+
+#[test]
+fn explain_workspace_file_accepts_skip_name_from_another_project() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["a", "b"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/tsconfig.json"), "{}\n");
+        write(&root, &format!("packages/{pkg}/src/x.ts"), "export const X = 1;\n");
+    }
+    write(&root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+
+    let file = root.join("packages/b/src/x.ts");
+    let (code, stdout, stderr) =
+        run_exec(&["explain", "--workspace", "--skip", "icons", file.as_str(), "--cwd", root.as_str()]);
+    assert_eq!((code, stderr.as_str()), (ExitCode::SUCCESS, ""));
+    assert_eq!(stdout, "file: src/x.ts\nstatus: included in entry `index` -> src/index.ts\n");
+
+    let (code, _, stderr) = run_exec(&[
+        "explain",
+        "--workspace",
+        "--skip",
+        "nope",
+        file.as_str(),
+        "--format",
+        "json",
+        "--cwd",
+        root.as_str(),
+    ]);
+    assert_eq!(code, ExitCode::from(2));
+    let parsed: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(parsed["error"]["message"], "unknown entry `nope` in `skip` (CLI flag); entries are: icons, index");
+}
+
+#[test]
+fn explain_workspace_file_with_skip_reports_a_failed_sibling_project() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for pkg in ["a", "b"] {
+        write(
+            &root,
+            &format!("packages/{pkg}/package.json"),
+            &format!(r#"{{ "name": "@org/{pkg}", "main": "dist/index.js" }}"#),
+        );
+        write(&root, &format!("packages/{pkg}/src/x.ts"), "export const X = 1;\n");
+    }
+    write(&root, "packages/a/tsconfig.json", "{ broken json");
+    write(&root, "packages/a/firkin.toml", "[entries]\nindex = \"src/index.ts\"\nicons = \"src/icons/index.ts\"\n");
+    write(&root, "packages/b/tsconfig.json", "{}\n");
+
+    let file = root.join("packages/b/src/x.ts");
+    let (code, stdout, stderr) = run_exec(&[
+        "explain",
+        "--workspace",
+        "--skip",
+        "icns",
+        file.as_str(),
+        "--format",
+        "json",
+        "--cwd",
+        root.as_str(),
+    ]);
+    assert_eq!((code, stderr.as_str()), (ExitCode::from(1), ""));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let diagnostics = parsed["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:?}");
+    assert_eq!(
+        diagnostics[0],
+        serde_json::json!({
+            "level": "warn",
+            "code": "workspace.skip-unchecked",
+            "message": "--skip names not checked against every project because a project failed to plan: icns",
+            "fields": { "names": "icns" },
+        })
+    );
+    assert_eq!(
+        (
+            diagnostics[1]["level"].as_str(),
+            diagnostics[1]["code"].as_str(),
+            diagnostics[1]["file"].as_str(),
+            diagnostics[1]["fields"]["errorCode"].as_str(),
+        ),
+        (Some("error"), Some("workspace.project-error"), Some("packages/a"), Some("firkin::tsconfig::load"))
+    );
+    let planned: Vec<&str> =
+        parsed["projects"].as_array().unwrap().iter().map(|p| p["projectRoot"].as_str().unwrap()).collect();
+    assert_eq!(planned, vec![root.join("packages/b").as_str()]);
+}
+
+#[test]
+fn workspace_with_no_projects_treats_skip_like_no_skip() {
+    let (_dir, root) = temp_root();
+    write(&root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+
+    let without = run_exec(&["generate", "--workspace", "--cwd", root.as_str()]);
+    let with = run_exec(&["generate", "--workspace", "--skip", "icons", "--cwd", root.as_str()]);
+    assert_eq!(without.0, ExitCode::SUCCESS, "stderr: {}", without.2);
+    assert_eq!(with, without);
 }
 
 #[test]
