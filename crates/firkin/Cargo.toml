@@ -16,6 +16,8 @@ readme = "../../README.md"
 [features]
 default = ["cli"]
 cli = ["dep:clap", "dep:dialoguer", "dep:miette", "dep:signal-hook"]
+# Unstable and not part of the public API: exposes implementation modules to this crate's own tests and benches.
+internals = []
 
 [lib]
 name = "firkin"
@@ -65,6 +67,8 @@ miette = { workspace = true, optional = true }
 signal-hook = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Integration tests and benches drive pipeline stages directly.
+orin-firkin = { path = ".", default-features = false, features = ["internals"] }
 criterion.workspace = true
 insta.workspace = true
 pretty_assertions.workspace = true

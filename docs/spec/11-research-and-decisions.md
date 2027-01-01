@@ -238,6 +238,11 @@ What [08](08-napi-and-plugins.md) said and what changed:
 
 - **Cycle-cut count** ([04](04-cycles-and-diagnostics.md#silent-drops-to-fix), [02](02-baseline-behavior.md)). Wrong: a named re-export whose name only an `export *` cycle could bring in was left out and counted as `own barrel`, though no `export *` of the own barrel was on its route. The binding to the own barrel stays, since a name that comes back around a peer-barrel cycle must agree with its declaring member. Fix: such a drop is counted as `export * cycle`; a route that passes the own barrel at any point still counts as `own barrel`. tsc rejects the source re-export (`TS2305`), so the name is bound nowhere and leaving it out loses nothing.
 
+## API hygiene, M10.2 (2026-12-31)
+
+- **Diagnostic catalog** ([04](04-cycles-and-diagnostics.md#implemented-diagnostic-catalog)). Gap: the catalog missed six codes the code already emitted (`config.ignored-defaults`, `project.disabled`, `workspace.invalid-glob`, `workspace.non-utf8-path`, `workspace.skip-unchecked`, `workspace.walk-error`). Fix: they are listed, with `plan.peers-unsettled` from M9.3, and a unit test fails when the catalog and the `DiagnosticCode` enum list different codes.
+- **Tests of internals.** Narrowing the API to `pub(crate)` would cut off the integration tests and benches that drive pipeline stages directly. Fix: an unstable `internals` feature, enabled only by the crate's own dev-dependency on itself, makes those modules public again; release and NAPI builds do not enable it.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

@@ -234,7 +234,7 @@ fn apply_watch_update_reports_whether_it_registered_new_watches() {
     let mut active = ActiveWatches::default();
     let mut warnings = Vec::new();
     let mut on_cycle = |_: &[EntryGenerateResult], diags: &[Diagnostic], _: &RunStats| {
-        warnings.extend(diags.iter().map(|d| d.code.clone()));
+        warnings.extend(diags.iter().map(|d| d.code.as_str().to_owned()));
     };
     let targets = WatchTargets { project_roots: vec![project.clone()], ..WatchTargets::default() };
 
@@ -422,7 +422,7 @@ fn watch_projects_handles_atomic_save_burst_debounce_delete_recreate_and_config_
         watch_projects(&session, &request, &stop_worker, |results, diagnostics, stats| {
             let summary: Vec<(String, bool, String)> =
                 results.iter().map(|r| (r.name.clone(), r.changed, r.content.clone())).collect();
-            let codes: Vec<String> = diagnostics.iter().map(|d| d.code.clone()).collect();
+            let codes: Vec<String> = diagnostics.iter().map(|d| d.code.as_str().to_owned()).collect();
             cycle_tx.send((summary, codes, stats.clone())).expect("send watch cycle");
         })
     });
@@ -579,7 +579,7 @@ fn watch_projects_rescans_after_startup_without_repeating_the_initial_diagnostic
                     .iter()
                     .chain(results.iter().flat_map(|r| &r.diagnostics))
                     .filter(|d| !d.is_derived_info())
-                    .map(|d| d.code.clone())
+                    .map(|d| d.code.as_str().to_owned())
                     .collect();
                 codes.sort();
                 cycle_tx.send((content, codes)).expect("send watch cycle");

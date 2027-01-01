@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 
 use crate::error::Result;
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath, ResolvedEntry, ValueSource,
+    DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath, ResolvedEntry,
+    ValueSource,
 };
 
 mod explain;
@@ -239,6 +240,10 @@ pub fn is_default_floor_excluded(file_name: &str) -> bool {
 /// # Ok(())
 /// # }
 /// ```
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "every caller propagates the `Result`; dropping it is a signature change of its own"
+)]
 pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
     let mut result = ScanResult::default();
     let user_matchers = compile_user_globs(req.user_exclude_globs, &mut result.diagnostics);
@@ -246,7 +251,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
     if !req.entry.source_dir.is_dir() {
         result.diagnostics.push(Diagnostic::new(
             DiagnosticLevel::Warn,
-            "scan.missing-source-dir",
+            DiagnosticCode::ScanMissingSourceDir,
             format!(
                 "source directory `{}` does not exist; check entry `{}` output path",
                 req.entry.source_dir, req.entry.name
@@ -296,7 +301,7 @@ pub fn scan_entry(req: &ScanRequest<'_>) -> Result<ScanResult> {
             Err(err) => {
                 result.diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "scan.walk-error",
+                    DiagnosticCode::ScanWalkError,
                     format!("filesystem walk error: {err}"),
                     None,
                 ));

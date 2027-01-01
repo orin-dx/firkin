@@ -3,7 +3,7 @@
 use crate::config::{DefaultsToml, load_workspace_defaults};
 use crate::error::{FirkinError, Result};
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8, resolve_path};
-use crate::types::{Diagnostic, DiagnosticLevel};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel};
 use crate::workspace::{discover_projects, find_workspace_root, should_auto_workspace};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -112,7 +112,7 @@ impl ExecutionTarget {
         }
         let mut diag = Diagnostic::new(
             DiagnosticLevel::Info,
-            "workspace.skipped-projects",
+            DiagnosticCode::WorkspaceSkippedProjects,
             format!("skipped {} project(s)", parts.join(", ")),
             None,
         );

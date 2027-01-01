@@ -17,13 +17,15 @@ use crate::output::{
 use crate::session::{
     ExecutionTarget, MemberPlan, Session, TargetRequest, WorkspacePlanResult, resolve_execution_target,
 };
-use crate::types::{Diagnostic, DiagnosticLevel, OverrideSource};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, OverrideSource};
 use crate::watch::WatchOptions;
 
 mod args;
 mod watch;
 
-pub use self::args::{Cli, Command, GenerateArgs, OutputArgs, PipelineArgs};
+pub use self::args::{Cli, Command, PipelineArgs};
+#[cfg(any(test, feature = "internals"))]
+pub use self::args::{GenerateArgs, OutputArgs};
 use self::watch::run_watch;
 /// Runs the CLI against `std::env::args_os()` and returns the POSIX exit code (0, 1, or 2).
 pub fn run() -> ExitCode {
@@ -365,9 +367,14 @@ fn run_pipeline<W: std::io::Write>(
 }
 
 fn workspace_error_diag(project_root: &Utf8Path, err: &FirkinError) -> Diagnostic {
-    Diagnostic::new(DiagnosticLevel::Error, "workspace.project-error", err.to_string(), Some(project_root.to_owned()))
-        .with_field("errorCode", err.code())
-        .with_field("errorClass", if err.is_config_or_usage_error() { "config" } else { "runtime" })
+    Diagnostic::new(
+        DiagnosticLevel::Error,
+        DiagnosticCode::WorkspaceProjectError,
+        err.to_string(),
+        Some(project_root.to_owned()),
+    )
+    .with_field("errorCode", err.code())
+    .with_field("errorClass", if err.is_config_or_usage_error() { "config" } else { "runtime" })
 }
 
 fn workspace_exit_code(stale: bool, has_err: bool, has_config_error: bool) -> ExitCode {

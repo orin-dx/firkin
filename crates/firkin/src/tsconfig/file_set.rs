@@ -10,7 +10,7 @@ use oxc_resolver::TsConfig;
 use super::{CONFIG_DIR_VAR, LoadedTsconfig};
 use crate::error::{FirkinError, Result};
 use crate::file_io::{into_utf8_path, normalize_lexical};
-use crate::types::{Diagnostic, DiagnosticLevel};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel};
 
 #[derive(Debug, Clone)]
 pub(super) struct SymlinkRemap {
@@ -188,7 +188,7 @@ fn compile_pattern_list(
                 Err(err) => {
                     diagnostics.push(Diagnostic::new(
                         DiagnosticLevel::Warn,
-                        "tsconfig.diagnostic",
+                        DiagnosticCode::TsconfigDiagnostic,
                         format!("invalid tsconfig glob `{pattern}`: {err}"),
                         Some(tsconfig_path.to_owned()),
                     ));

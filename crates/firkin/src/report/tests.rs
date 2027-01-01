@@ -20,12 +20,16 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
 
     let file_warn = Diagnostic::new(
         DiagnosticLevel::Warn,
-        "cycle.barrel-self-import",
+        DiagnosticCode::CycleBarrelSelfImport,
         "module imports its own barrel",
         Some(base.join("src/button.ts")),
     );
-    let other_warn =
-        Diagnostic::new(DiagnosticLevel::Warn, "export.duplicate", "duplicate export", Some(base.join("src/other.ts")));
+    let other_warn = Diagnostic::new(
+        DiagnosticLevel::Warn,
+        DiagnosticCode::ExportDuplicate,
+        "duplicate export",
+        Some(base.join("src/other.ts")),
+    );
 
     let plan = ProjectPlan {
         project_root: base.clone(),
@@ -81,7 +85,7 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
         }],
         diagnostics: vec![Diagnostic::new(
             DiagnosticLevel::Info,
-            "derived.specifier-extension",
+            DiagnosticCode::DerivedSpecifierExtension,
             "derived info",
             Some(base.join("src/button.ts")),
         )],
@@ -145,13 +149,14 @@ fn generate_and_verify_reports_aggregate_counts_and_filter_derived() {
         excluded_counts,
         diagnostics: vec![Diagnostic::new(
             DiagnosticLevel::Error,
-            "cycle.export-star",
+            DiagnosticCode::CycleExportStar,
             "cycle detected",
             Some(base.join("src/a.ts")),
         )],
         omitted_exports: BTreeMap::new(),
     }];
-    let project_diags = vec![Diagnostic::new(DiagnosticLevel::Info, "derived.specifier-extension", "derived", None)];
+    let project_diags =
+        vec![Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "derived", None)];
     let stats = RunStats { files_scanned: 3, files_parsed: 2, cache_hits: 1, resolvers_created: 1 };
 
     let gen_report = GenerateReport::from_results(&base, &gen_entries, &project_diags, &stats, false);
@@ -199,8 +204,8 @@ fn explain_file_in_disabled_project_reports_project_disabled() {
 fn generate_report_has_no_error_when_only_warnings_and_infos_exist() {
     let base = Utf8PathBuf::from("/proj");
     let project_diags = vec![
-        Diagnostic::new(DiagnosticLevel::Warn, "project.warn", "warning", None),
-        Diagnostic::new(DiagnosticLevel::Info, "info.note", "note", None),
+        Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::WorkspaceSkipUnchecked, "warning", None),
+        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::ScanNestedProject, "note", None),
     ];
     let report = GenerateReport::from_results(&base, &[], &project_diags, &RunStats::default(), true);
     assert_eq!(report.diagnostics.len(), 2);
@@ -220,18 +225,18 @@ fn explain_file_matches_diagnostics_by_relative_or_canonical_path() {
     let mut plan = session.plan_project(&link, None, None, &ProjectOverrides::default()).unwrap();
     plan.diagnostics.push(Diagnostic::new(
         DiagnosticLevel::Warn,
-        "test.via-link",
+        DiagnosticCode::ExportDuplicate,
         "via link",
         Some(link.join("src/button.ts")),
     ));
     plan.diagnostics.push(Diagnostic::new(
         DiagnosticLevel::Warn,
-        "test.via-real",
+        DiagnosticCode::StarUnresolved,
         "via real",
         Some(real.join("src/button.ts")),
     ));
 
     let report = ExplainReport::from_plan(&plan, Some(Utf8Path::new("src/button.ts")), false);
     let codes: Vec<String> = report.file_query.unwrap().file_diagnostics.into_iter().map(|diag| diag.code).collect();
-    assert_eq!(codes, vec!["test.via-link".to_owned(), "test.via-real".to_owned()]);
+    assert_eq!(codes, vec!["export.duplicate".to_owned(), "star.unresolved".to_owned()]);
 }

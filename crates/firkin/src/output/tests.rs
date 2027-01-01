@@ -5,9 +5,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use super::*;
 use crate::error::FirkinError;
 use crate::types::{
-    CyclePolicy, DepthMode, Diagnostic, EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision,
-    OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, RunStats, TypeFormat,
-    ValueSource,
+    CyclePolicy, DepthMode, Diagnostic, DiagnosticCode, EntryGenerateResult, EntryPlan, EntryVerifyResult,
+    ExcludeReason, FileDecision, OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry,
+    ResolvedExtension, RunStats, TypeFormat, ValueSource,
 };
 
 fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_count: usize) -> EntryGenerateResult {
@@ -106,7 +106,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
         ],
         diagnostics: vec![Diagnostic::new(
             DiagnosticLevel::Warn,
-            "cycle.barrel-self-import",
+            DiagnosticCode::CycleBarrelSelfImport,
             "imports its own barrel",
             Some(base.join("src/a.ts")),
         )],
@@ -336,7 +336,7 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
     e2.excluded_counts.insert(ExcludeReason::Tsconfig, 1);
     e2.diagnostics.push(Diagnostic::new(
         DiagnosticLevel::Warn,
-        "cycle.barrel-self-import",
+        DiagnosticCode::CycleBarrelSelfImport,
         "imports its own barrel",
         Some(base.join("src/server.ts")),
     ));
@@ -345,15 +345,20 @@ fn render_generate_text_handles_truncation_skipped_diagnostics_verbose_and_quiet
     let entries = vec![e1, e2, e3];
 
     let project_diags = vec![
-        Diagnostic::new(DiagnosticLevel::Warn, "project.warn", "project-wide warning", None),
+        Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::WorkspaceSkipUnchecked, "project-wide warning", None),
         Diagnostic::new(
             DiagnosticLevel::Error,
-            "cycle.export-star",
+            DiagnosticCode::CycleExportStar,
             "cycle detected",
             Some(base.join("src/broken.ts")),
         ),
-        Diagnostic::new(DiagnosticLevel::Info, "derived.specifier", "derived specifier note", None),
-        Diagnostic::new(DiagnosticLevel::Info, "info.note", "non-derived note", None),
+        Diagnostic::new(
+            DiagnosticLevel::Info,
+            DiagnosticCode::DerivedSpecifierExtension,
+            "derived specifier note",
+            None,
+        ),
+        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::ScanNestedProject, "non-derived note", None),
     ];
     let stats = RunStats { files_scanned: 10, files_parsed: 7, cache_hits: 3, resolvers_created: 2 };
 
@@ -410,13 +415,18 @@ fn render_generate_json_includes_diagnostics_skipped_files_and_verbose_filtering
     let mut e1 = sample_generate_entry("index", base.join("src/index.ts"), true, 3);
     e1.excluded_counts.insert(ExcludeReason::DefaultFloor, 2);
     e1.diagnostics.push(
-        Diagnostic::new(DiagnosticLevel::Warn, "cycle.barrel-self-import", "self import", Some(base.join("src/a.ts")))
-            .with_field("target", "src/index.ts"),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::CycleBarrelSelfImport,
+            "self import",
+            Some(base.join("src/a.ts")),
+        )
+        .with_field("target", "src/index.ts"),
     );
 
     let project_diags = vec![
-        Diagnostic::new(DiagnosticLevel::Error, "project.err", "fatal issue", None),
-        Diagnostic::new(DiagnosticLevel::Info, "derived.strip", "derived stripInternal", None),
+        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WorkspaceProjectError, "fatal issue", None),
+        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedLazyBarrel, "derived stripInternal", None),
     ];
     let stats = RunStats { files_scanned: 5, files_parsed: 4, cache_hits: 1, resolvers_created: 1 };
 
@@ -460,11 +470,11 @@ fn render_generate_toon_renders_truncation_diagnostics_and_error_level() {
     let diags = vec![
         Diagnostic::new(
             DiagnosticLevel::Error,
-            "cycle.barrel-self-import",
+            DiagnosticCode::CycleBarrelSelfImport,
             "imports its own barrel",
             Some(base.join("src/a.ts")),
         ),
-        Diagnostic::new(DiagnosticLevel::Warn, "project.warn", "workspace warning", None),
+        Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::WorkspaceSkipUnchecked, "workspace warning", None),
     ];
 
     let toon = render_generate(
@@ -479,7 +489,7 @@ fn render_generate_toon_renders_truncation_diagnostics_and_error_level() {
     assert!(toon.contains("pass --limit 2"));
     assert!(toon.contains("skipped: 2"));
     assert!(toon.contains("diagnostics[1]{level,code,file,message}:"));
-    assert!(toon.contains("warn,project.warn,"));
+    assert!(toon.contains("warn,workspace.skip-unchecked,"));
 }
 
 #[test]
@@ -510,9 +520,19 @@ fn render_verify_text_handles_in_sync_stale_diff_only_diagnostics_and_quiet() {
         vec!["OldThing".to_owned()],
     );
     let diags = vec![
-        Diagnostic::new(DiagnosticLevel::Warn, "warn.code", "warning detail", Some(base.join("src/a.ts"))),
-        Diagnostic::new(DiagnosticLevel::Error, "err.code", "error detail", Some(base.join("src/b.ts"))),
-        Diagnostic::new(DiagnosticLevel::Info, "derived.ext", "derived ext", None),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::ExportDuplicate,
+            "warning detail",
+            Some(base.join("src/a.ts")),
+        ),
+        Diagnostic::new(
+            DiagnosticLevel::Error,
+            DiagnosticCode::ParseSyntaxError,
+            "error detail",
+            Some(base.join("src/b.ts")),
+        ),
+        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "derived ext", None),
     ];
 
     let stale_text = render_verify(
@@ -569,7 +589,7 @@ fn render_verify_json_and_toon_cover_in_sync_and_stale_states() {
     stale_entry.diff = "+ MissingOne\n- ExtraOne".to_owned();
     stale_entry.diagnostics.push(Diagnostic::new(
         DiagnosticLevel::Warn,
-        "cycle.barrel-self-import",
+        DiagnosticCode::CycleBarrelSelfImport,
         "self import",
         Some(base.join("src/a.ts")),
     ));
@@ -846,7 +866,7 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
     let plan = sample_plan(Some(("tsconfig.json", &[])), true);
     let err_diag = Diagnostic::new(
         DiagnosticLevel::Error,
-        "workspace.project-error",
+        DiagnosticCode::WorkspaceProjectError,
         "bad tsconfig",
         Some(base.join("packages/broken")),
     );

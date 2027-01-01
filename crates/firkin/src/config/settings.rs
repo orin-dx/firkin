@@ -5,7 +5,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use super::entries::resolve_entries;
 use super::firkin_toml::{DefaultsToml, FirkinToml};
 use super::package_json::{PackageJsonInfo, read_nearest_package_type};
-use super::{ProjectOverrides, ScopedOverrides, SkipScope};
+use super::{ProjectOverrides, ScopedOverrides};
 use crate::error::Result;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
@@ -15,6 +15,7 @@ use crate::types::{
 
 /// Resolves effective [`ProjectSettings`] with full provenance across overrides, project config,
 /// workspace defaults, `tsconfig.json`, `package.json`, and built-in defaults.
+#[cfg(any(test, feature = "internals"))]
 pub fn resolve_project_settings(
     project_root: &Utf8Path,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
@@ -29,7 +30,7 @@ pub fn resolve_project_settings(
         workspace_defaults,
         tsconfig,
         pkg_json,
-        ScopedOverrides { overrides, skip_scope: SkipScope::Project },
+        ScopedOverrides { overrides, skip_scope: super::SkipScope::Project },
     )
 }
 

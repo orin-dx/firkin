@@ -26,7 +26,7 @@ use super::resolve::{
 };
 use super::{PerFileOutcome, SharedEnv};
 use crate::file_io::into_utf8_path;
-use crate::types::{Diagnostic, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
 
 /// Classification of a star re-export target lookup.
 pub(super) enum StarResolution {
@@ -53,7 +53,7 @@ pub(super) fn analyze_one_file(
                 let file_rel = format_rel_path(&norm_path, &env.norm_root);
                 let diag = Diagnostic::new(
                     DiagnosticLevel::Error,
-                    "io.read-error",
+                    DiagnosticCode::IoReadError,
                     format!("failed to read source file: {err}"),
                     Some(file_rel),
                 );
@@ -140,7 +140,7 @@ impl Frame {
             if parse.has_export_assignment {
                 items.push(StarItem::Diagnostic(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "export.unsupported-assignment",
+                    DiagnosticCode::ExportUnsupportedAssignment,
                     "CommonJS `export =` assignment cannot be re-exported as an ES named export; use ES `export` declarations or exclude this file",
                     Some(format_rel_path(&path, norm_root)),
                 )));
@@ -149,7 +149,7 @@ impl Frame {
             let joined = parse.parse_errors.join("; ");
             items.push(StarItem::Diagnostic(Diagnostic::new(
                 DiagnosticLevel::Error,
-                "parse.syntax-error",
+                DiagnosticCode::ParseSyntaxError,
                 format!("parse error: {joined}; fix the syntax error so exports can be analyzed"),
                 Some(format_rel_path(&path, norm_root)),
             )));
@@ -510,7 +510,7 @@ impl<'w, 'e> StarWalk<'w, 'e> {
         from.items.push(StarItem::Diagnostic(
             Diagnostic::new(
                 DiagnosticLevel::Warn,
-                "star.unresolved",
+                DiagnosticCode::StarUnresolved,
                 format!(
                     "cannot enumerate exports from bare specifier `{specifier}` in `export *`; replace with explicit named re-exports"
                 ),
@@ -537,8 +537,9 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 None,
             ),
         };
-        let mut diag = Diagnostic::new(DiagnosticLevel::Warn, "star.missing-target", message, Some(file_rel))
-            .with_field("specifier", specifier);
+        let mut diag =
+            Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::StarMissingTarget, message, Some(file_rel))
+                .with_field("specifier", specifier);
         if let Some(tried_rel) = tried_field {
             diag = diag.with_field("tried", tried_rel.as_str());
         }

@@ -1,11 +1,9 @@
 //! Target resolution and planning: the CLI's single-project or workspace decision, then one plan per project.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use firkin::Session;
 use firkin::error::FirkinError;
-use firkin::file_io::canonicalize_best_effort;
-use firkin::session::{ExecutionTarget, TargetRequest, resolve_execution_target};
 use firkin::types::{Diagnostic, ProjectPlan};
+use firkin::{ExecutionTarget, Session, TargetRequest, canonicalize_best_effort, resolve_execution_target};
 
 use crate::ParsedOptions;
 

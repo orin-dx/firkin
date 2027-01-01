@@ -10,7 +10,7 @@ use ignore::DirEntry;
 use rustc_hash::FxHashSet;
 
 use crate::file_io::{is_ts_project_dir, is_ts_source_file};
-use crate::types::{DepthMode, Diagnostic, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath};
+use crate::types::{DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, ExcludeReason, FileDecision, RelativePath};
 
 #[derive(Default)]
 pub(super) struct FilterState {
@@ -117,7 +117,7 @@ pub(super) fn compile_user_globs(patterns: &[String], diagnostics: &mut Vec<Diag
                 diagnostics.push(
                     Diagnostic::new(
                         DiagnosticLevel::Warn,
-                        "scan.invalid-pattern",
+                        DiagnosticCode::ScanInvalidPattern,
                         format!("invalid exclude pattern `{pattern}`: {err}; fix or remove the pattern"),
                         None,
                     )
@@ -163,7 +163,7 @@ pub(super) fn filter_dir_entry(config: &DirFilterConfig, dir_entry: &DirEntry) -
                 guard.probed_dirs.push(utf8_path.to_owned());
                 guard.diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Info,
-                    "scan.nested-project",
+                    DiagnosticCode::ScanNestedProject,
                     format!("skipping nested project at `{utf8_path}` (contains package.json and tsconfig.json)"),
                     Some(utf8_path.to_owned()),
                 ));
@@ -296,7 +296,7 @@ pub(super) fn push_non_utf8_diagnostic(diagnostics: &mut Vec<Diagnostic>, path: 
     diagnostics.push(
         Diagnostic::new(
             DiagnosticLevel::Warn,
-            "scan.non-utf8-path",
+            DiagnosticCode::ScanNonUtf8Path,
             format!("skipping non-UTF-8 path `{lossy}`; rename the path to valid UTF-8"),
             None,
         )

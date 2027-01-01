@@ -7,7 +7,7 @@ use super::SharedEnv;
 use super::binding::StarConflict;
 use super::parse::RecordedImport;
 use super::resolve::{format_rel_path, resolve_barrel_target};
-use crate::types::{CyclePolicy, Diagnostic, DiagnosticLevel};
+use crate::types::{CyclePolicy, Diagnostic, DiagnosticCode, DiagnosticLevel};
 
 /// Reports a name two `export *` targets of `file` bind to different declarations, which ECMA-262 leaves out.
 pub(super) fn ambiguous_star_diagnostic(file: &Utf8Path, conflict: &StarConflict, norm_root: &Utf8Path) -> Diagnostic {
@@ -16,7 +16,7 @@ pub(super) fn ambiguous_star_diagnostic(file: &Utf8Path, conflict: &StarConflict
     let name = &conflict.name;
     Diagnostic::new(
         DiagnosticLevel::Warn,
-        "export.duplicate",
+        DiagnosticCode::ExportDuplicate,
         format!(
             "`export *` binds \"{name}\" to both \"{first}\" and \"{second}\", so the name is ambiguous and left out; re-export the one you mean by name"
         ),
@@ -67,7 +67,7 @@ pub(super) fn emit_star_cycle_diagnostics(
         diagnostics.push(
             Diagnostic::new(
                 level,
-                "cycle.export-star",
+                DiagnosticCode::CycleExportStar,
                 format!("export * cycle: {chain_str}; no exports are collected beyond the cycle cut point"),
                 Some(first),
             )
@@ -112,23 +112,23 @@ pub(super) fn barrel_import_diagnostics(
         let spec = &import.specifier;
         let (code, message) = match (is_own_barrel, import.is_type_only) {
             (true, true) => (
-                "cycle.barrel-self-import",
+                DiagnosticCode::CycleBarrelSelfImport,
                 format!(
                     "type-only import of barrel {barrel_rel} (specifier `{spec}`); erased at emit, prefer importing the source module directly"
                 ),
             ),
             (true, false) => (
-                "cycle.barrel-self-import",
+                DiagnosticCode::CycleBarrelSelfImport,
                 format!(
                     "imports barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
                 ),
             ),
             (false, true) => (
-                "cycle.peer-barrel-import",
+                DiagnosticCode::CyclePeerBarrelImport,
                 format!("type-only import of peer barrel {barrel_rel} (specifier `{spec}`); erased at emit"),
             ),
             (false, false) => (
-                "cycle.peer-barrel-import",
+                DiagnosticCode::CyclePeerBarrelImport,
                 format!(
                     "imports peer barrel {barrel_rel} (specifier `{spec}`); import the source module directly to avoid circular initialization"
                 ),

@@ -12,7 +12,9 @@ use crate::error::Result;
 use crate::file_io::canonicalize_best_effort;
 use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, exclude_reason, scan_entry};
-use crate::types::{Diagnostic, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectSettings, ResolvedEntry};
+use crate::types::{
+    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectSettings, ResolvedEntry,
+};
 
 /// What every entry of one project shares while it is planned.
 pub(super) struct ProjectScope<'a> {
@@ -45,7 +47,7 @@ fn empty_tsconfig_match_diagnostic(
     }
     Some(Diagnostic::new(
         DiagnosticLevel::Warn,
-        "scan.empty-tsconfig-match",
+        DiagnosticCode::ScanEmptyTsconfigMatch,
         format!("tsconfig.json excluded all candidate files in `{source_dir}`; check {}", ts.selection_fields()),
         Some(source_dir.to_owned()),
     ))

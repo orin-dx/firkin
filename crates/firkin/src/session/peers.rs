@@ -7,7 +7,7 @@ use super::Session;
 use super::entry::{PlannedEntry, ProjectScope};
 use crate::error::Result;
 use crate::file_io::{ContentHash, canonicalize_best_effort};
-use crate::types::{Diagnostic, DiagnosticLevel, ResolvedEntry};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ResolvedEntry};
 
 impl Session {
     /// Plans `entries`, then replans each entry that read a peer barrel, in dependency order, against the peers'
@@ -188,7 +188,7 @@ fn unsettled_diagnostic(mut names: Vec<String>, why: &str) -> Diagnostic {
     let list = names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
     Diagnostic::new(
         DiagnosticLevel::Warn,
-        "plan.peers-unsettled",
+        DiagnosticCode::PlanPeersUnsettled,
         format!(
             "entries {list} re-export peer barrels whose plans never settle ({why}); their barrels are from the last \
              pass"

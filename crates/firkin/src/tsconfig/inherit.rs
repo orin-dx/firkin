@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::error::{FirkinError, Result};
 use crate::file_io::{canonicalize_best_effort, into_utf8_path, normalize_lexical};
-use crate::types::{Diagnostic, DiagnosticLevel};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel};
 
 #[derive(Debug, Clone)]
 pub(super) enum FieldState<T> {
@@ -106,7 +106,7 @@ impl<'a> ExtraFieldsLoader<'a> {
             Err(reason) => {
                 self.diagnostics.push(Diagnostic::new(
                     DiagnosticLevel::Warn,
-                    "tsconfig.diagnostic",
+                    DiagnosticCode::TsconfigDiagnostic,
                     format!("failed to parse extended tsconfig `{utf8_path}`: {reason}"),
                     Some(utf8_path),
                 ));

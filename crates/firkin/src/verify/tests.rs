@@ -1,7 +1,7 @@
 use camino::Utf8PathBuf;
 
 use super::*;
-use crate::types::{DiagnosticLevel, ExportKind};
+use crate::types::{DiagnosticCode, DiagnosticLevel, ExportKind};
 
 fn export_items(names: &[&str]) -> Vec<ExportItem> {
     names.iter().map(|&name| ExportItem { name: name.to_owned(), kind: ExportKind::Value, origin: None }).collect()
@@ -185,10 +185,25 @@ fn trailing_newline_only_drift_produces_non_empty_diff() {
 #[test]
 fn prior_diagnostics_are_preserved_and_sorted_deterministically() {
     let prior = vec![
-        Diagnostic::new(DiagnosticLevel::Warn, "z.code", "msg b", Some(Utf8PathBuf::from("src/b.ts"))),
-        Diagnostic::new(DiagnosticLevel::Warn, "a.code", "msg 2", Some(Utf8PathBuf::from("src/a.ts"))),
-        Diagnostic::new(DiagnosticLevel::Warn, "a.code", "msg 1", Some(Utf8PathBuf::from("src/a.ts"))),
-        Diagnostic::new(DiagnosticLevel::Info, "derived.ext", "info", None),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::StarUnresolved,
+            "msg b",
+            Some(Utf8PathBuf::from("src/b.ts")),
+        ),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::ConfigUnmatchedOmit,
+            "msg 2",
+            Some(Utf8PathBuf::from("src/a.ts")),
+        ),
+        Diagnostic::new(
+            DiagnosticLevel::Warn,
+            DiagnosticCode::ConfigUnmatchedOmit,
+            "msg 1",
+            Some(Utf8PathBuf::from("src/a.ts")),
+        ),
+        Diagnostic::new(DiagnosticLevel::Info, DiagnosticCode::DerivedSpecifierExtension, "info", None),
     ];
 
     let in_sync = verify_entry(

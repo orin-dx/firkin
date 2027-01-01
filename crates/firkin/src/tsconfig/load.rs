@@ -16,7 +16,7 @@ use super::file_set::{
 use super::inherit::load_extra_fields;
 use crate::error::{FirkinError, Result};
 use crate::file_io::{into_utf8_path, normalize_lexical};
-use crate::types::{Diagnostic, DiagnosticLevel};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel};
 
 /// Builds an `oxc_resolver` [`Resolver`] configured for TypeScript module resolution.
 ///
@@ -116,7 +116,7 @@ pub fn load_tsconfig(path: &Utf8Path) -> Result<(LoadedTsconfig, Arc<Resolver>)>
         let diag_path = into_utf8_path(diag.path.clone())?;
         diagnostics.push(Diagnostic::new(
             DiagnosticLevel::Warn,
-            "tsconfig.diagnostic",
+            DiagnosticCode::TsconfigDiagnostic,
             diag.error.to_string(),
             Some(diag_path),
         ));
@@ -245,7 +245,7 @@ fn push_unscanned_source_diagnostics(
     if allow_js == Some(true) {
         diagnostics.push(Diagnostic::new(
             DiagnosticLevel::Info,
-            "tsconfig.allow-js",
+            DiagnosticCode::TsconfigAllowJs,
             "tsconfig enables allowJs, but .js and .jsx files are not currently scanned.",
             Some(tsconfig_path.to_owned()),
         ));
@@ -253,7 +253,7 @@ fn push_unscanned_source_diagnostics(
     if !content_mappers.is_empty() {
         diagnostics.push(Diagnostic::new(
             DiagnosticLevel::Info,
-            "tsconfig.content-mappers",
+            DiagnosticCode::TsconfigContentMappers,
             "tsconfig defines contentMappers, but non-TypeScript mapped extensions are not currently scanned.",
             Some(tsconfig_path.to_owned()),
         ));

@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::output::{RenderFormat, RenderOptions, render_explain, render_generate, render_verify};
 use firkin::types::{
-    CyclePolicy, DepthMode, Diagnostic, DiagnosticLevel, EntryGenerateResult, EntryPlan, EntryVerifyResult,
-    ExcludeReason, FileDecision, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry, ResolvedExtension, RunStats,
-    TypeFormat, ValueSource,
+    CyclePolicy, DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, EntryPlan,
+    EntryVerifyResult, ExcludeReason, FileDecision, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry,
+    ResolvedExtension, RunStats, TypeFormat, ValueSource,
 };
 
 fn opts(format: RenderFormat) -> RenderOptions {
@@ -32,7 +32,7 @@ fn sample_generate_fixture() -> (Utf8PathBuf, Vec<EntryGenerateResult>, RunStats
             excluded_counts,
             diagnostics: vec![Diagnostic::new(
                 DiagnosticLevel::Warn,
-                "cycle.barrel-self-import",
+                DiagnosticCode::CycleBarrelSelfImport,
                 "module imports its own barrel",
                 Some(base.join("src/button.ts")),
             )],
@@ -74,7 +74,7 @@ fn sample_verify_fixture() -> (Utf8PathBuf, Vec<EntryVerifyResult>, RunStats) {
             extra_exports: vec!["OldThing".to_owned()],
             diagnostics: vec![Diagnostic::new(
                 DiagnosticLevel::Warn,
-                "cycle.barrel-self-import",
+                DiagnosticCode::CycleBarrelSelfImport,
                 "component imports its own barrel",
                 Some(base.join("src/ui/tooltip.ts")),
             )],

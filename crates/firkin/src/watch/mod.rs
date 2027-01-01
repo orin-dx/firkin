@@ -12,7 +12,7 @@ use crate::error::{FirkinError, Result};
 use crate::file_io::{FileIoError, FileIoOp, is_ts_source_file, is_tsconfig_filename, normalize_lexical};
 use crate::scanner::DEFAULT_DENY_DIRS;
 use crate::session::{ExecutionTarget, Session};
-use crate::types::{Diagnostic, DiagnosticLevel, EntryGenerateResult, RunStats};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, RunStats};
 
 mod cycle;
 mod events;
@@ -212,7 +212,8 @@ where
                 pending.reload_target = false;
                 if let Err(err) = refresh_target(&mut target) {
                     last_cycle_had_error = true;
-                    let diag = Diagnostic::new(DiagnosticLevel::Error, "watch.cycle-error", err.to_string(), None);
+                    let diag =
+                        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WatchCycleError, err.to_string(), None);
                     on_cycle(&[], &[diag], &RunStats::default());
                     continue;
                 }
@@ -244,7 +245,8 @@ where
                 Err(err) => {
                     let cycle_stats = session.stats_since(&cycle_baseline);
                     last_cycle_had_error = true;
-                    let diag = Diagnostic::new(DiagnosticLevel::Error, "watch.cycle-error", err.to_string(), None);
+                    let diag =
+                        Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::WatchCycleError, err.to_string(), None);
                     on_cycle(&[], &[diag], &cycle_stats);
                 }
             }

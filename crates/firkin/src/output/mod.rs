@@ -38,6 +38,7 @@ pub enum RenderFormat {
 
 impl RenderFormat {
     /// Parses a format string (`text`, `json`, `toon`).
+    #[cfg(any(test, feature = "internals"))]
     pub fn parse(value: &str) -> Result<Self> {
         match value {
             "text" => Ok(Self::Text),

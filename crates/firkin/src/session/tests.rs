@@ -7,7 +7,7 @@ use super::*;
 use crate::config::{CliOverrides, DefaultsToml, ProjectOverrides};
 use crate::error::FirkinError;
 use crate::file_io;
-use crate::types::{Diagnostic, DiagnosticLevel, ExcludeReason, ResolvedExtension};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ExcludeReason, ResolvedExtension};
 
 #[test]
 fn session_clear_cache_and_aggregate_excluded_counts_work() {
@@ -420,7 +420,7 @@ fn workspace_target(skipped_disabled: usize, skipped_non_library: usize) -> Exec
         skipped_non_library,
         discovery_diagnostics: vec![Diagnostic::new(
             DiagnosticLevel::Warn,
-            "workspace.walk-error",
+            DiagnosticCode::WorkspaceWalkError,
             "walk failed",
             None,
         )],
@@ -475,7 +475,7 @@ fn empty_tsconfig_match_through_files_warns_and_names_files() {
         diags,
         vec![Diagnostic::new(
             DiagnosticLevel::Warn,
-            "scan.empty-tsconfig-match",
+            DiagnosticCode::ScanEmptyTsconfigMatch,
             format!("tsconfig.json excluded all candidate files in `{root}/src`; check `files`"),
             Some(root.join("src")),
         )]
@@ -484,7 +484,8 @@ fn empty_tsconfig_match_through_files_warns_and_names_files() {
 
 #[test]
 fn discovery_diagnostics_are_returned_for_workspace_targets_only() {
-    let codes: Vec<_> = workspace_target(0, 0).discovery_diagnostics().iter().map(|d| d.code.clone()).collect();
+    let codes: Vec<_> =
+        workspace_target(0, 0).discovery_diagnostics().iter().map(|d| d.code.as_str().to_owned()).collect();
     assert_eq!(codes, vec!["workspace.walk-error".to_owned()]);
 
     let single = ExecutionTarget::Single {
@@ -668,7 +669,7 @@ fn empty_tsconfig_match_through_include_warns_and_names_include_and_exclude() {
         diags,
         vec![Diagnostic::new(
             DiagnosticLevel::Warn,
-            "scan.empty-tsconfig-match",
+            DiagnosticCode::ScanEmptyTsconfigMatch,
             format!("tsconfig.json excluded all candidate files in `{root}/src`; check `include`/`exclude`"),
             Some(root.join("src")),
         )]
@@ -682,7 +683,7 @@ fn empty_tsconfig_match_through_files_and_include_names_all_three_fields() {
         diags,
         vec![Diagnostic::new(
             DiagnosticLevel::Warn,
-            "scan.empty-tsconfig-match",
+            DiagnosticCode::ScanEmptyTsconfigMatch,
             format!("tsconfig.json excluded all candidate files in `{root}/src`; check `files`/`include`/`exclude`"),
             Some(root.join("src")),
         )]
