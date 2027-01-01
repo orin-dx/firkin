@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "isolatedModules": true },
+  "include": [],
+  "files": ["src/index.ts"]
+}
