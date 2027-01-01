@@ -28,26 +28,13 @@ const {
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BIN_SCRIPT = path.join(PACKAGE_ROOT, "bin", "firkin.mjs");
 
-const ALL_DENY_DIRS = [
-  "node_modules",
-  ".git",
-  ".svn",
-  ".hg",
-  "dist",
-  "build",
-  "out",
-  "target",
-  ".cache",
-  ".turbo",
-  ".moon",
-  ".next",
-  ".nuxt",
-  ".vite",
-  "coverage",
-];
-
 function makeGenerateResult(overrides = {}) {
   return {
+    root: "/project",
+    inputs: [],
+    unplannedRoots: [],
+    memberParentDirs: [],
+    workspaceMarkers: [],
     entries: [],
     written: 0,
     unchanged: 0,
@@ -64,36 +51,60 @@ function makeGenerateResult(overrides = {}) {
   };
 }
 
-function createMockBinding(generateImpl) {
+function entry(file, changed = true, exportCount = 1) {
+  return { name: path.basename(file, ".ts"), file, changed, exportCount, diagnostics: [] };
+}
+
+/**
+ * A binding whose `generateAsync` calls `generateImpl` (sync result or throw) and resolves on the next macrotask,
+ * or, with `{ manual: true }`, only when the test calls `release()`.
+ */
+function createMockBinding(generateImpl, { manual = false } = {}) {
   const calls = [];
+  const waiting = [];
   const binding = {
-    generate(options) {
+    generate() {
+      throw new Error("plugins must call generateAsync");
+    },
+    generateAsync(options) {
       calls.push(options);
-      return generateImpl ? generateImpl(options) : makeGenerateResult();
+      return new Promise((resolve, reject) => {
+        const settle = () => {
+          try {
+            resolve(generateImpl ? generateImpl(options) : makeGenerateResult());
+          } catch (error) {
+            reject(error);
+          }
+        };
+        if (manual) {
+          waiting.push(settle);
+        } else {
+          setTimeout(settle, 0);
+        }
+      });
     },
     verify() {
-      return {
-        inSync: true,
-        entries: [],
-        stale: 0,
-        diagnostics: [],
-        stats: { filesScanned: 0, filesParsed: 0, cacheHits: 0, resolversCreated: 0 },
-      };
+      throw new Error("plugins never verify");
     },
     explain() {
-      return {
-        projectRoot: "/project",
-        tsconfig: "tsconfig.json",
-        tsconfigExtends: [],
-        settings: [],
-        entries: [],
-        matchedFiles: 0,
-        excludedFiles: {},
-      };
+      throw new Error("plugins never explain");
     },
     clearCache() {},
   };
-  return { binding, calls };
+  async function release() {
+    const settle = waiting.shift();
+    assert.ok(settle, "no generateAsync call is waiting");
+    settle();
+    await settled();
+  }
+  return { binding, calls, release, waiting };
+}
+
+/** Lets every pending promise callback and timer of zero delay run. */
+async function settled() {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
 }
 
 function createMockServer(moduleMap = new Map(), { withWatcher = false } = {}) {
@@ -125,6 +136,28 @@ function createMockServer(moduleMap = new Map(), { withWatcher = false } = {}) {
     }
   }
   return { server, invalidated, listeners, emitWatch };
+}
+
+const ROOT = "/workspace/pkg";
+const at = (rel) => path.join(ROOT, rel);
+
+/** The last result of a project with entry `src/index.ts` over `src/a.ts`, reaching `shared/b.ts` by `export *`. */
+function resultWithInputs(overrides = {}) {
+  return makeGenerateResult({
+    root: ROOT,
+    inputs: [
+      at("firkin.toml"),
+      at("package.json"),
+      at("shared/b.ts"),
+      at("src"),
+      at("src/a.ts"),
+      at("src/index.ts"),
+      at("tsconfig.json"),
+    ],
+    entries: [entry("src/index.ts")],
+    written: 1,
+    ...overrides,
+  });
 }
 
 describe("resolvePlatformPackage and loader", () => {
@@ -225,91 +258,59 @@ describe("bin/firkin.mjs launcher", () => {
   });
 });
 
+
 describe("firkinPlugin (Vite)", () => {
   it("returns the expected plugin shape including configResolved", () => {
     const { binding } = createMockBinding();
     const plugin = firkinPlugin({}, { binding });
     assert.equal(plugin.name, "firkin");
     assert.equal(plugin.enforce, "pre");
-    assert.equal(typeof plugin.config, "function");
-    assert.equal(typeof plugin.configResolved, "function");
-    assert.equal(typeof plugin.configureServer, "function");
-    assert.equal(typeof plugin.buildStart, "function");
-    assert.equal(typeof plugin.handleHotUpdate, "function");
-  });
-
-  it("normalizes string, array, record, and absent build.lib.entry as fallback defaultEntries", () => {
-    // string
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinPlugin({}, { binding });
-      plugin.config({ build: { lib: { entry: "src/index.ts" } } });
-      plugin.buildStart();
-      assert.equal(calls[0]?.entries, undefined);
-      assert.deepEqual(calls[0]?.defaultEntries, { index: "src/index.ts" });
-    }
-
-    // array
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinPlugin({}, { binding });
-      plugin.config({
-        build: { lib: { entry: ["src/index.ts", "src/server.ts", "src/client.ts"] } },
-      });
-      plugin.buildStart();
-      assert.equal(calls[0]?.entries, undefined);
-      assert.deepEqual(calls[0]?.defaultEntries, {
-        index: "src/index.ts",
-        entry1: "src/server.ts",
-        entry2: "src/client.ts",
-      });
-    }
-
-    // record
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinPlugin({}, { binding });
-      plugin.config({
-        build: { lib: { entry: { index: "src/index.ts", icons: "src/icons/index.ts" } } },
-      });
-      plugin.buildStart();
-      assert.equal(calls[0]?.entries, undefined);
-      assert.deepEqual(calls[0]?.defaultEntries, {
-        index: "src/index.ts",
-        icons: "src/icons/index.ts",
-      });
-    }
-
-    // absent
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinPlugin({}, { binding });
-      plugin.config({});
-      plugin.buildStart();
-      assert.equal(calls[0]?.entries, undefined);
-      assert.equal(calls[0]?.defaultEntries, undefined);
+    for (const hook of ["config", "configResolved", "configureServer", "buildStart", "handleHotUpdate"]) {
+      assert.equal(typeof plugin[hook], "function", hook);
     }
   });
 
-  it("honors root and build.lib.entry supplied later via configResolved", () => {
+  it("normalizes string, array, record, and absent build.lib.entry as fallback defaultEntries", async () => {
+    const cases = [
+      ["src/index.ts", { index: "src/index.ts" }],
+      [
+        ["src/index.ts", "src/server.ts", "src/client.ts"],
+        { index: "src/index.ts", entry1: "src/server.ts", entry2: "src/client.ts" },
+      ],
+      [
+        { index: "src/index.ts", icons: "src/icons/index.ts" },
+        { index: "src/index.ts", icons: "src/icons/index.ts" },
+      ],
+      [undefined, undefined],
+    ];
+    for (const [libEntry, expected] of cases) {
+      const { binding, calls } = createMockBinding();
+      const plugin = firkinPlugin({}, { binding, stdout: () => {} });
+      plugin.config(libEntry === undefined ? {} : { build: { lib: { entry: libEntry } } });
+      await plugin.buildStart();
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].entries, undefined);
+      assert.deepEqual(calls[0].defaultEntries, expected);
+    }
+  });
+
+  it("honors root and build.lib.entry supplied later via configResolved", async () => {
     const { binding, calls } = createMockBinding();
     const plugin = firkinPlugin({}, { binding });
-
-    // Initial config has neither root nor lib.entry (as when another preset adds them).
     plugin.config({});
     plugin.configResolved({
       root: "/workspace/preset-lib",
       command: "build",
       build: { lib: { entry: "/workspace/preset-lib/src/public.ts" } },
     });
-    plugin.buildStart();
+    await plugin.buildStart();
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0]?.cwd, "/workspace/preset-lib");
-    assert.deepEqual(calls[0]?.defaultEntries, { index: "src/public.ts" });
+    assert.equal(calls[0].cwd, "/workspace/preset-lib");
+    assert.deepEqual(calls[0].defaultEntries, { index: "src/public.ts" });
   });
 
-  it("forwards plugin options verbatim and prefers explicit options.entries over build.lib.entry", () => {
+  it("forwards plugin options verbatim and prefers explicit options.entries over build.lib.entry", async () => {
     const { binding, calls } = createMockBinding();
     const options = {
       cwd: "/repo/pkg",
@@ -326,123 +327,68 @@ describe("firkinPlugin (Vite)", () => {
     };
     const plugin = firkinPlugin(options, { binding });
     plugin.config({ root: "/other/root", build: { lib: { entry: "src/ignored.ts" } } });
-    plugin.buildStart();
+    await plugin.buildStart();
 
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], options);
   });
 
-  it("logs changed barrels and diagnostics by severity, throws on error diagnostics in build mode, and stays alive in serve/HMR", () => {
+  it("logs changed barrels and diagnostics by severity, rejects on error diagnostics in build mode, and stays alive in serve mode", async () => {
     const resultWithError = makeGenerateResult({
-      entries: [
-        {
-          name: "index",
-          file: "src/index.ts",
-          changed: true,
-          exportCount: 42,
-          diagnostics: [],
-        },
-        {
-          name: "server",
-          file: "src/server.ts",
-          changed: false,
-          exportCount: 5,
-          diagnostics: [],
-        },
-      ],
+      entries: [entry("src/index.ts", true, 42), entry("src/server.ts", false, 5)],
       written: 1,
       unchanged: 1,
       diagnostics: [
-        {
-          level: "warn",
-          code: "cycle.self-barrel",
-          file: "src/components/Button.tsx",
-          message: "imports its own barrel src/index.ts",
-        },
-        {
-          level: "error",
-          code: "parse.syntax-error",
-          file: "src/broken.ts",
-          message: "unexpected token",
-        },
-        {
-          level: "info",
-          code: "derived.extension",
-          message: "using .js specifiers",
-        },
+        { level: "warn", code: "cycle.self-barrel", file: "src/components/Button.tsx", message: "imports its own barrel src/index.ts" },
+        { level: "error", code: "parse.syntax-error", file: "src/broken.ts", message: "unexpected token" },
+        { level: "info", code: "derived.extension", message: "using .js specifiers" },
       ],
     });
 
-    // Build mode: logs stdout/stderr AND throws summarizing the error diagnostic.
     {
       const stdout = [];
       const stderr = [];
       const { binding } = createMockBinding(() => resultWithError);
       const plugin = firkinPlugin(
-        { cwd: "/workspace/err-build" },
-        {
-          binding,
-          stdout: (line) => stdout.push(line),
-          stderr: (line) => stderr.push(line),
-        },
+        {},
+        { binding, stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) },
       );
-      plugin.configResolved({
-        root: "/workspace/err-build",
-        command: "build",
-        build: { lib: { entry: "src/index.ts" } },
+      plugin.configResolved({ root: "/workspace/err-build", command: "build" });
+      await assert.rejects(plugin.buildStart(), {
+        message: "firkin failed with 1 error diagnostic: [parse.syntax-error] src/broken.ts: unexpected token",
       });
-
-      assert.throws(
-        () => plugin.buildStart(),
-        (err) => {
-          assert.match(err.message, /parse\.syntax-error/);
-          assert.match(err.message, /src\/broken\.ts/);
-          assert.match(err.message, /unexpected token/);
-          return true;
-        },
-      );
-      assert.deepEqual(stdout, [
-        "firkin: updated src/index.ts (42 exports)",
-        "firkin: info using .js specifiers",
-      ]);
+      assert.deepEqual(stdout, ["firkin: updated src/index.ts (42 exports)", "firkin: info using .js specifiers"]);
       assert.deepEqual(stderr, [
         "firkin: warn src/components/Button.tsx: imports its own barrel src/index.ts",
         "firkin: error src/broken.ts: unexpected token",
       ]);
     }
 
-    // Serve mode (configResolved command === "serve") and HMR: logs errors without crashing.
     {
-      const stdout = [];
       const stderr = [];
-      const { binding } = createMockBinding(() => resultWithError);
+      const { binding, calls } = createMockBinding(() => resultWithError);
       const { server } = createMockServer(new Map(), { withWatcher: true });
-      const plugin = firkinPlugin(
-        { cwd: "/workspace/err-serve" },
-        {
-          binding,
-          stdout: (line) => stdout.push(line),
-          stderr: (line) => stderr.push(line),
-        },
-      );
-      plugin.configResolved({
-        root: "/workspace/err-serve",
-        command: "serve",
-        build: { lib: { entry: "src/index.ts" } },
-      });
+      const plugin = firkinPlugin({}, { binding, stdout: () => {}, stderr: (line) => stderr.push(line) });
+      plugin.configResolved({ root: "/workspace/err-serve", command: "serve" });
       plugin.configureServer(server);
-
-      assert.doesNotThrow(() => plugin.buildStart());
-      assert.doesNotThrow(() =>
-        plugin.handleHotUpdate({
-          file: "/workspace/err-serve/src/broken.ts",
-          server,
-        }),
-      );
-      assert.equal(stderr.filter((l) => l.includes("firkin: error")).length, 2);
+      await plugin.buildStart();
+      // Before any result has inputs, every change is relevant.
+      await plugin.handleHotUpdate({ file: "/workspace/err-serve/src/broken.ts", server });
+      assert.equal(calls.length, 1);
+      assert.equal(stderr.filter((line) => line.startsWith("firkin: error")).length, 1);
     }
 
-    // Warnings and info alone do NOT throw in build mode.
+    {
+      const stderr = [];
+      const { binding } = createMockBinding(() => {
+        throw new Error("[firkin::config::invalid_value] bad");
+      });
+      const plugin = firkinPlugin({}, { binding, stdout: () => {}, stderr: (line) => stderr.push(line) });
+      plugin.configResolved({ command: "serve" });
+      await plugin.buildStart();
+      assert.deepEqual(stderr, ["firkin: error [firkin::config::invalid_value] bad"]);
+    }
+
     {
       const { binding } = createMockBinding(() =>
         makeGenerateResult({
@@ -454,302 +400,215 @@ describe("firkinPlugin (Vite)", () => {
       );
       const plugin = firkinPlugin({}, { binding, stdout: () => {}, stderr: () => {} });
       plugin.configResolved({ command: "build" });
-      assert.doesNotThrow(() => plugin.buildStart());
+      await plugin.buildStart();
     }
   });
 
-  it("attaches server.watcher add/unlink listeners to regenerate and invalidate changed barrels", () => {
-    const root = "/workspace/watch-add-unlink";
-    const barrelPath = path.join(root, "src/index.ts");
-    const barrelMod = { id: barrelPath };
+  it("regenerates only for inputs of the last result, and for creates and removes that may become inputs", async () => {
+    const { binding, calls } = createMockBinding(() => resultWithInputs({ entries: [entry("src/index.ts", false)] }));
+    const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
+    const plugin = firkinPlugin({ cwd: ROOT }, { binding, stdout: () => {}, stderr: () => {} });
+    plugin.configureServer(server);
+    await plugin.buildStart();
+    assert.equal(calls.length, 1);
+
+    const quiet = [
+      // A content edit to a file the plan never read, even a TypeScript file beside the sources.
+      ["change", "src/a.test.ts"],
+      ["change", "src/untracked.ts"],
+      ["change", "README.md"],
+      ["change", "vite.config.ts"],
+      // The barrel the run wrote, even though a peer plan lists it as an input.
+      ["change", "src/index.ts"],
+      ["add", "src/index.ts"],
+      // Creates that cannot become inputs: non-TypeScript, declarations, dotfiles, and outside every input dir.
+      ["add", "src/styles.css"],
+      ["add", "src/types.d.ts"],
+      ["add", "src/.tmp12345.ts"],
+      ["add", "src/node_modules/pkg/index.ts"],
+      ["add", "src/dist/out.ts"],
+      ["add", "docs/guide.ts"],
+      ["unlink", "other/gone.ts"],
+      // A config file in a directory with no input at or below it.
+      ["add", "../elsewhere/tsconfig.json"],
+    ];
+    for (const [kind, rel] of quiet) {
+      if (kind === "change") {
+        await plugin.handleHotUpdate({ file: at(rel), server });
+      } else {
+        emitWatch(kind, at(rel));
+      }
+      await settled();
+      assert.equal(calls.length, 1, `${kind} ${rel} must not regenerate`);
+    }
+
+    const relevant = [
+      ["change", "src/a.ts"],
+      ["change", "shared/b.ts"],
+      ["change", "tsconfig.json"],
+      ["change", "firkin.toml"],
+      ["change", "package.json"],
+      ["add", "src/new.ts"],
+      ["add", "src/deeper/new.tsx"],
+      ["unlink", "src/a.ts"],
+      ["unlink", "src/index.ts"],
+      ["add", "src/tsconfig.json"],
+      ["add", "firkin.toml"],
+    ];
+    for (const [kind, rel] of relevant) {
+      const before = calls.length;
+      if (kind === "change") {
+        await plugin.handleHotUpdate({ file: at(rel), server });
+      } else {
+        emitWatch(kind, at(rel));
+      }
+      await settled();
+      assert.equal(calls.length, before + 1, `${kind} ${rel} must regenerate`);
+    }
+  });
+
+  it("at a workspace root, retries members that failed to plan and picks up new packages and marker edits", async () => {
+    const ws = "/workspace/mono";
+    const inWs = (rel) => path.join(ws, rel);
     const { binding, calls } = createMockBinding(() =>
       makeGenerateResult({
-        entries: [
-          { name: "index", file: "src/index.ts", changed: true, exportCount: 2, diagnostics: [] },
-        ],
-        written: 1,
+        root: ws,
+        inputs: [inWs("packages/a/src"), inWs("packages/a/src/a.ts")],
+        entries: [entry("packages/a/src/index.ts", false)],
+        unplannedRoots: [inWs("packages/b")],
+        memberParentDirs: [inWs("packages")],
+        workspaceMarkers: [inWs("firkin.toml"), inWs("pnpm-workspace.yaml"), inWs("package.json")],
       }),
     );
-    const { server, invalidated, emitWatch } = createMockServer(
-      new Map([[barrelPath, new Set([barrelMod])]]),
-      { withWatcher: true },
-    );
+    const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
+    const plugin = firkinPlugin({ cwd: ws }, { binding, stdout: () => {}, stderr: () => {} });
+    plugin.configureServer(server);
+    await plugin.buildStart();
 
-    const plugin = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
-    plugin.configResolved({
-      root,
-      command: "serve",
-      build: { lib: { entry: "src/index.ts" } },
-    });
+    const fire = async (kind, rel) => {
+      if (kind === "change") {
+        await plugin.handleHotUpdate({ file: inWs(rel), server });
+      } else {
+        emitWatch(kind, inWs(rel));
+      }
+      await settled();
+    };
+
+    for (const [kind, rel] of [
+      ["change", "packages/b/README.md"],
+      ["change", "packages/c/src/c.ts"],
+      ["add", "packages/c/src/c.ts"],
+      ["add", "packages/c/notes.txt"],
+      ["change", "tsconfig.base.json"],
+    ]) {
+      await fire(kind, rel);
+      assert.equal(calls.length, 1, `${kind} ${rel} must not regenerate`);
+    }
+    for (const [kind, rel] of [
+      ["change", "packages/b/firkin.toml"],
+      ["change", "packages/b/src/b.ts"],
+      ["add", "packages/c/package.json"],
+      ["unlink", "packages/a/package.json"],
+      ["change", "pnpm-workspace.yaml"],
+      ["change", "firkin.toml"],
+    ]) {
+      const before = calls.length;
+      await fire(kind, rel);
+      assert.equal(calls.length, before + 1, `${kind} ${rel} must regenerate`);
+    }
+  });
+
+  it("coalesces a burst of 500 events into at most two generates: the one in flight and one follow-up", async () => {
+    const { binding, calls, release, waiting } = createMockBinding(() => resultWithInputs(), { manual: true });
+    const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
+    const plugin = firkinPlugin({ cwd: ROOT }, { binding, stdout: () => {}, stderr: () => {} });
     plugin.configureServer(server);
 
-    // Non-TS file add/unlink must be ignored.
-    emitWatch("add", path.join(root, "src/styles.css"));
-    emitWatch("unlink", path.join(root, "src/README.md"));
-    emitWatch("add", path.join(root, "src/.tmp12345.ts"));
-    // Barrel output itself must be ignored.
-    emitWatch("add", barrelPath);
-    emitWatch("unlink", barrelPath);
-    assert.equal(calls.length, 0);
-    assert.equal(invalidated.length, 0);
-
-    // Adding a new .ts file triggers regeneration and invalidates barrel.
-    emitWatch("add", path.join(root, "src/new-feature.ts"));
+    const first = plugin.buildStart();
     assert.equal(calls.length, 1);
-    assert.deepEqual(invalidated, [barrelMod]);
+    for (let i = 0; i < 500; i += 1) {
+      emitWatch(i % 2 === 0 ? "add" : "unlink", at(`src/burst-${i}.ts`));
+    }
+    assert.equal(calls.length, 1);
 
-    // Deleting an existing .ts file triggers regeneration and invalidates barrel.
-    emitWatch("unlink", path.join(root, "src/new-feature.ts"));
+    await release();
     assert.equal(calls.length, 2);
-    assert.deepEqual(invalidated, [barrelMod, barrelMod]);
+    assert.equal(waiting.length, 1);
+    await release();
+    await first;
+    assert.equal(calls.length, 2);
+
+    // Idle again: the next relevant event starts a new run straight away.
+    emitWatch("add", at("src/after.ts"));
+    assert.equal(calls.length, 3);
+    await release();
   });
 
-  it("enforces path-component territory boundaries and gates handleHotUpdate", () => {
-    const root = "/workspace/pkg";
-    const { binding, calls } = createMockBinding();
-    const { server } = createMockServer(new Map());
-
-    const plugin = firkinPlugin({ cwd: root }, { binding });
-    plugin.config({ build: { lib: { entry: "src/foo/index.ts" } } });
-
-    // Sibling prefix directory must NOT match src/foo
-    plugin.handleHotUpdate({ file: path.join(root, "src/foobar/widget.ts"), server });
-    assert.equal(calls.length, 0);
-
-    // Unrelated root file must NOT match
-    plugin.handleHotUpdate({ file: path.join(root, "vite.config.ts"), server });
-    assert.equal(calls.length, 0);
-
-    // File inside src/foo MUST match
-    plugin.handleHotUpdate({ file: path.join(root, "src/foo/nested/button.ts"), server });
-    assert.equal(calls.length, 1);
-  });
-
-  it("filters source files to TS extensions while ignoring non-TS, declarations, temp/swap files, and allowing config files", () => {
-    const root = "/workspace/filter-pkg";
-    const { binding, calls } = createMockBinding();
-    const { server } = createMockServer(new Map());
-
-    const plugin = firkinPlugin(
-      {
-        cwd: root,
-        config: "../shared/custom-firkin.toml",
-        tsconfig: "../shared/tsconfig-base.json",
-      },
-      { binding },
-    );
-    plugin.configResolved({
-      root,
-      command: "serve",
-      build: { lib: { entry: "src/index.ts" } },
-    });
-
-    const ignored = [
-      "src/styles.css",
-      "src/README.md",
-      "src/data.json",
-      "src/logo.svg",
-      "src/types.d.ts",
-      "src/types.d.mts",
-      "src/types.d.cts",
-      "src/.tmp1234",
-      "src/.tmp1234.ts",
-      "src/button.ts.swp",
-      "src/.button.ts.swp",
-      "src/button.ts~",
-      "src/button.ts.tmp",
-      "src/.hidden.ts",
-      "src/script.js",
-    ];
-    for (const rel of ignored) {
-      plugin.handleHotUpdate({ file: path.join(root, rel), server });
-    }
-    assert.equal(calls.length, 0, "non-TS, declaration, and temp/swap files must be ignored");
-
-    const accepted = [
-      "src/a.ts",
-      "src/b.tsx",
-      "src/c.mts",
-      "src/d.cts",
-      "tsconfig.json",
-      "tsconfig.build.json",
-      "firkin.toml",
-      "package.json",
-      "../shared/custom-firkin.toml",
-      "../shared/tsconfig-base.json",
-    ];
-    for (const rel of accepted) {
-      const before = calls.length;
-      plugin.handleHotUpdate({ file: path.resolve(root, rel), server });
-      assert.equal(calls.length, before + 1, `expected ${rel} to trigger regeneration`);
-    }
-  });
-
-  it("ignores all 15 Rust DEFAULT_DENY_DIRS in both Vite and Rolldown plugins", () => {
-    const root = "/workspace/deny-dirs-pkg";
-    const { binding: viteBinding, calls: viteCalls } = createMockBinding();
-    const { server } = createMockServer(new Map());
-
-    const vite = firkinPlugin({ cwd: root }, { binding: viteBinding });
-    vite.configResolved({
-      root,
-      command: "serve",
-      build: { lib: { entry: "src/index.ts" } },
-    });
-
-    const { binding: rdBinding, calls: rdCalls } = createMockBinding();
-    const rolldown = firkinRolldownPlugin({ cwd: root }, { binding: rdBinding });
-    rolldown.buildStart.handler({ input: "src/index.ts" });
-    assert.equal(rdCalls.length, 1);
-
-    for (const dir of ALL_DENY_DIRS) {
-      vite.handleHotUpdate({ file: path.join(root, "src", dir, "widget.ts"), server });
-      vite.handleHotUpdate({ file: path.join(root, "src", dir, "package.json"), server });
-      vite.handleHotUpdate({ file: path.join(root, dir, "tsconfig.json"), server });
-
-      rolldown.watchChange(path.join(root, "src", dir, "widget.ts"));
-      rolldown.watchChange(path.join(root, "src", dir, "package.json"));
-      rolldown.watchChange(path.join(root, dir, "tsconfig.json"));
-      rolldown.buildStart.handler({ input: "src/index.ts" });
-    }
-
-    assert.equal(viteCalls.length, 0, "Vite must ignore files in all 15 deny dirs");
-    assert.equal(rdCalls.length, 1, "Rolldown must ignore files in all 15 deny dirs");
-  });
-
-  it("canonicalizes symlinked paths (including macOS /var vs /private/var) for self-loop and territory checks", () => {
-    const tmpBase = mkdtempSync(path.join(os.tmpdir(), "firkin-symlink-test-"));
+  it("invalidates only changed barrels, under the root the result names and the root Vite spells", async () => {
+    const realRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "firkin-vite-root-")));
+    const linkRoot = `${realRoot}-link`;
     try {
-      const realRoot = realpathSync(path.join(tmpBase, "real-root") ? (mkdirSync(path.join(tmpBase, "real-root", "src"), { recursive: true }), path.join(tmpBase, "real-root")) : tmpBase);
-      const linkRoot = path.join(tmpBase, "link-root");
-      symlinkSync(realRoot, linkRoot, "dir");
-
-      const barrelReal = path.join(realRoot, "src/index.ts");
-      const barrelLink = path.join(linkRoot, "src/index.ts");
-      writeFileSync(barrelReal, 'export { A } from "./a";\n', "utf8");
-      writeFileSync(path.join(realRoot, "src/a.ts"), "export const A = 1;\n", "utf8");
-
-      const { binding, calls } = createMockBinding(() =>
-        makeGenerateResult({
-          entries: [
-            { name: "index", file: "src/index.ts", changed: true, exportCount: 1, diagnostics: [] },
-          ],
-          written: 1,
-        }),
+      mkdirSync(path.join(realRoot, "src"));
+      symlinkSync(realRoot, linkRoot);
+      const changed = path.join(realRoot, "src/index.ts");
+      const changedViaLink = path.join(linkRoot, "src/index.ts");
+      const unchanged = path.join(realRoot, "src/server.ts");
+      const mods = { real: { id: changed }, link: { id: changedViaLink }, unchanged: { id: unchanged } };
+      const { binding } = createMockBinding(() =>
+        makeGenerateResult({ root: realRoot, entries: [entry("src/index.ts"), entry("src/server.ts", false)] }),
       );
-      const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
+      const { server, invalidated } = createMockServer(
+        new Map([
+          [changed, new Set([mods.real])],
+          [changedViaLink, new Set([mods.link])],
+          [unchanged, new Set([mods.unchanged])],
+        ]),
+      );
 
-      const plugin = firkinPlugin({ cwd: linkRoot }, { binding, stdout: () => {}, stderr: () => {} });
-      plugin.configResolved({
-        root: linkRoot,
-        command: "serve",
-        build: { lib: { entry: "src/index.ts" } },
-      });
+      const plugin = firkinPlugin({}, { binding, stdout: () => {} });
+      plugin.config({ root: linkRoot });
       plugin.configureServer(server);
+      await plugin.buildStart();
+      assert.deepEqual(invalidated, [mods.real, mods.link]);
 
-      // Barrel self-edit arriving via the real (canonical) path must NOT trigger regeneration.
-      plugin.handleHotUpdate({ file: barrelReal, server });
-      plugin.handleHotUpdate({ file: barrelLink, server });
-      assert.equal(calls.length, 0);
+      // HMR refreshes the server reference even when configureServer was skipped.
+      const hmrMod = { id: `${changed}?v=2` };
+      const { server: hmrServer, invalidated: hmrInvalidated } = createMockServer(new Map([[changed, new Set([hmrMod])]]));
+      const hmrOnly = firkinPlugin({}, { binding, stdout: () => {} });
+      hmrOnly.config({ root: realRoot });
+      await hmrOnly.handleHotUpdate({ file: path.join(realRoot, "src/a.ts"), server: hmrServer });
+      assert.deepEqual(hmrInvalidated, [hmrMod]);
 
-      // Source edit arriving via the canonical path MUST match the symlinked root territory.
-      plugin.handleHotUpdate({ file: path.join(realRoot, "src/a.ts"), server });
-      assert.equal(calls.length, 1);
-
-      // Unlinked (non-existent) source file arriving via canonical path MUST still match via ancestor realpath.
-      emitWatch("unlink", path.join(realRoot, "src/deleted.ts"));
-      assert.equal(calls.length, 2);
-
-      // On macOS, explicitly verify /var vs /private/var aliasing.
-      if (process.platform === "darwin" && realRoot.startsWith("/private/var/")) {
-        const varAliasRoot = `/var/${realRoot.slice("/private/var/".length)}`;
-        plugin.handleHotUpdate({ file: path.join(varAliasRoot, "src/index.ts"), server });
-        assert.equal(calls.length, 2, "barrel self-edit via /var alias must be suppressed");
-
-        plugin.handleHotUpdate({ file: path.join(varAliasRoot, "src/a.ts"), server });
-        assert.equal(calls.length, 3, "source edit via /var alias must trigger regeneration");
-      }
+      // Build mode with no server invalidates nothing and does not throw.
+      const build = firkinPlugin({}, { binding, stdout: () => {} });
+      build.configResolved({ root: realRoot, command: "build" });
+      await build.buildStart();
     } finally {
-      rmSync(tmpBase, { recursive: true, force: true });
+      rmSync(linkRoot, { force: true });
+      rmSync(realRoot, { recursive: true, force: true });
     }
   });
 
-  it("supports multi-entry territory triggers", () => {
-    const root = "/workspace/pkg";
-    const { binding, calls } = createMockBinding();
-    const { server } = createMockServer(new Map());
-
-    const plugin = firkinPlugin({ cwd: root }, { binding });
-    plugin.config({
-      build: {
-        lib: {
-          entry: {
-            client: "src/client/index.ts",
-            server: "src/server/index.ts",
-          },
-        },
-      },
-    });
-
-    plugin.handleHotUpdate({ file: path.join(root, "src/shared/util.ts"), server });
-    assert.equal(calls.length, 0);
-
-    plugin.handleHotUpdate({ file: path.join(root, "src/client/App.tsx"), server });
-    assert.equal(calls.length, 1);
-
-    plugin.handleHotUpdate({ file: path.join(root, "src/server/handler.ts"), server });
-    assert.equal(calls.length, 2);
-  });
-
-  it("handles build mode with no server and invalidates only changed barrels in dev mode", () => {
-    const root = "/workspace/pkg";
-    const changedBarrel = path.join(root, "src/index.ts");
-    const unchangedBarrel = path.join(root, "src/server.ts");
-
-    const { binding } = createMockBinding(() =>
-      makeGenerateResult({
-        entries: [
-          { name: "index", file: "src/index.ts", changed: true, exportCount: 3, diagnostics: [] },
-          { name: "server", file: "src/server.ts", changed: false, exportCount: 2, diagnostics: [] },
-        ],
-        written: 1,
-        unchanged: 1,
-      }),
-    );
-
-    // Build mode: no configureServer called, must not throw
-    const buildPlugin = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
-    buildPlugin.config({ build: { lib: { entry: "src/index.ts" } } });
-    assert.doesNotThrow(() => buildPlugin.buildStart());
-
-    // Dev mode via configureServer (without watcher property)
-    const modA = { id: changedBarrel };
-    const modB = { id: unchangedBarrel };
-    const { server, invalidated } = createMockServer(
-      new Map([
-        [changedBarrel, new Set([modA])],
-        [unchangedBarrel, new Set([modB])],
-      ]),
-    );
-
-    const devPlugin = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
-    devPlugin.config({ build: { lib: { entry: "src/index.ts" } } });
-    devPlugin.configureServer(server);
-    devPlugin.buildStart();
-    assert.deepEqual(invalidated, [modA]);
-
-    // HMR refreshes server reference even when configureServer was skipped
-    const modC = { id: `${changedBarrel}?v=2` };
-    const { server: hmrServer, invalidated: hmrInvalidated } = createMockServer(
-      new Map([[changedBarrel, new Set([modC])]]),
-    );
-    const hmrOnlyPlugin = firkinPlugin(
-      { cwd: root },
-      { binding, stdout: () => {}, stderr: () => {} },
-    );
-    hmrOnlyPlugin.config({ build: { lib: { entry: "src/index.ts" } } });
-    hmrOnlyPlugin.handleHotUpdate({ file: path.join(root, "src/a.ts"), server: hmrServer });
-    assert.deepEqual(hmrInvalidated, [modC]);
+  it("matches an event spelled through a symlink against the canonical inputs", async () => {
+    const realRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "firkin-vite-canon-")));
+    const linkRoot = `${realRoot}-link`;
+    try {
+      mkdirSync(path.join(realRoot, "src"));
+      writeFileSync(path.join(realRoot, "src/a.ts"), "export const A = 1;\n");
+      symlinkSync(realRoot, linkRoot);
+      const { binding, calls } = createMockBinding(() =>
+        makeGenerateResult({ root: realRoot, inputs: [path.join(realRoot, "src"), path.join(realRoot, "src/a.ts")] }),
+      );
+      const server = createMockServer().server;
+      const plugin = firkinPlugin({ cwd: linkRoot }, { binding, stdout: () => {} });
+      plugin.configureServer(server);
+      await plugin.buildStart();
+      await plugin.handleHotUpdate({ file: path.join(linkRoot, "src/a.ts"), server });
+      assert.equal(calls.length, 2);
+    } finally {
+      rmSync(linkRoot, { force: true });
+      rmSync(realRoot, { recursive: true, force: true });
+    }
   });
 });
 
@@ -763,96 +622,69 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
     assert.equal(typeof plugin.watchChange, "function");
   });
 
-  it("normalizes string, array, record, and absent input as fallback defaultEntries", () => {
-    {
+  it("normalizes string, array, record, and absent input as fallback defaultEntries", async () => {
+    const cases = [
+      ["src/index.ts", { index: "src/index.ts" }],
+      [["src/index.ts", "src/extra.ts"], { index: "src/index.ts", entry1: "src/extra.ts" }],
+      [{ main: "src/main.ts", cli: "src/cli.ts" }, { main: "src/main.ts", cli: "src/cli.ts" }],
+      [undefined, undefined],
+    ];
+    for (const [input, expected] of cases) {
       const { binding, calls } = createMockBinding();
       const plugin = firkinRolldownPlugin({}, { binding });
-      plugin.buildStart.handler({ input: "src/index.ts" });
-      assert.equal(calls[0]?.entries, undefined);
-      assert.deepEqual(calls[0]?.defaultEntries, { index: "src/index.ts" });
-    }
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinRolldownPlugin({}, { binding });
-      plugin.buildStart.handler({ input: ["src/index.ts", "src/extra.ts"] });
-      assert.equal(calls[0]?.entries, undefined);
-      assert.deepEqual(calls[0]?.defaultEntries, { index: "src/index.ts", entry1: "src/extra.ts" });
-    }
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinRolldownPlugin({}, { binding });
-      plugin.buildStart.handler({ input: { main: "src/main.ts", cli: "src/cli.ts" } });
-      assert.equal(calls[0]?.entries, undefined);
-      assert.deepEqual(calls[0]?.defaultEntries, { main: "src/main.ts", cli: "src/cli.ts" });
-    }
-    {
-      const { binding, calls } = createMockBinding();
-      const plugin = firkinRolldownPlugin({}, { binding });
-      plugin.buildStart.handler({});
-      assert.equal(calls[0]?.entries, undefined);
-      assert.equal(calls[0]?.defaultEntries, undefined);
+      await plugin.buildStart.handler(input === undefined ? {} : { input });
+      assert.equal(calls[0].entries, undefined);
+      assert.deepEqual(calls[0].defaultEntries, expected);
     }
   });
 
-  it("runs on first buildStart, skips when clean, and re-runs only after in-territory TS watchChange", () => {
-    const root = "/workspace/rolldown-pkg";
-    const { binding, calls } = createMockBinding();
-    const plugin = firkinRolldownPlugin({ cwd: root }, { binding });
+  it("runs on the first buildStart, then only after watchChange names an input or a create that may become one", async () => {
+    const { binding, calls } = createMockBinding(() => resultWithInputs());
+    const plugin = firkinRolldownPlugin({ cwd: ROOT }, { binding, stdout: () => {} });
+    const build = () => plugin.buildStart.handler({ input: "src/index.ts" });
 
-    // First build runs because pending starts true
-    plugin.buildStart.handler({
-      input: {
-        foo: "src/foo/index.ts",
-        bar: "src/bar/index.ts",
-      },
-    });
+    await build();
+    assert.equal(calls.length, 1);
+    await build();
     assert.equal(calls.length, 1);
 
-    // Second build with no changes is skipped
-    plugin.buildStart.handler({
-      input: {
-        foo: "src/foo/index.ts",
-        bar: "src/bar/index.ts",
-      },
-    });
+    plugin.watchChange(at("README.md"), { event: "update" });
+    plugin.watchChange(at("vite.config.ts"), { event: "update" });
+    plugin.watchChange(at("src/a.test.ts"), { event: "update" });
+    plugin.watchChange(at("src/index.ts"), { event: "update" });
+    plugin.watchChange(at("src/style.css"), { event: "create" });
+    plugin.watchChange(at("docs/new.ts"), { event: "create" });
+    await build();
     assert.equal(calls.length, 1);
 
-    // Outside-territory, non-TS, and sibling-prefix changes do NOT set pending
-    plugin.watchChange(path.join(root, "README.md"));
-    plugin.watchChange(path.join(root, "vite.config.ts"));
-    plugin.watchChange(path.join(root, "src/foobar/sneaky.ts"));
-    plugin.watchChange(path.join(root, "src/bar/style.css"));
-    plugin.watchChange(path.join(root, "src/bar/types.d.ts"));
-    plugin.buildStart.handler({
-      input: {
-        foo: "src/foo/index.ts",
-        bar: "src/bar/index.ts",
-      },
-    });
-    assert.equal(calls.length, 1);
+    for (const [rel, event] of [
+      ["src/a.ts", "update"],
+      ["shared/b.ts", "update"],
+      ["tsconfig.json", "update"],
+      ["src/new.ts", "create"],
+      ["src/a.ts", "delete"],
+      ["src/new.ts", undefined],
+    ]) {
+      const before = calls.length;
+      plugin.watchChange(at(rel), event === undefined ? undefined : { event });
+      await build();
+      assert.equal(calls.length, before + 1, `${event} ${rel}`);
+    }
+  });
 
-    // In-territory TS change sets pending -> next buildStart runs
-    plugin.watchChange(path.join(root, "src/bar/mod.ts"));
-    plugin.buildStart.handler({
-      input: {
-        foo: "src/foo/index.ts",
-        bar: "src/bar/index.ts",
-      },
-    });
-    assert.equal(calls.length, 2);
-
-    // Subsequent buildStart skips again
-    plugin.buildStart.handler({
-      input: {
-        foo: "src/foo/index.ts",
-        bar: "src/bar/index.ts",
-      },
-    });
+  it("a burst of 500 watchChange events runs one generate at the next buildStart", async () => {
+    const { binding, calls } = createMockBinding(() => resultWithInputs());
+    const plugin = firkinRolldownPlugin({ cwd: ROOT }, { binding, stdout: () => {} });
+    await plugin.buildStart.handler({});
+    for (let i = 0; i < 500; i += 1) {
+      plugin.watchChange(at("src/a.ts"), { event: "update" });
+    }
+    await plugin.buildStart.handler({});
+    await plugin.buildStart.handler({});
     assert.equal(calls.length, 2);
   });
 
-  it("restores pending flag when generate throws or returns error diagnostics so the next buildStart retries", () => {
-    const root = "/workspace/rolldown-retry";
+  it("restores the pending flag when generate rejects or returns error diagnostics so the next buildStart retries", async () => {
     let mode = "throw";
     const { binding, calls } = createMockBinding(() => {
       if (mode === "throw") {
@@ -860,61 +692,36 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
       }
       if (mode === "error-diag") {
         return makeGenerateResult({
-          diagnostics: [
-            {
-              level: "error",
-              code: "cycle.self-barrel",
-              file: "src/bad.ts",
-              message: "imports its own barrel src/index.ts",
-            },
-          ],
+          diagnostics: [{ level: "error", code: "cycle.self-barrel", file: "src/bad.ts", message: "imports its own barrel src/index.ts" }],
         });
       }
-      return makeGenerateResult({
-        entries: [
-          { name: "index", file: "src/index.ts", changed: true, exportCount: 7, diagnostics: [] },
-        ],
-        written: 1,
-      });
+      return makeGenerateResult({ entries: [entry("src/index.ts", true, 7)], written: 1 });
     });
-
     const stdout = [];
     const stderr = [];
     const plugin = firkinRolldownPlugin(
-      { cwd: root },
+      { cwd: "/workspace/rolldown-retry" },
       { binding, stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) },
     );
 
-    // First build throws native error
-    assert.throws(
-      () => plugin.buildStart.handler({ input: "src/index.ts" }),
-      /simulated native error/,
-    );
+    await assert.rejects(plugin.buildStart.handler({ input: "src/index.ts" }), /simulated native error/);
     assert.equal(calls.length, 1);
 
-    // Second build retries automatically and throws on error diagnostic
     mode = "error-diag";
-    assert.throws(
-      () => plugin.buildStart.handler({ input: "src/index.ts" }),
-      /cycle\.self-barrel/,
-    );
+    await assert.rejects(plugin.buildStart.handler({ input: "src/index.ts" }), /cycle\.self-barrel/);
     assert.equal(calls.length, 2);
-    assert.deepEqual(stderr, [
-      "firkin: error src/bad.ts: imports its own barrel src/index.ts",
-    ]);
+    assert.deepEqual(stderr, ["firkin: error src/bad.ts: imports its own barrel src/index.ts"]);
 
-    // Third build retries WITHOUT any watchChange because pending was restored on error diagnostic too
     mode = "ok";
-    plugin.buildStart.handler({ input: "src/index.ts" });
+    await plugin.buildStart.handler({ input: "src/index.ts" });
     assert.equal(calls.length, 3);
     assert.deepEqual(stdout, ["firkin: updated src/index.ts (7 exports)"]);
 
-    // Now that it succeeded, another buildStart without watchChange skips
-    plugin.buildStart.handler({ input: "src/index.ts" });
+    await plugin.buildStart.handler({ input: "src/index.ts" });
     assert.equal(calls.length, 3);
   });
 
-  it("forwards options verbatim and logs changed barrels and diagnostics by severity", () => {
+  it("forwards options verbatim and logs changed barrels and diagnostics by severity", async () => {
     const stdout = [];
     const stderr = [];
     const options = {
@@ -926,9 +733,7 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
     };
     const { binding, calls } = createMockBinding(() =>
       makeGenerateResult({
-        entries: [
-          { name: "index", file: "src/index.ts", changed: true, exportCount: 12, diagnostics: [] },
-        ],
+        entries: [entry("src/index.ts", true, 12)],
         written: 1,
         diagnostics: [
           { level: "warn", code: "star.unresolved", file: "src/a.ts", message: "cannot follow external star export" },
@@ -936,13 +741,12 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
         ],
       }),
     );
-
     const plugin = firkinRolldownPlugin(options, {
       binding,
       stdout: (line) => stdout.push(line),
       stderr: (line) => stderr.push(line),
     });
-    plugin.buildStart.handler({ input: "src/ignored.ts" });
+    await plugin.buildStart.handler({ input: "src/ignored.ts" });
 
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], options);
@@ -950,108 +754,6 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
       "firkin: updated src/index.ts (12 exports)",
       "firkin: info stripInternal derived from tsconfig",
     ]);
-    assert.deepEqual(stderr, [
-      "firkin: warn src/a.ts: cannot follow external star export",
-    ]);
-  });
-
-  it("ignores barrel self-edits and triggers on tsconfig, firkin.toml, and package.json changes", () => {
-    const root = "/workspace/plugin-config-watch";
-    const { binding, calls } = createMockBinding();
-    const vite = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
-    vite.config({ root, build: { lib: { entry: "src/index.ts" } } });
-    const fakeServer = { moduleGraph: { getModulesByFile: () => undefined, invalidateModule: () => {} } };
-
-    // Barrel output itself must NOT trigger a self-loop in Vite HMR.
-    vite.handleHotUpdate({ file: path.join(root, "src/index.ts"), server: fakeServer });
-    assert.equal(calls.length, 0);
-
-    // Config files at project root trigger regeneration.
-    vite.handleHotUpdate({ file: path.join(root, "tsconfig.json"), server: fakeServer });
-    vite.handleHotUpdate({ file: path.join(root, "firkin.toml"), server: fakeServer });
-    vite.handleHotUpdate({ file: path.join(root, "package.json"), server: fakeServer });
-    assert.equal(calls.length, 3);
-
-    // Same contract in Rolldown watchChange.
-    const rolldownCalls = [];
-    const rolldown = firkinRolldownPlugin(
-      { cwd: root },
-      {
-        binding: {
-          ...binding,
-          generate(opts) {
-            rolldownCalls.push(opts);
-            return makeGenerateResult();
-          },
-        },
-        stdout: () => {},
-        stderr: () => {},
-      },
-    );
-    rolldown.buildStart.handler({ input: "src/index.ts" });
-    assert.equal(rolldownCalls.length, 1);
-
-    // Barrel output itself must NOT mark pending.
-    rolldown.watchChange(path.join(root, "src/index.ts"));
-    rolldown.buildStart.handler({ input: "src/index.ts" });
-    assert.equal(rolldownCalls.length, 1);
-
-    // Editing tsconfig.json marks pending and triggers regeneration on next buildStart.
-    rolldown.watchChange(path.join(root, "tsconfig.json"));
-    rolldown.buildStart.handler({ input: "src/index.ts" });
-    assert.equal(rolldownCalls.length, 2);
-  });
-
-  it("populates watched territories from generate() results when bundler entry is omitted", () => {
-    const root = "/workspace/from-toml";
-    const { binding, calls } = createMockBinding(() =>
-      makeGenerateResult({
-        entries: [
-          { name: "api", file: "src/api/index.ts", changed: true, exportCount: 1, diagnostics: [] },
-        ],
-        written: 1,
-      }),
-    );
-
-    const fakeServer = { moduleGraph: { getModulesByFile: () => undefined, invalidateModule: () => {} } };
-    const vite = firkinPlugin({ cwd: root }, { binding, stdout: () => {}, stderr: () => {} });
-    vite.config({ root });
-    vite.buildStart();
-    assert.equal(calls.length, 1);
-
-    // Barrel output itself is ignored, while source files in the resolved territory trigger HMR.
-    vite.handleHotUpdate({ file: path.join(root, "src/api/index.ts"), server: fakeServer });
-    assert.equal(calls.length, 1);
-    vite.handleHotUpdate({ file: path.join(root, "src/api/client.ts"), server: fakeServer });
-    assert.equal(calls.length, 2);
-
-    const rdCalls = [];
-    const rolldown = firkinRolldownPlugin(
-      { cwd: root },
-      {
-        binding: {
-          ...binding,
-          generate(opts) {
-            rdCalls.push(opts);
-            return makeGenerateResult({
-              entries: [
-                { name: "api", file: "src/api/index.ts", changed: true, exportCount: 1, diagnostics: [] },
-              ],
-              written: 1,
-            });
-          },
-        },
-        stdout: () => {},
-        stderr: () => {},
-      },
-    );
-    rolldown.buildStart.handler({});
-    assert.equal(rdCalls.length, 1);
-    rolldown.watchChange(path.join(root, "src/api/index.ts"));
-    rolldown.buildStart.handler({});
-    assert.equal(rdCalls.length, 1);
-    rolldown.watchChange(path.join(root, "src/api/client.ts"));
-    rolldown.buildStart.handler({});
-    assert.equal(rdCalls.length, 2);
+    assert.deepEqual(stderr, ["firkin: warn src/a.ts: cannot follow external star export"]);
   });
 });

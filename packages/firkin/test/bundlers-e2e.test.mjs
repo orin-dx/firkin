@@ -245,9 +245,9 @@ describe("real Vite and Rolldown bundler E2E with native firkin addon", () => {
         let generateCalls = 0;
         const spiedBinding = {
           ...binding,
-          generate(opts) {
+          generateAsync(opts) {
             generateCalls += 1;
-            return binding.generate(opts);
+            return binding.generateAsync(opts);
           },
         };
 

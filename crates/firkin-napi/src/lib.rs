@@ -1,23 +1,25 @@
 //! Panic-contained NAPI-RS v3 bindings for `firkin`.
 //!
-//! All JavaScript entry points convert [`NapiOptions`] directly into in-memory [`ProjectOverrides`],
-//! execute against a shared process-lifetime [`Session`] with per-run telemetry deltas, and project
-//! results through [`firkin::report`] onto explicit camelCase wire types.
+//! All JavaScript entry points convert [`NapiOptions`] directly into in-memory [`ProjectOverrides`], resolve the
+//! target (one project or a workspace) through the CLI's resolution function, execute against a shared
+//! process-lifetime [`Session`] with per-run telemetry deltas, and project results through [`firkin::report`] onto
+//! explicit camelCase wire types.
 
 use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::sync::LazyLock;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::Session;
-use firkin::config::{EntryOverride, ProjectOverrides, load_workspace_defaults};
+use firkin::config::{EntryOverride, ProjectOverrides};
 use firkin::error::FirkinError;
-use firkin::file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, resolve_path};
+use firkin::file_io::{FileIoError, FileIoOp, into_utf8_path, resolve_path};
 use firkin::report::{ExplainReport, GenerateReport, ReportDiagnostic, VerifyReport};
-use firkin::types::{
-    CyclePolicy, DepthMode, EntriesMode, OverrideSource, ProjectPlan, RunStats, SpecifierExtension, TypeFormat,
-};
-use firkin::workspace::find_workspace_root;
+use firkin::session::ExecutionTarget;
+use firkin::types::{CyclePolicy, DepthMode, EntriesMode, OverrideSource, RunStats, SpecifierExtension, TypeFormat};
 use napi::{Error as NapiError, Result as NapiResult, Status};
+
+use crate::target::{PlannedTarget, plan_target, resolve_target};
 
 static SESSION: LazyLock<Session> = LazyLock::new(Session::new);
 
@@ -26,11 +28,12 @@ static SESSION: LazyLock<Session> = LazyLock::new(Session::new);
 // `unsafe_code = "deny"` without any manual `unsafe` blocks anywhere.
 #[allow(unsafe_code)]
 mod ffi;
+mod target;
 
 pub use ffi::{
-    NapiDiagnostic, NapiEntryOverride, NapiExplainEntry, NapiExplainResult, NapiExplainSetting, NapiFileExplain,
-    NapiGenerateEntryResult, NapiGenerateResult, NapiOptions, NapiRunStats, NapiVerifyEntryResult, NapiVerifyResult,
-    NapiWorkspaceOptions, clear_cache, explain, generate, verify,
+    GenerateTask, NapiDiagnostic, NapiEntryOverride, NapiExplainEntry, NapiExplainResult, NapiExplainSetting,
+    NapiFileExplain, NapiGenerateEntryResult, NapiGenerateResult, NapiOptions, NapiRunStats, NapiVerifyEntryResult,
+    NapiVerifyResult, NapiWorkspaceOptions, clear_cache, explain, generate, generate_async, verify,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,12 +184,17 @@ pub(crate) fn generate_with_session(
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
     let baseline = session.stats();
 
-    let plan = plan_with_options(session, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
-    let entries = session.generate_project(&plan, parsed.force).map_err(|err| firkin_err_to_napi(&err))?;
+    let target = resolve_target(&parsed).map_err(|err| firkin_err_to_napi(&err))?;
+    let planned = plan_target(session, &target, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
+    let mut entries = Vec::new();
+    for plan in &planned.plans {
+        entries.extend(session.generate_project(plan, parsed.force).map_err(|err| firkin_err_to_napi(&err))?);
+    }
     let stats = session.stats_since(&baseline);
 
-    let report = GenerateReport::from_results(&plan.project_root, &entries, &plan.diagnostics, &stats, parsed.verbose);
-    Ok(convert_generate_report(&report))
+    let report =
+        GenerateReport::from_results(&planned.base_dir, &entries, &planned.diagnostics, &stats, parsed.verbose);
+    Ok(convert_generate_report(&report, &planned))
 }
 
 pub(crate) fn verify_with_session(session: &Session, options: Option<&NapiOptions>) -> NapiResult<NapiVerifyResult> {
@@ -194,11 +202,15 @@ pub(crate) fn verify_with_session(session: &Session, options: Option<&NapiOption
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
     let baseline = session.stats();
 
-    let plan = plan_with_options(session, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
-    let entries = session.verify_project(&plan).map_err(|err| firkin_err_to_napi(&err))?;
+    let target = resolve_target(&parsed).map_err(|err| firkin_err_to_napi(&err))?;
+    let planned = plan_target(session, &target, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
+    let mut entries = Vec::new();
+    for plan in &planned.plans {
+        entries.extend(session.verify_project(plan).map_err(|err| firkin_err_to_napi(&err))?);
+    }
     let stats = session.stats_since(&baseline);
 
-    let report = VerifyReport::from_results(&plan.project_root, &entries, &plan.diagnostics, &stats, parsed.verbose);
+    let report = VerifyReport::from_results(&planned.base_dir, &entries, &planned.diagnostics, &stats, parsed.verbose);
     Ok(convert_verify_report(&report))
 }
 
@@ -209,22 +221,46 @@ pub(crate) fn explain_with_session(
 ) -> NapiResult<NapiExplainResult> {
     let default_options = NapiOptions::default();
     let parsed = ParsedOptions::try_from(options.unwrap_or(&default_options))?;
-    let plan = plan_with_options(session, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
-    let report = ExplainReport::from_plan(&plan, file_path.map(Utf8Path::new), parsed.verbose);
+    let target = resolve_target(&parsed).map_err(|err| firkin_err_to_napi(&err))?;
+    if let ExecutionTarget::Workspace { workspace_root, .. } = &target {
+        return Err(firkin_err_to_napi(&FirkinError::Usage {
+            message: format!(
+                "`{workspace_root}` is a workspace root; explain covers one project, so pass the `cwd` of a member project"
+            ),
+        }));
+    }
+    let planned = plan_target(session, &target, &parsed).map_err(|err| firkin_err_to_napi(&err))?;
+    let Some(plan) = planned.plans.first() else {
+        return Err(firkin_err_to_napi(&FirkinError::Usage {
+            message: format!("no project planned at `{}`", planned.base_dir),
+        }));
+    };
+    let report = ExplainReport::from_plan(plan, file_path.map(Utf8Path::new), parsed.verbose);
     Ok(convert_explain_report(&report))
 }
 
-fn plan_with_options(session: &Session, parsed: &ParsedOptions) -> Result<ProjectPlan, FirkinError> {
-    let project_root = canonicalize_best_effort(&parsed.cwd);
-    let ws_defaults =
-        find_workspace_root(&project_root).map(|ws| load_workspace_defaults(&ws.root)).transpose()?.flatten();
-    let ws_defaults_ref = ws_defaults.as_ref().map(|(path, defaults)| (path.as_path(), defaults));
-
-    session.plan_project(&project_root, ws_defaults_ref, parsed.explicit_config.as_deref(), &parsed.overrides)
+/// Runs `call`, turning a panic into a JavaScript `Error` so it never unwinds across the FFI edge.
+///
+/// `#[napi(catch_unwind)]` covers work on the JavaScript thread only; an async task's `compute` runs on a libuv
+/// pool thread, where an unwinding panic would abort the host process.
+pub(crate) fn contain_panic<T>(call: impl FnOnce() -> NapiResult<T>) -> NapiResult<T> {
+    std::panic::catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|payload| {
+        let detail = payload
+            .downcast_ref::<&str>()
+            .map(|msg| (*msg).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".to_owned());
+        Err(NapiError::new(Status::GenericFailure, format!("firkin panicked: {detail}")))
+    })
 }
 
-fn convert_generate_report(report: &GenerateReport) -> NapiGenerateResult {
+fn convert_generate_report(report: &GenerateReport, planned: &PlannedTarget) -> NapiGenerateResult {
     NapiGenerateResult {
+        root: planned.base_dir.as_str().to_owned(),
+        inputs: planned.inputs(),
+        unplanned_roots: planned.unplanned_roots(),
+        member_parent_dirs: planned.member_parent_dirs(),
+        workspace_markers: planned.workspace_markers(),
         entries: report
             .entries
             .iter()

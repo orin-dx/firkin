@@ -1,17 +1,8 @@
 import path from "node:path";
 import { loadNativeBinding } from "./loader.ts";
-import {
-  canonicalizeBestEffort,
-  collectDiagnostics,
-  computeEntryScope,
-  isRelevantPluginChange,
-  logGenerateResult,
-  normalizeEntryMap,
-  scopeFromGenerateResult,
-  type BundlerEntryInput,
-  type EntryScope,
-} from "./territory.ts";
-import type { FirkinOptions, GenerateResult, NativeBinding } from "./types.ts";
+import { normalizeEntryMap, type BundlerEntryInput } from "./paths.ts";
+import { InputIndex, type ChangeKind } from "./relevance.ts";
+import type { Diagnostic, FirkinOptions, GenerateResult, NativeBinding } from "./types.ts";
 
 export interface BundlerRuntimeHooks {
   binding?: NativeBinding;
@@ -27,25 +18,46 @@ export interface BundlerConfigUpdate {
 }
 
 export interface BundlerController {
-  getRootDir(): string;
   getRawRootDir(): string;
-  getScope(): EntryScope;
   configure(update: BundlerConfigUpdate): void;
   setFallbackEntries(entry: BundlerEntryInput | undefined): void;
-  isRelevantChange(filePath: string): boolean;
-  runGenerate(mode: BundlerRunMode): GenerateResult;
+  /** Whether a file event can change the barrels; every event is relevant before the first result. */
+  isRelevantChange(filePath: string, kind: ChangeKind): boolean;
+  /**
+   * Runs generate, coalesced: while a run is in flight, further requests mark one follow-up run and share the
+   * in-flight promise. In build mode a failure (a thrown error or an error diagnostic) rejects; in serve mode it is
+   * logged and the promise resolves.
+   */
+  schedule(mode: BundlerRunMode): Promise<void>;
   logError(message: string): void;
 }
 
-function collectExplicitConfigFiles(rootDir: string, options: FirkinOptions): string[] {
-  const files: string[] = [];
-  if (options.config !== undefined && options.config.trim() !== "") {
-    files.push(canonicalizeBestEffort(path.resolve(rootDir, options.config)));
+function collectDiagnostics(result: GenerateResult): Diagnostic[] {
+  if (result.diagnostics.length > 0) {
+    return result.diagnostics;
   }
-  if (options.tsconfig !== undefined && options.tsconfig.trim() !== "") {
-    files.push(canonicalizeBestEffort(path.resolve(rootDir, options.tsconfig)));
+  return result.entries.flatMap((entry) => entry.diagnostics);
+}
+
+function logGenerateResult(
+  result: GenerateResult,
+  stdout: (line: string) => void,
+  stderr: (line: string) => void,
+): void {
+  for (const entry of result.entries) {
+    if (entry.changed) {
+      stdout(`firkin: updated ${entry.file} (${entry.exportCount} exports)`);
+    }
   }
-  return files;
+  for (const diag of collectDiagnostics(result)) {
+    const location = diag.file !== undefined ? ` ${diag.file}:` : "";
+    const line = `firkin: ${diag.level}${location} ${diag.message}`;
+    if (diag.level === "info") {
+      stdout(line);
+    } else {
+      stderr(line);
+    }
+  }
 }
 
 export function failOnErrorDiagnostics(result: GenerateResult, mode: BundlerRunMode): void {
@@ -70,6 +82,7 @@ export function failOnErrorDiagnostics(result: GenerateResult, mode: BundlerRunM
 export function createBundlerController(
   options: FirkinOptions = {},
   hooks?: BundlerRuntimeHooks,
+  onResult?: (result: GenerateResult) => void,
 ): BundlerController {
   const writeStdout =
     hooks?.stdout ??
@@ -85,10 +98,10 @@ export function createBundlerController(
   let resolvedBinding: NativeBinding | undefined = hooks?.binding;
   let configRoot: string | undefined;
   let rawRootDir = path.resolve(options.cwd ?? process.cwd());
-  let rootDir = canonicalizeBestEffort(rawRootDir);
   let fallbackEntries: Record<string, string> | undefined;
-  let explicitConfigFiles = collectExplicitConfigFiles(rootDir, options);
-  let scope: EntryScope = computeEntryScope(rootDir, options.entries, explicitConfigFiles);
+  let inputs: InputIndex | undefined;
+  let inFlight: Promise<void> | undefined;
+  let queued: BundlerRunMode | undefined;
 
   function getBinding(): NativeBinding {
     if (resolvedBinding === undefined) {
@@ -97,79 +110,85 @@ export function createBundlerController(
     return resolvedBinding;
   }
 
-  return {
-    getRootDir(): string {
-      return rootDir;
-    },
+  function setFallbackEntries(entry: BundlerEntryInput | undefined): void {
+    fallbackEntries = options.entries === undefined ? normalizeEntryMap(entry, rawRootDir) : undefined;
+  }
 
+  function callOptions(): FirkinOptions {
+    const call: FirkinOptions = { ...options };
+    if (call.cwd === undefined && configRoot !== undefined) {
+      call.cwd = configRoot;
+    }
+    if (call.entries === undefined && call.defaultEntries === undefined && fallbackEntries !== undefined) {
+      call.defaultEntries = fallbackEntries;
+    }
+    return call;
+  }
+
+  function logError(message: string): void {
+    writeStderr(`firkin: error ${message}`);
+  }
+
+  async function runOnce(mode: BundlerRunMode): Promise<void> {
+    try {
+      const result = await getBinding().generateAsync(callOptions());
+      inputs = new InputIndex(result);
+      logGenerateResult(result, writeStdout, writeStderr);
+      onResult?.(result);
+      failOnErrorDiagnostics(result, mode);
+    } catch (error) {
+      if (mode === "build") {
+        throw error;
+      }
+      logError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function drain(first: BundlerRunMode): Promise<void> {
+    try {
+      let mode: BundlerRunMode | undefined = first;
+      while (mode !== undefined) {
+        queued = undefined;
+        await runOnce(mode);
+        mode = queued;
+      }
+    } finally {
+      // Cleared in the same microtask that reads `queued` last, so no request can land between the two.
+      inFlight = undefined;
+      queued = undefined;
+    }
+  }
+
+  return {
     getRawRootDir(): string {
       return rawRootDir;
     },
 
-    getScope(): EntryScope {
-      return scope;
-    },
-
     configure(update: BundlerConfigUpdate): void {
       if (update.root !== undefined) {
-        const resolvedRoot = path.resolve(update.root);
-        configRoot = canonicalizeBestEffort(resolvedRoot);
+        configRoot = path.resolve(update.root);
         if (options.cwd === undefined) {
-          rawRootDir = resolvedRoot;
-          rootDir = configRoot;
-          explicitConfigFiles = collectExplicitConfigFiles(rootDir, options);
+          rawRootDir = configRoot;
         }
       }
-
-      fallbackEntries =
-        options.entries === undefined
-          ? normalizeEntryMap(update.fallbackEntry, rootDir)
-          : undefined;
-      scope = computeEntryScope(rootDir, options.entries ?? fallbackEntries, explicitConfigFiles);
+      setFallbackEntries(update.fallbackEntry);
     },
 
-    setFallbackEntries(entry: BundlerEntryInput | undefined): void {
-      fallbackEntries =
-        options.entries === undefined ? normalizeEntryMap(entry, rootDir) : undefined;
-      if (scope.territories.length === 0) {
-        scope = computeEntryScope(
-          rootDir,
-          options.entries ?? fallbackEntries,
-          explicitConfigFiles,
-        );
+    setFallbackEntries,
+
+    isRelevantChange(filePath: string, kind: ChangeKind): boolean {
+      return inputs === undefined || inputs.isRelevant(filePath, kind);
+    },
+
+    schedule(mode: BundlerRunMode): Promise<void> {
+      if (inFlight !== undefined) {
+        queued = queued === "build" ? queued : mode;
+        return inFlight;
       }
+      inFlight = drain(mode);
+      return inFlight;
     },
 
-    isRelevantChange(filePath: string): boolean {
-      return isRelevantPluginChange(filePath, scope, rootDir);
-    },
-
-    runGenerate(mode: BundlerRunMode): GenerateResult {
-      const callOptions: FirkinOptions = { ...options };
-      if (callOptions.cwd === undefined && configRoot !== undefined) {
-        callOptions.cwd = configRoot;
-      }
-      if (
-        callOptions.entries === undefined &&
-        callOptions.defaultEntries === undefined &&
-        fallbackEntries !== undefined
-      ) {
-        callOptions.defaultEntries = fallbackEntries;
-      }
-
-      const result = getBinding().generate(callOptions);
-      const fallbackScope =
-        scope.territories.length > 0
-          ? scope
-          : computeEntryScope(rootDir, options.entries ?? fallbackEntries, explicitConfigFiles);
-      scope = scopeFromGenerateResult(rootDir, result, fallbackScope, explicitConfigFiles);
-      logGenerateResult(result, writeStdout, writeStderr);
-      failOnErrorDiagnostics(result, mode);
-      return result;
-    },
-
-    logError(message: string): void {
-      writeStderr(`firkin: error ${message}`);
-    },
+    logError,
   };
 }
