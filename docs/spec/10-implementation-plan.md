@@ -14,9 +14,9 @@ Order of work, milestone status, and acceptance criteria. Milestones M0 through 
 | M5 | Callisto release wiring, 4-target native archives + platform npm packages (`packages/firkin/npm/*`), proto plugin, release verification | Done |
 | M6 | Monorepo discovery (`.moon/workspace.yml`, `pnpm-workspace.yaml`, `package.json#workspaces`), shared `Session`, `--workspace`, collision check, `entries = "package-json"` | Done (`follow = "workspace"` deferred past v0.1) |
 | M7 | `firkin watch`, `firkin init`, mutation testing pass, real bundler E2E, tarball install verification | Done (`firkin.toml` `extends` deferred past v0.1) |
-| M8 | Module split; crash, write containment and config fixes; I/O and resolver speed | Planned |
-| M9 | Module facts with binding identity ([ADR 0005](../adr/0005-module-facts-with-binding-identity.md), Proposed) | Planned |
-| M10 | Async NAPI and input-driven plugins; typed diagnostic codes and a narrow public API; supply chain | Planned |
+| M8 | Module split; crash, write containment and config fixes; I/O and resolver speed | Done |
+| M9 | Module facts with binding identity ([ADR 0005](../adr/0005-module-facts-with-binding-identity.md), Proposed) | Done |
+| M10 | Async NAPI and input-driven plugins; typed diagnostic codes and a narrow public API; supply chain | Done (`NPM_TOKEN` stays until the owner adds the npm trusted publisher) |
 
 ## Rules for every lane
 
@@ -139,13 +139,13 @@ Agents run every item; no step waits on a person except the ones listed under "O
 - **Each fix lands with the test for its behavior.** The repros in [11](11-research-and-decisions.md#performance-and-model-review-2026-12-30) are already written as fixtures in [09](09-testing.md#new-fixtures); the agent encodes them with the fix. No separate step that shows the test failing first: `cargo mutants` on the changed modules is the check that tests catch faults.
 - **Gates are mechanical:** `just ci` green locally by exit code before the push, CI green on the PR, Entire findings fixed or dismissed with a reason. A changeset when users see the change.
 - **Speed claims need numbers:** CPU time (user plus system) or instruction counts before and after on the workloads in [09](09-testing.md#benchmarks), recorded in `docs/benchmarks.md`. Wall-clock medians are too noisy on a loaded machine to carry a claim. Barrels stay byte-identical on those workloads unless the item says otherwise.
-- **Model work also runs** `cargo mutants` on the changed modules and the corpus (`just corpus`, not yet in the `justfile`); a corpus barrel that changes is explained in the PR.
+- **Model work also runs** `cargo mutants` on the changed modules and the corpus (`just corpus`); a corpus barrel that changes is explained in the PR.
 - **Docs move with the code.** The spec already describes the target. Each item updates the docs that describe today's code (listed per item), so `README.md`, `ARCHITECTURE.md` and rustdoc never run ahead of the code or lag behind it.
 - **Parallel lanes own disjoint files.** After M8.0 each module is split, so lanes rarely touch the same file. A lane that must edit another lane's file says so in its PR.
 
 Owner actions: confirm ADR 0005 (building to it does not wait; the PRs say it is Proposed), approve PR gates, add the npm trusted publisher (M10.3).
 
-## M8: correctness, containment and speed
+## M8: correctness, containment and speed (Done)
 
 M8.0 lands first; M8.1 to M8.4 then run in parallel.
 
@@ -157,7 +157,7 @@ M8.0 lands first; M8.1 to M8.4 then run in parallel.
 | M8.3 Resolver and I/O | `analyzer/resolve.rs`, `file_io/read.rs` | Do not clear the resolver cache when a bare or builtin specifier misses; keep the clear on a relative or alias miss, and on a cached tsconfig hit, because together they are what makes a new file behind a `paths` alias visible. Normalize resolved paths lexically (the resolver already returns symlink-resolved paths) instead of calling `realpath`. Read each file with one read into a buffer sized from the metadata already taken. Spike on `d52c543`: `single_10k` 112.8 to 95.2 ms, `single_10k_builtins` 415.8 to 99.1 ms, es-toolkit 34.9 to 24.5 ms, output byte-identical | The same three workloads measured before and after as CPU time or instructions, since wall clock is too noisy on a loaded machine; barrels byte-identical on those workloads and the corpus; `persistent_session_invalidates_parse_cache_on_tsconfig_paths_edit_and_new_aliased_target` still passes. Docs: `docs/benchmarks.md` (including how the three workloads run, which it lacked), `README.md` performance table, `ARCHITECTURE.md` resolver row |
 | M8.4 Config honesty | `config/` (except `entries.rs` validation of output paths) | `firkin::config::unknown_entry` for a `skip` name or `[entry.<name>]` table that names no entry; lists replace (`skip` stops unioning); provenance for the tsconfig path and `enabled` in `explain` | Fixture `unknown-entry-name`; config unit tests for list replacement and provenance. Docs: `ARCHITECTURE.md` list rule, `docs/guide.md` config section |
 
-## M9: module facts with binding identity
+## M9: module facts with binding identity (Done)
 
 Builds [ADR 0005](../adr/0005-module-facts-with-binding-identity.md). Items run in order; each leaves `main` releasable.
 
@@ -167,7 +167,7 @@ Builds [ADR 0005](../adr/0005-module-facts-with-binding-identity.md). Items run 
 | M9.2 Bindings | Resolve exports to `(declaring file, local name)` with ECMA-262 star semantics; dedupe by binding; drop the path-shape duplicate heuristic | Fixture `type-reexport-identity` with the `tsc` oracle under `isolatedModules`; corpus duplicates explained; `#21` rebased to use binding equality instead of its origin pass |
 | M9.3 Inputs, peers, verify | `EntryPlan.inputs`; watch decides relevance from inputs; peer barrels from their plans, entries planned in dependency order; verify compares planned names instead of parsing generated text | Invariants 18 and 19; fixture `peer-barrels-converge`; the C3 repro as a watch test. Docs: `ARCHITECTURE.md` pipeline diagram, cache, plan and watch sections; spec 02 needs no change |
 
-## M10: integrations and hygiene
+## M10: integrations and hygiene (Done)
 
 Runs in parallel after M9.3.
 
