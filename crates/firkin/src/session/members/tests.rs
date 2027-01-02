@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use camino::Utf8PathBuf;
 
-use super::{add_member_inputs, changed_entry_names, member_plans, needs_member_plans};
+use super::super::peers::settle;
+use super::{add_member_inputs, changed_entry_names, member_plans, members_key, needs_member_plans};
 use crate::types::{
     CyclePolicy, EntryPlan, FollowPolicy, ProjectPlan, ProjectSettings, Provenanced, ResolvedExtension, TypeFormat,
     ValueSource,
@@ -98,4 +99,25 @@ fn member_inputs_are_added_across_projects_through_every_barrel_reached() {
     assert_eq!(inputs(0), vec!["/w/a/x.ts", "/w/b/index.ts", "/w/b/y.ts", "/w/c/index.ts", "/w/c/z.ts"]);
     assert_eq!(inputs(1), vec!["/w/b/y.ts", "/w/c/index.ts", "/w/c/z.ts"]);
     assert_eq!(inputs(2), vec!["/w/c/z.ts"]);
+}
+
+#[test]
+fn members_key_tells_apart_states_so_oscillating_plans_are_reported() {
+    let mut plans = vec![project("/w/a", FollowPolicy::Workspace, vec![entry("/w/a/index.ts", "A", &[])])];
+    let toggled = vec![project("/w/a", FollowPolicy::Workspace, vec![entry("/w/a/index.ts", "B", &[])])];
+    assert_ne!(members_key(&plans), members_key(&toggled));
+    assert_eq!(members_key(&plans).len(), 1);
+    let warning = settle(&mut plans, members_key, |plans| {
+        let entry = &mut plans[0].entries[0];
+        entry.content = if entry.content == "A" { "B".to_owned() } else { "A".to_owned() };
+        Ok(vec![entry.name.clone()])
+    });
+    let message = warning.ok().flatten().map(|diagnostic| diagnostic.message);
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "entries `index` re-export peer barrels whose plans never settle (pass 2 repeats an earlier state); their \
+             barrels are from the last pass"
+        )
+    );
 }
