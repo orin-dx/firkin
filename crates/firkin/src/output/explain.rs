@@ -1,19 +1,19 @@
 //! Rendering of `explain` reports for one project or a workspace in text, JSON and TOON.
 
 use camino::Utf8Path;
-use michi::kv::{KvItem, KvValue};
+use michi::kv::KvItem;
 use michi::toon::Value as ToonValue;
 use michi::{AgentResponse, OutputFormat as MichiFormat, Section};
 
 use super::wire::{WireDiagnostic, WireExplainReport, WireExplainWorkspaceReport, to_pretty_json};
 use super::{
-    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, count_breakdown, push_line,
+    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, count_breakdown, diagnostics_error, push_line,
     render_text_diagnostics, render_text_truncation_hint,
 };
 use crate::error::Result;
 use crate::file_io::rel_display;
 use crate::report::{ExplainReport, project_diagnostics_list};
-use crate::types::{DepthMode, Diagnostic, DiagnosticLevel, ProjectPlan};
+use crate::types::{DepthMode, Diagnostic, ProjectPlan};
 
 /// Renders an `explain` report for a project and optional specific file query.
 pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: RenderOptions) -> Result<String> {
@@ -23,17 +23,12 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
         RenderFormat::Json => to_pretty_json(&WireExplainReport::from(&report)),
         RenderFormat::Toon => {
             let total_excluded: usize = report.excluded_files.values().sum();
-            let mut project_kv =
-                vec![KvItem::new("tsconfig", KvValue::Text(report.tsconfig.as_deref().unwrap_or("none").to_owned()))];
+            let mut project_kv = vec![KvItem::new("tsconfig", report.tsconfig.as_deref().unwrap_or("none").to_owned())];
             if !report.tsconfig_extends.is_empty() {
-                project_kv.push(KvItem::new("tsconfigExtends", KvValue::Text(report.tsconfig_extends.join(", "))));
+                project_kv.push(KvItem::new("tsconfigExtends", report.tsconfig_extends.join(", ")));
             }
-            project_kv.push(KvItem::new(
-                "matchedFiles",
-                KvValue::Int(i64::try_from(report.matched_files).unwrap_or(i64::MAX)),
-            ));
-            project_kv
-                .push(KvItem::new("excludedFiles", KvValue::Int(i64::try_from(total_excluded).unwrap_or(i64::MAX))));
+            project_kv.push(KvItem::new("matchedFiles", report.matched_files));
+            project_kv.push(KvItem::new("excludedFiles", total_excluded));
 
             let rows = report
                 .settings
@@ -73,21 +68,18 @@ pub fn render_explain(plan: &ProjectPlan, query_path: Option<&Utf8Path>, opts: R
                 resp = resp.section(Section::kv("excluded", count_kv(&report.excluded_files)));
             }
             if let Some(fq) = &report.file_query {
-                let mut kv = vec![
-                    KvItem::new("path", KvValue::Text(fq.path.clone())),
-                    KvItem::new("included", KvValue::Bool(fq.included)),
-                ];
+                let mut kv = vec![KvItem::new("path", fq.path.clone()), KvItem::new("included", fq.included)];
                 if let Some(entry) = &fq.entry {
-                    kv.push(KvItem::new("entry", KvValue::Text(entry.clone())));
+                    kv.push(KvItem::new("entry", entry.clone()));
                 }
                 if let Some(barrel) = &fq.barrel {
-                    kv.push(KvItem::new("barrel", KvValue::Text(barrel.clone())));
+                    kv.push(KvItem::new("barrel", barrel.clone()));
                 }
                 if let Some(reason) = &fq.excluded_by {
-                    kv.push(KvItem::new("excludedBy", KvValue::Text(reason.clone())));
+                    kv.push(KvItem::new("excludedBy", reason.clone()));
                 }
                 if let Some(detail) = &fq.detail {
-                    kv.push(KvItem::new("detail", KvValue::Text(detail.clone())));
+                    kv.push(KvItem::new("detail", detail.clone()));
                 }
                 resp = resp.section(Section::kv("file", kv));
                 if !fq.file_diagnostics.is_empty() {
@@ -116,7 +108,6 @@ pub fn render_explain_workspace(
     let mut sorted_diags = diagnostics.to_vec();
     Diagnostic::sort_deterministic(&mut sorted_diags);
     sorted_diags.dedup();
-    let has_error = sorted_diags.iter().any(|d| d.level == DiagnosticLevel::Error);
     let visible_diags = project_diagnostics_list(&sorted_diags, workspace_root, opts.verbose);
 
     match opts.format {
@@ -149,9 +140,9 @@ pub fn render_explain_workspace(
                     vec![
                         ToonValue::from(rel_display(&plan.project_root, workspace_root)),
                         ToonValue::from(report.tsconfig.as_deref().unwrap_or("none")),
-                        ToonValue::Int(i64::try_from(report.entries.len()).unwrap_or(i64::MAX)),
-                        ToonValue::Int(i64::try_from(report.matched_files).unwrap_or(i64::MAX)),
-                        ToonValue::Int(i64::try_from(excluded).unwrap_or(i64::MAX)),
+                        ToonValue::from(report.entries.len()),
+                        ToonValue::from(report.matched_files),
+                        ToonValue::from(excluded),
                     ]
                 },
                 window.limit_guidance(),
@@ -159,8 +150,8 @@ pub fn render_explain_workspace(
             if !visible_diags.is_empty() {
                 resp = append_toon_diagnostics(resp, &visible_diags, opts.limit);
             }
-            if has_error {
-                resp = resp.as_error();
+            if let Some(error) = diagnostics_error(&visible_diags) {
+                resp = resp.error(error);
             }
             Ok(resp.render(MichiFormat::Text))
         }
@@ -190,10 +181,7 @@ pub fn render_explain_workspace(
 
 /// One `reason: count` item per entry, in key order.
 fn count_kv(counts: &std::collections::BTreeMap<String, usize>) -> Vec<KvItem> {
-    counts
-        .iter()
-        .map(|(reason, count)| KvItem::new(reason.clone(), KvValue::Int(i64::try_from(*count).unwrap_or(i64::MAX))))
-        .collect()
+    counts.iter().map(|(reason, count)| KvItem::new(reason.clone(), *count)).collect()
 }
 
 fn render_explain_text(report: &ExplainReport, limit: usize) -> String {
