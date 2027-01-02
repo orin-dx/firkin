@@ -1,5 +1,60 @@
 # orin-firkin
 
+## 0.2.0
+
+_2027-01-02 · [compare](https://github.com/orin-dx/firkin/compare/firkin@0.1.0...firkin@0.2.0)_
+
+### Minor Changes
+
+- **Barrels now follow each export to the declaration it names:** a name re-exported by several files is emitted once, from the file that declares it and with its declared kind, so a type re-exported without `type` stays `export type` and the barrel passes `isolatedModules`. ([#39](https://github.com/orin-dx/firkin/pull/39))
+
+  - Files that re-export the same declaration, through `export { ... } from`, `import` then `export`, or `export *`, no longer raise `export.duplicate`, however their paths look.
+  - A real clash is still reported for every file that loses, including clashes between an `index` file and its siblings, which the old path-based check hid.
+  - A name two `export *` statements of one file bring in from different declarations is left out of that file, as JavaScript does, and warns `export.duplicate` on it with `first` and `second` fields. A named re-export of the name picks one and shadows both stars.
+  - Library: `FileExports` gains `module`, the canonical path `ExportOrigin::module` names the file by.
+- **One `generate` now leaves `verify` in sync when entries re-export each other's barrels, and `watch` rebuilds when any file a barrel read changes:** a peer barrel's exports come from its plan in the same run, not from the file on disk. ([#41](https://github.com/orin-dx/firkin/pull/41))
+
+  - A source that re-exports a peer entry's barrel (`export * from "../ui"`) sees what that barrel is about to contain, even before the file exists. A second `generate` is no longer needed.
+  - Barrels that would keep changing each other forever warn `plan.peers-unsettled`, naming the entries in `entries`.
+  - A name that comes back to an entry around a cycle of peer barrels is re-exported from the member that declares it, with no `export.duplicate`.
+  - `firkin watch` rebuilds when an `export *` target outside the entry directory changes, including one outside the project. Editing a file no barrel reads, such as a test file beside the sources, no longer triggers a rebuild. Adding, removing or renaming a source under an entry still does.
+  - `verify` compares the existing barrel's export names with the names the plan emits.
+  - Library: `EntryPlan` gains `inputs`, every path the plan read, and `export_names`; `AnalyzeContext` gains `peer_plans`, `AnalyzeOutput` gains `inputs` and `ScanResult` gains `directories`.
+- **firkin suggests `"sideEffects": false` only when it is safe, and warns when the flag is set on code that has side effects:** following the hint no longer lets bundlers drop polyfills, CSS imports, registrations or global assignments. ([#55](https://github.com/orin-dx/firkin/pull/55))
+
+  - The `derived.lazy-barrel` hint appears only when `package.json` has no `sideEffects` field and no module the barrels reach runs code at load time.
+  - The new warning `package.side-effects-conflict` fires when `package.json` sets `"sideEffects": false` and a reached module runs code by design: a bare `import "./x"`, a top-level call or assignment, a decorator or a static block. `count` says how many and `files` lists them; list those files in a `sideEffects` array instead.
+  - A binding such as `export const x = create()` withholds the hint but does not warn, since dropping it with its unused exports is what `false` asks for.
+  - `"sideEffects": true` and a glob array are left alone: no hint, no warning.
+  - The check is syntactic: any top-level statement other than an import with bindings, an export, a declaration, or a binding to a literal, function or `/* @__PURE__ */` call counts. Modules outside the project root are left to their own package.
+  - **Library:** `EntryPlan::side_effect_modules` maps each reached module that may run code at load to a `LoadEffect` (`Possible` or `Certain`).
+- **The `firkin` library exports only its consumer API, and diagnostic codes are a typed `DiagnosticCode` enum:** a misspelled code no longer compiles, and the public surface is what embedders such as the NAPI addon use. ([#42](https://github.com/orin-dx/firkin/pull/42))
+
+  - The public items are `Session`, the `types`, `report` and `error` modules, and these root re-exports: `EntryOverride`, `ProjectOverrides`, `DefaultsToml`, `CommonSettingsToml`, `FileIoError`, `FileIoOp`, `canonicalize_best_effort`, `into_utf8_path`, `resolve_path`, `WorkspacePlanResult`, `resolve_execution_target`, `TargetRequest`, `ExecutionTarget`, `LoadedWorkspaceDefaults`, `FirkinError`, `Result` and, with the `cli` feature, `run_cli`.
+  - The `analyzer`, `cli`, `config`, `file_io`, `generator`, `output`, `scanner`, `session`, `tsconfig`, `verify`, `watch` and `workspace` modules are no longer public; import the items above from the crate root. `firkin::cli::run` is now `firkin::run_cli`.
+  - `Diagnostic::code` is a `DiagnosticCode`. `as_str`, `Display` and `FromStr` give and read the dotted form, and `DiagnosticCode::ALL` lists every code. `Diagnostic::new` takes a `DiagnosticCode` instead of a string.
+  - JSON, TOON, text and NAPI output are unchanged: codes stay dotted strings such as `cycle.export-star`.
+
+### Patch Changes
+
+- **A long-lived session (watch, the NAPI addon, the Vite and Rolldown plugins) now gives the same barrels as a fresh run after you change `entries`, `strip_internal` or files:** the parse cache holds only what each file declares, and every entry's own barrel and `@internal` setting are applied on each run. ([#37](https://github.com/orin-dx/firkin/pull/37))
+
+  - Moving an entry's barrel onto a file another module re-exports with `export *` no longer leaves that file's exports in the new barrel.
+  - Switching `strip_internal` or planning several entries reuses one parse per file instead of parsing once per setting.
+  - An `export *` of the entry's own barrel, which is never followed, is now counted as `own barrel` in `omittedExports`, the generate summary and `firkin explain`.
+  - Renamed and deleted files no longer stay in the cache of a long-running watch or dev server.
+- **A re-export that only an `export *` cycle could satisfy is now counted as `export * cycle`, not `own barrel`:** `omittedExports`, the generate summary and `firkin explain` now name the real reason. ([#44](https://github.com/orin-dx/firkin/pull/44))
+
+  - The name is declared nowhere, so it stays out of the barrel as before; the `cycle.export-star` warning names the cycle.
+  - A route that passes an `export *` of the entry's own barrel is still counted as `own barrel`.
+- **A failing `--format toon` report now starts with an `error:` block, and TOON errors no longer print `exit_code:`:** an agent reading the text sees the failure without checking the exit status. ([#51](https://github.com/orin-dx/firkin/pull/51))
+
+  - `generate`, `verify` and a workspace `explain` with an error diagnostic lead with `error: invalid_input` and the first error's `[code] message`. A `verify` with stale barrels leads with `error: conflict` and `message: <n> of <total> barrels are stale`. The report follows unchanged.
+  - Fatal TOON errors drop the `exit_code:` line. The process exit status still carries it: `1`, or `2` for usage and config errors.
+- **`firkin watch` no longer misses files written while it starts watching a directory:** a file saved at startup, or into a workspace package while `watch` is picking that package up, now lands in the barrel without a second edit. ([#40](https://github.com/orin-dx/firkin/pull/40))
+
+  - After it starts watching new directories, `watch` scans once more one debounce window later. That scan prints a report only when it changes a barrel or clears an error.
+
 ## 0.1.0
 
 _2027-01-01_

@@ -1,6 +1,6 @@
 {
   "name": "@orin-dx/firkin-darwin-arm64",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Prebuilt macOS arm64 native addon and binary for @orin-dx/firkin",
   "license": "MIT",
   "publishConfig": {
