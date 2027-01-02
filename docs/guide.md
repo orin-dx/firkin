@@ -59,6 +59,7 @@ For CI or coding agents, run `firkin init --yes` to accept detected defaults non
 All keys are optional. Unknown keys, invalid enum values, and entry names in `skip` or `[entry.<name>]` that match no entry are errors with suggestions rather than silent defaults.
 
 ```toml
+extends = "../../firkin.base.toml" # shared settings; a path or a list, relative to this file
 tsconfig = "tsconfig.build.json"   # default: nearest tsconfig.json
 type_format = "declaration"        # declaration | modifier
 strip_internal = true              # default: true; false keeps @internal exports
@@ -86,11 +87,21 @@ entries = "config"                 # config | package-json (default: package-jso
 cycles = "error"
 ```
 
-Precedence: CLI flags (or plugin options) > project `firkin.toml` > workspace root `[defaults]` > `tsconfig.json` > `package.json` > built-in default.
+Precedence: CLI flags (or plugin options) > project `firkin.toml` > files it `extends` (the last listed first) > workspace root `[defaults]` > `tsconfig.json` > `package.json` > built-in default.
 
 `[defaults]` in a workspace root `firkin.toml` accepts nine keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, `omit`, and `entries`.
 
-Lists replace, they never merge. `exclude` and `omit` in a project `firkin.toml` replace the `[defaults]` list, and an `exclude` or `skip` CLI flag, or an `exclude`, `omit` or `skip` plugin option, replaces the file's list. With `skip = ["icons"]` in `firkin.toml`, `firkin generate --skip server` skips only `server`; to skip both, pass `--skip icons --skip server`.
+`extends` shares settings across projects without a workspace root file. Each path starts with `./` or `../` and is relative to the file that names it; a base can extend another, and a later list entry overrides an earlier one. A base holds only the shared keys `[defaults]` accepts, other than `entries`, plus `extends`; its `tsconfig` and `exclude` are relative to each project, as in `[defaults]`. A missing base, a cycle, or a chain of more than 64 files is an error. `firkin explain` shows which file set each key, and editing a base replans in `firkin watch` and the plugins.
+
+```toml
+# packages/ui/firkin.toml
+extends = "../../firkin.base.toml"
+
+[entries]
+index = "src/index.ts"
+```
+
+Lists replace, they never merge. `exclude` and `omit` in a project `firkin.toml` replace the inherited list, and an `exclude` or `skip` CLI flag, or an `exclude`, `omit` or `skip` plugin option, replaces the file's list. With `skip = ["icons"]` in `firkin.toml`, `firkin generate --skip server` skips only `server`; to skip both, pass `--skip icons --skip server`.
 
 ### Editor completion (Taplo / VS Code)
 

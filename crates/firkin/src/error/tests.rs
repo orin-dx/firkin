@@ -209,3 +209,33 @@ fn entry_escape_message_names_the_resolved_target_only_for_symlink_escapes() {
         "entry `index` path `/proj/src/index.ts` resolves to `/outside/index.ts` outside project root `/proj`"
     );
 }
+
+#[test]
+fn firkin_toml_extends_errors_render_their_messages() {
+    let missing = FirkinError::ConfigExtendsMissing {
+        path: Utf8PathBuf::from("/p/firkin.toml"),
+        target: Utf8PathBuf::from("/shared/base.toml"),
+    };
+    assert_eq!(missing.to_string(), "`extends` in /p/firkin.toml names /shared/base.toml, which does not exist");
+    assert_eq!(missing.help_text(), "fix the `extends` path; it is relative to the file that declares it");
+
+    let cycle = FirkinError::ConfigExtendsCycle {
+        chain: vec![Utf8PathBuf::from("/a.toml"), Utf8PathBuf::from("/b.toml"), Utf8PathBuf::from("/a.toml")],
+    };
+    assert_eq!(cycle.to_string(), "`extends` cycle: /a.toml -> /b.toml -> /a.toml");
+    assert_eq!(cycle.help_text(), "remove one `extends` in the cycle so the chain ends");
+
+    let deep = FirkinError::ConfigExtendsDepth { path: Utf8PathBuf::from("/p/firkin.toml"), limit: 64 };
+    assert_eq!(deep.to_string(), "firkin.toml `extends` chain from /p/firkin.toml holds more than 64 files");
+    assert_eq!(deep.help_text(), "shorten the `extends` chain; real chains are a handful of files deep");
+
+    let codes: Vec<(&str, u8)> = [missing, cycle, deep].iter().map(|err| (err.code(), err.exit_code())).collect();
+    assert_eq!(
+        codes,
+        vec![
+            ("firkin::config::extends_missing", 2),
+            ("firkin::config::extends_cycle", 2),
+            ("firkin::config::extends_depth", 2)
+        ]
+    );
+}

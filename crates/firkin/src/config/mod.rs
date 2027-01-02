@@ -6,6 +6,7 @@ use crate::types::{CyclePolicy, DepthMode, EntriesMode, OverrideSource, Specifie
 
 mod entries;
 mod entry_refs;
+mod extends;
 mod firkin_toml;
 mod package_json;
 mod settings;
@@ -14,12 +15,14 @@ pub use self::entries::uses_package_json_entries;
 #[cfg(any(test, feature = "internals"))]
 pub use self::entries::validate_entry_path;
 pub(crate) use self::entry_refs::check_workspace_skip;
+#[cfg(any(test, feature = "internals"))]
+pub use self::extends::ExtendedToml;
 pub use self::firkin_toml::{
     CommonSettingsToml, DefaultsToml, FirkinToml, json_schema_string, load_explicit_firkin_toml, load_firkin_toml,
     load_workspace_defaults,
 };
 #[cfg(any(test, feature = "internals"))]
-pub use self::firkin_toml::{EntriesToml, EntryOverrideToml, WorkspaceToml, parse_firkin_toml};
+pub use self::firkin_toml::{EntriesToml, EntryOverrideToml, ExtendsToml, WorkspaceToml, parse_firkin_toml};
 #[cfg(any(test, feature = "internals"))]
 pub use self::package_json::read_nearest_package_type;
 pub use self::package_json::{PackageJsonInfo, read_package_json};

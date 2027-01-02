@@ -1,0 +1,3 @@
+type_format = "modifier"
+header = true
+exclude = ["**/internal/**", "**/*.gen.ts"]

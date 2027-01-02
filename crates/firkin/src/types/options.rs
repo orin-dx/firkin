@@ -256,6 +256,8 @@ pub enum ValueSource {
     ProgrammaticOverride,
     /// Set in the project's `firkin.toml`.
     ProjectConfig(Utf8PathBuf),
+    /// Set in a `firkin.toml` the project file reaches through `extends`.
+    ExtendedConfig(Utf8PathBuf),
     /// Inherited from the workspace root `firkin.toml` `[defaults]`.
     WorkspaceDefaults(Utf8PathBuf),
     /// Derived from `tsconfig.json` (and optionally `package.json`).
@@ -272,6 +274,7 @@ impl fmt::Display for ValueSource {
             Self::CliFlag => f.write_str("CLI flag"),
             Self::ProgrammaticOverride => f.write_str("programmatic option"),
             Self::ProjectConfig(path) => write!(f, "{path}"),
+            Self::ExtendedConfig(path) => write!(f, "extended config ({path})"),
             Self::WorkspaceDefaults(path) => write!(f, "workspace defaults ({path})"),
             Self::Tsconfig(detail) => write!(f, "tsconfig ({detail})"),
             Self::PackageJson(path) => write!(f, "package.json ({path})"),

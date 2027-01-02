@@ -62,6 +62,49 @@ pub enum FirkinError {
         expected: &'static str,
     },
 
+    /// A `firkin.toml` `extends` names a file that does not exist.
+    #[error("`extends` in {path} names {target}, which does not exist")]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::config::extends_missing),
+            help("fix the `extends` path; it is relative to the file that declares it")
+        )
+    )]
+    ConfigExtendsMissing {
+        /// The file whose `extends` names the target.
+        path: Utf8PathBuf,
+        /// The missing file, resolved against the declaring file's directory.
+        target: Utf8PathBuf,
+    },
+
+    /// A `firkin.toml` `extends` chain comes back to a file already in it.
+    #[error("`extends` cycle: {}", chain.iter().map(|path| path.as_str()).collect::<Vec<_>>().join(" -> "))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(code(firkin::config::extends_cycle), help("remove one `extends` in the cycle so the chain ends"))
+    )]
+    ConfigExtendsCycle {
+        /// The files of the cycle in `extends` order, the repeated file first and last.
+        chain: Vec<Utf8PathBuf>,
+    },
+
+    /// A `firkin.toml` `extends` chain holds more files than firkin follows.
+    #[error("firkin.toml `extends` chain from {path} holds more than {limit} files")]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(
+            code(firkin::config::extends_depth),
+            help("shorten the `extends` chain; real chains are a handful of files deep")
+        )
+    )]
+    ConfigExtendsDepth {
+        /// The project file the chain starts from.
+        path: Utf8PathBuf,
+        /// Most files one chain may hold.
+        limit: usize,
+    },
+
     /// An entry output path escapes its project directory, lexically or through a symlinked directory.
     #[error("{}", escape_message(entry, path, resolved.as_deref(), root))]
     #[cfg_attr(
@@ -297,6 +340,9 @@ impl FirkinError {
             Self::InvalidConfig { .. } => "firkin::config::invalid",
             Self::UnknownConfigKey { .. } => "firkin::config::unknown_key",
             Self::InvalidConfigValue { .. } => "firkin::config::invalid_value",
+            Self::ConfigExtendsMissing { .. } => "firkin::config::extends_missing",
+            Self::ConfigExtendsCycle { .. } => "firkin::config::extends_cycle",
+            Self::ConfigExtendsDepth { .. } => "firkin::config::extends_depth",
             Self::EntryPathEscapesRoot { .. } => "firkin::config::entry_escape",
             Self::UnknownEntry { .. } => "firkin::config::unknown_entry",
             Self::Usage { .. } => "firkin::usage",
@@ -329,6 +375,9 @@ impl FirkinError {
             Self::InvalidConfigValue { .. } => {
                 "pass one of the accepted values, or run `firkin schema` to inspect valid options"
             }
+            Self::ConfigExtendsMissing { .. } => "fix the `extends` path; it is relative to the file that declares it",
+            Self::ConfigExtendsCycle { .. } => "remove one `extends` in the cycle so the chain ends",
+            Self::ConfigExtendsDepth { .. } => "shorten the `extends` chain; real chains are a handful of files deep",
             Self::EntryPathEscapesRoot { .. } => "keep every entry output path inside the project root",
             Self::UnknownEntry { .. } => {
                 "name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries"
@@ -380,6 +429,9 @@ impl FirkinError {
             Self::InvalidConfig { .. }
             | Self::UnknownConfigKey { .. }
             | Self::InvalidConfigValue { .. }
+            | Self::ConfigExtendsMissing { .. }
+            | Self::ConfigExtendsCycle { .. }
+            | Self::ConfigExtendsDepth { .. }
             | Self::EntryPathEscapesRoot { .. }
             | Self::UnknownEntry { .. }
             | Self::Usage { .. } => true,

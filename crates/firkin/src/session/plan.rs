@@ -30,11 +30,12 @@ pub struct WorkspacePlanResult {
     pub has_config_error: bool,
 }
 
-/// Warns for each `omit` name no barrel of this project exports. Workspace `[defaults]` names are shared by every
-/// member, so one member not exporting a name says nothing about its spelling, and they are not checked per project.
+/// Warns for each `omit` name no barrel of this project exports. Names from workspace `[defaults]` or a file reached
+/// through `extends` may be shared by many projects, so one project not exporting a name says nothing about its
+/// spelling, and they are not checked per project.
 fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched: &BTreeSet<String>) -> Vec<Diagnostic> {
     let file = match &settings.omit.source {
-        ValueSource::WorkspaceDefaults(_) => return Vec::new(),
+        ValueSource::WorkspaceDefaults(_) | ValueSource::ExtendedConfig(_) => return Vec::new(),
         ValueSource::ProjectConfig(path) => Some(path.clone()),
         ValueSource::CliFlag
         | ValueSource::ProgrammaticOverride
@@ -242,6 +243,7 @@ impl Session {
                 ValueSource::CliFlag
                 | ValueSource::ProgrammaticOverride
                 | ValueSource::WorkspaceDefaults(_)
+                | ValueSource::ExtendedConfig(_)
                 | ValueSource::Tsconfig(_)
                 | ValueSource::PackageJson(_)
                 | ValueSource::Default => None,
@@ -266,6 +268,7 @@ impl Session {
         let mut config_inputs = vec![config_path.clone(), project_root.join("package.json")];
         config_inputs.extend(settings.tsconfig_path.value.iter().cloned());
         config_inputs.extend(settings.tsconfig_extends.iter().cloned());
+        config_inputs.extend(project_toml.iter().flat_map(|cfg| cfg.extended.iter().map(|ext| ext.path.clone())));
         config_inputs.extend(workspace_defaults.map(|(path, _)| path.to_owned()));
         let scope = ProjectScope {
             project_root: &project_root,

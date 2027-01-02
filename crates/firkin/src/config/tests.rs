@@ -1119,3 +1119,215 @@ fn a_project_workspace_table_picks_the_entry_source() {
     assert!(uses_package_json_entries(Some(&workspace(EntriesMode::PackageJson)), None, None, None));
     assert!(!uses_package_json_entries(Some(&workspace(EntriesMode::Config)), None, None, Some(&with_exports)));
 }
+
+fn canonical_temp_dir() -> (TempDir, Utf8PathBuf) {
+    let (dir, path) = temp_utf8_dir();
+    let canonical = Utf8PathBuf::from_path_buf(fs::canonicalize(&path).unwrap()).unwrap();
+    (dir, canonical)
+}
+
+fn write_toml(path: &Utf8Path, content: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn extended_paths(cfg: &FirkinToml) -> Vec<Utf8PathBuf> {
+    cfg.extended.iter().map(|ext| ext.path.clone()).collect()
+}
+
+#[test]
+fn extends_chain_sits_between_workspace_defaults_and_the_project_file_and_names_the_file_per_key() {
+    let (_dir, root) = canonical_temp_dir();
+    let shared = root.join("shared");
+    write_toml(
+        &shared.join("root.toml"),
+        "type_format = \"modifier\"\nheader = false\ncycles = \"error\"\nexclude = [\"**/root/**\"]\n",
+    );
+    write_toml(&shared.join("base.toml"), "extends = \"./root.toml\"\ncycles = \"off\"\nexclude = [\"**/base/**\"]\n");
+    let project = root.join("app/firkin.toml");
+    write_toml(&project, "extends = \"../shared/base.toml\"\nheader = true\n");
+    let cfg = load_firkin_toml(&project).unwrap().unwrap();
+    assert_eq!(extended_paths(&cfg), vec![shared.join("root.toml"), shared.join("base.toml")]);
+
+    let ws_path = root.join("firkin.toml");
+    let defaults = DefaultsToml {
+        common: CommonSettingsToml {
+            type_format: Some(TypeFormat::Declaration),
+            strip_internal: Some(false),
+            omit: Some(vec!["legacy".to_owned()]),
+            ..CommonSettingsToml::default()
+        },
+        entries: None,
+    };
+    let settings = resolve_project_settings(
+        &root.join("app"),
+        Some((&project, &cfg)),
+        Some((&ws_path, &defaults)),
+        None,
+        None,
+        &ProjectOverrides::default(),
+    )
+    .unwrap();
+    let project_source = ValueSource::ProjectConfig(project.clone());
+    let base_source = ValueSource::ExtendedConfig(shared.join("base.toml"));
+    let root_source = ValueSource::ExtendedConfig(shared.join("root.toml"));
+    assert_eq!(settings.header, Provenanced::new(true, project_source));
+    assert_eq!(settings.cycles, Provenanced::new(CyclePolicy::Off, base_source.clone()));
+    assert_eq!(settings.exclude, Provenanced::new(vec!["**/base/**".to_owned()], base_source));
+    assert_eq!(settings.type_format, Provenanced::new(TypeFormat::Modifier, root_source));
+    assert_eq!(settings.strip_internal, Provenanced::new(false, ValueSource::WorkspaceDefaults(ws_path.clone())));
+    assert_eq!(settings.omit, Provenanced::new(vec!["legacy".to_owned()], ValueSource::WorkspaceDefaults(ws_path)));
+
+    let cli = ProjectOverrides { cycles: Some(CyclePolicy::Warn), ..ProjectOverrides::default() };
+    let overridden =
+        resolve_project_settings(&root.join("app"), Some((&project, &cfg)), None, None, None, &cli).unwrap();
+    assert_eq!(overridden.cycles, Provenanced::new(CyclePolicy::Warn, ValueSource::CliFlag));
+}
+
+#[test]
+fn extends_list_applies_in_order_and_a_file_reached_twice_keeps_its_later_place() {
+    let (_dir, root) = canonical_temp_dir();
+    write_toml(&root.join("common.toml"), "omit = [\"fromCommon\"]\nheader = false\n");
+    write_toml(&root.join("a.toml"), "extends = \"./common.toml\"\nomit = [\"fromA\"]\ntype_format = \"modifier\"\n");
+    write_toml(&root.join("b.toml"), "extends = [\"./common.toml\"]\ncycles = \"off\"\n");
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = [\"./a.toml\", \"./b.toml\"]\n");
+    let cfg = load_firkin_toml(&project).unwrap().unwrap();
+    // Applied in order common, a, common, b: the second `common` overrides `a`, so only that place is kept.
+    assert_eq!(extended_paths(&cfg), vec![root.join("a.toml"), root.join("common.toml"), root.join("b.toml")]);
+
+    let settings =
+        resolve_project_settings(&root, Some((&project, &cfg)), None, None, None, &ProjectOverrides::default())
+            .unwrap();
+    let source = |name: &str| ValueSource::ExtendedConfig(root.join(name));
+    assert_eq!(settings.omit, Provenanced::new(vec!["fromCommon".to_owned()], source("common.toml")));
+    assert_eq!(settings.type_format, Provenanced::new(TypeFormat::Modifier, source("a.toml")));
+    assert_eq!(settings.cycles, Provenanced::new(CyclePolicy::Off, source("b.toml")));
+    assert_eq!(settings.header, Provenanced::new(false, source("common.toml")));
+}
+
+#[test]
+fn configured_tsconfig_is_read_through_the_extends_chain() {
+    let (_dir, root) = canonical_temp_dir();
+    write_toml(&root.join("base.toml"), "tsconfig = \"tsconfig.build.json\"\n");
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = \"./base.toml\"\n");
+    let cfg = load_firkin_toml(&project).unwrap().unwrap();
+    assert_eq!(
+        configured_tsconfig(&ProjectOverrides::default(), Some((&project, &cfg)), None),
+        Some(Provenanced::new("tsconfig.build.json", ValueSource::ExtendedConfig(root.join("base.toml"))))
+    );
+}
+
+#[test]
+fn extends_cycle_is_an_error_naming_the_files_in_order() {
+    let (_dir, root) = canonical_temp_dir();
+    write_toml(&root.join("a.toml"), "extends = \"./b.toml\"\n");
+    write_toml(&root.join("b.toml"), "extends = \"./a.toml\"\n");
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = \"./a.toml\"\n");
+    let FirkinError::ConfigExtendsCycle { chain } = load_firkin_toml(&project).unwrap_err() else {
+        panic!("expected an extends cycle");
+    };
+    assert_eq!(chain, vec![root.join("a.toml"), root.join("b.toml"), root.join("a.toml")]);
+
+    write_toml(&project, "extends = \"./firkin.toml\"\n");
+    let FirkinError::ConfigExtendsCycle { chain } = load_explicit_firkin_toml(&project).unwrap_err() else {
+        panic!("expected an extends cycle");
+    };
+    assert_eq!(chain, vec![project.clone(), project]);
+}
+
+#[test]
+fn extends_naming_a_missing_file_is_an_error_naming_both_files() {
+    let (_dir, root) = canonical_temp_dir();
+    write_toml(&root.join("base.toml"), "extends = \"./gone.toml\"\n");
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = \"./base.toml\"\n");
+    let err = load_firkin_toml(&project).unwrap_err();
+    assert_eq!(err.code(), "firkin::config::extends_missing");
+    assert_eq!(err.exit_code(), 2);
+    let FirkinError::ConfigExtendsMissing { path, target } = err else { panic!("expected a missing extends target") };
+    assert_eq!((path, target), (root.join("base.toml"), root.join("gone.toml")));
+}
+
+#[test]
+fn extends_chain_holds_at_most_64_files_counting_the_project_file() {
+    let (_dir, root) = canonical_temp_dir();
+    let write_chain = |len: usize| {
+        for i in 0..len {
+            let next = if i + 1 < len { format!("extends = \"./f{}.toml\"\n", i + 1) } else { String::new() };
+            write_toml(&root.join(format!("f{i}.toml")), &next);
+        }
+    };
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = \"./f0.toml\"\n");
+
+    write_chain(63);
+    assert_eq!(load_firkin_toml(&project).unwrap().unwrap().extended.len(), 63);
+
+    write_chain(64);
+    let FirkinError::ConfigExtendsDepth { path, limit } = load_firkin_toml(&project).unwrap_err() else {
+        panic!("expected an extends depth error");
+    };
+    assert_eq!((path, limit), (project, 64));
+}
+
+#[test]
+fn extends_path_must_be_relative_and_an_extended_file_holds_only_shared_settings() {
+    let (_dir, root) = canonical_temp_dir();
+    let project = root.join("firkin.toml");
+    for spec in ["base.toml", "/abs/base.toml", "@scope/firkin-config"] {
+        write_toml(&project, &format!("extends = \"{spec}\"\n"));
+        let FirkinError::InvalidConfig { path, detail } = load_firkin_toml(&project).unwrap_err() else {
+            panic!("expected invalid config for {spec}");
+        };
+        assert_eq!((path, detail), (project.clone(), format!("`extends` path `{spec}` must start with `./` or `../`")));
+    }
+
+    write_toml(&project, "extends = \"./base.toml\"\n");
+    for (key, line) in [
+        ("entries", "[entries]\nindex = \"src/index.ts\"\n"),
+        ("entry", "[entry.index]\ndepth = \"shallow\"\n"),
+        ("skip", "skip = [\"index\"]\n"),
+        ("enabled", "enabled = false\n"),
+        ("workspace", "[workspace]\nentries = \"config\"\n"),
+        ("defaults", "[defaults]\ncycles = \"off\"\n"),
+    ] {
+        write_toml(&root.join("base.toml"), line);
+        let FirkinError::InvalidConfig { path, detail } = load_firkin_toml(&project).unwrap_err() else {
+            panic!("expected invalid config for {key}");
+        };
+        assert_eq!(path, root.join("base.toml"));
+        assert_eq!(
+            detail,
+            format!("`{key}` cannot be set in a file reached through `extends`; set it in the project file")
+        );
+    }
+
+    write_toml(&root.join("base.toml"), "type_style = \"modifier\"\n");
+    let FirkinError::UnknownConfigKey { path, .. } = load_firkin_toml(&project).unwrap_err() else {
+        panic!("expected an unknown key in the extended file");
+    };
+    assert_eq!(path, root.join("base.toml"));
+}
+
+#[test]
+fn parsing_leaves_the_extends_chain_unloaded() {
+    let cfg = parse_firkin_toml(Utf8Path::new("firkin.toml"), "extends = [\"./a.toml\", \"./b.toml\"]\n").unwrap();
+    assert_eq!(cfg.extends.as_ref().map(ExtendsToml::paths), Some(&["./a.toml".to_owned(), "./b.toml".to_owned()][..]));
+    assert_eq!(cfg.extended, Vec::new());
+    let one = parse_firkin_toml(Utf8Path::new("firkin.toml"), "extends = \"./a.toml\"\n").unwrap();
+    assert_eq!(one.extends.as_ref().map(ExtendsToml::paths), Some(&["./a.toml".to_owned()][..]));
+}
+
+#[test]
+fn extended_file_that_cannot_be_read_is_an_io_error_not_a_missing_file() {
+    let (_dir, root) = canonical_temp_dir();
+    fs::create_dir_all(root.join("base.toml")).unwrap();
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = \"./base.toml\"\n");
+    let err = load_firkin_toml(&project).unwrap_err();
+    let FirkinError::Io(io_err) = err else { panic!("expected an I/O error, got {err:?}") };
+    assert_eq!(io_err.path, root.join("base.toml"));
+}

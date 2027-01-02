@@ -1,0 +1,3 @@
+extends = "./root.toml"
+header = false
+exclude = ["**/*.gen.ts"]

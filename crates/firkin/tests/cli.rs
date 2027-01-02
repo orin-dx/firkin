@@ -207,6 +207,14 @@ fn schema_command_emits_valid_json_schema() {
     let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert!(parsed["$schema"].as_str().unwrap().contains("2020-12"));
     assert_eq!(parsed["title"], "FirkinToml");
+    let extends_forms: Vec<&str> = parsed["$defs"]["ExtendsToml"]["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|form| form["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(extends_forms, vec!["string", "array"]);
+    assert_eq!(parsed["properties"]["extended"], serde_json::Value::Null);
 
     let (bin_code, bin_out, bin_err) = run_bin(&["schema"], None);
     assert_eq!(bin_code, 0);

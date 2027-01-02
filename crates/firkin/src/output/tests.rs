@@ -193,6 +193,16 @@ fn render_error_toon_states_the_error_class_without_an_exit_code_line() {
     assert_eq!(rendered.lines().nth(2), Some("help[1]: check file permissions and that the path exists"));
     let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/proj/tsconfig.json"), limit: 64 };
     assert_eq!(render_error(&too_deep, RenderFormat::Toon).unwrap().lines().next(), Some("error: invalid_input"));
+    for err in [
+        FirkinError::ConfigExtendsMissing {
+            path: Utf8PathBuf::from("/p/firkin.toml"),
+            target: Utf8PathBuf::from("/b"),
+        },
+        FirkinError::ConfigExtendsCycle { chain: vec![Utf8PathBuf::from("/a"), Utf8PathBuf::from("/a")] },
+        FirkinError::ConfigExtendsDepth { path: Utf8PathBuf::from("/p/firkin.toml"), limit: 64 },
+    ] {
+        assert_eq!(render_error(&err, RenderFormat::Toon).unwrap().lines().next(), Some("error: invalid_input"));
+    }
 }
 
 #[test]

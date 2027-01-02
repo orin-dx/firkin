@@ -8,12 +8,15 @@ Canonical format: `firkin.toml`. Decision and trade-offs in [ADR 0002](../adr/00
 | --- | --- |
 | CLI flags / plugin options (`CliOverrides` / `ProjectOverrides`) | Highest priority, one run only |
 | `firkin.toml` in the project directory | Project settings |
+| Files the project `firkin.toml` reaches through `extends`, the last listed highest | Shared settings for the projects that extend them |
 | `firkin.toml` at the workspace root, `[defaults]` and `[workspace]` tables | Shared settings for every project |
 | Bundler fallback entries (`defaultEntries` from Vite `build.lib.entry` or Rolldown `input`) | Used only when neither options, project `firkin.toml` `[entries]`, nor `package.json` exports declare entries |
 | tsconfig-derived values | See [03](03-tsconfig.md) |
 | Built-in defaults | Lowest |
 
-Project keys replace workspace defaults per key. Lists (`exclude`, `skip`, and `omit`) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. A CLI or plugin list replaces the file's list the same way. In a `--workspace` run, a CLI or programmatic `skip` name only has to exist in at least one project; a project without it skips nothing. A name in no project is `firkin::config::unknown_entry`, with a suggestion from the union of entry names. File `skip` lists and `[entry.<name>]` tables are checked per project. `firkin.toml` `extends` chains are deferred past v0.1; workspace root `[defaults]` covers shared settings.
+Project keys replace workspace defaults per key. Lists (`exclude`, `skip`, and `omit`) replace, they do not merge, matching how tsconfig treats `include` and `exclude`. A CLI or plugin list replaces the file's list the same way. In a `--workspace` run, a CLI or programmatic `skip` name only has to exist in at least one project; a project without it skips nothing. A name in no project is `firkin::config::unknown_entry`, with a suggestion from the union of entry names. File `skip` lists and `[entry.<name>]` tables are checked per project.
+
+`extends` is a path or a list of paths, each starting with `./` or `../` and resolved against the directory of the file that declares it ([ADR 0006](../adr/0006-firkin-toml-extends-shares-settings-like-defaults.md)). A listed file's own chain applies before it, a later list entry overrides an earlier one, and the project file overrides them all. Keys replace per key and lists replace, as above. An extended file may set only `extends` and the keys allowed under `[defaults]` other than `entries`; `tsconfig` and `exclude` in it are relative to the project root, as in `[defaults]`. A chain holds at most 64 files, the project file included and a file reached twice counted twice, the same cap as tsconfig `extends` ([03](03-tsconfig.md)). A missing file is `firkin::config::extends_missing`, a file reached again inside its own chain is `firkin::config::extends_cycle` naming the files in order, a longer chain is `firkin::config::extends_depth`, and a path without `./` or `../` or a project-only key in an extended file is `firkin::config::invalid`. `firkin explain` names the extended file that set each key (`extended config (<path>)`), and every extended file is a plan input, so editing it replans the project in watch mode and in the plugins. `omit` names from an extended file are not checked per project, as with `[defaults]`.
 
 Allowed keys under `[defaults]` (workspace root `firkin.toml` only): `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, `omit`, and `entries`. Allowed keys under `[workspace]`: `entries` (`"config"` or `"package-json"`). Setting `enabled = false` is per-project only.
 
@@ -24,6 +27,7 @@ There is no `package.json` config field and no script config file. Plugin users 
 All keys are optional.
 
 ```toml
+extends = "../../firkin.base.toml"    # or a list; shared settings only, relative to this file
 tsconfig = "tsconfig.build.json"      # default: nearest tsconfig.json
 type_format = "declaration"           # declaration | modifier
 strip_internal = true                 # default: true; false keeps @internal exports
@@ -57,7 +61,7 @@ cycles = "error"
 ## Decisions inside the schema
 
 - **Globs only.** tsconfig uses globs, so `exclude` takes project-relative globs. The predecessor's `exclude_regex` is dropped in v0.1 (resolves [open question 4](11-research-and-decisions.md#open-questions)).
-- **No `extends` in v0.1.** Workspace root `[defaults]` covers shared settings. Per-file `firkin.toml` `extends` chains are deferred past v0.1.
+- **`extends` holds settings, not entries.** Entries name one project's files, so a shared file that set them would collide across the projects extending it. Workspace root `[defaults]` still applies below every chain.
 - **No `follow = "workspace"` in v0.1.** Cross-package star re-exports always behave as `follow = "never"` with a `star.unresolved` diagnostic ([05](05-monorepo.md#cross-package-star-re-exports)); `follow = "workspace"` is deferred past v0.1.
 - **Entry names.** A name is the barrel's identity (`index`, `server`, `icons/brands`). It maps to an output path, and `skip` and `[entry.<name>]` refer to it. A `skip` name or `[entry.<name>]` table that names no entry is an error (`firkin::config::unknown_entry`).
 - **No `include`.** The predecessor declared `include` but never wired it to the scanner. tsconfig `include` is the include list. If a project needs a narrower set, narrow the entry's source directory.
