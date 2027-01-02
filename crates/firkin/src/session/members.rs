@@ -71,13 +71,16 @@ fn member_plans(plans: &[ProjectPlan], index: usize) -> Vec<(Utf8PathBuf, String
 }
 
 /// Whether `plan` may change against `member_plans`: it follows workspace packages, so a member barrel not yet on disk
-/// may resolve to its plan through a `paths` alias, or one of its entries read a member's barrel.
+/// may resolve to its plan through a `paths` alias, or one of its entries read a member's barrel. A barrel not on disk
+/// is in the inputs as the path the specifier tried, which may lack the extension or carry a `.js` one.
 fn needs_member_plans(plan: &ProjectPlan, member_plans: &[(Utf8PathBuf, String)]) -> bool {
     plan.settings.follow.value == FollowPolicy::Workspace
-        || plan
-            .entries
-            .iter()
-            .any(|entry| member_plans.iter().any(|(output, _)| entry.inputs.binary_search(output).is_ok()))
+        || plan.entries.iter().any(|entry| {
+            member_plans.iter().any(|(output, _)| {
+                let stem = output.with_extension("");
+                entry.inputs.iter().any(|input| input == output || input.with_extension("") == stem)
+            })
+        })
 }
 
 /// Names of the entries whose plan differs between `before` and `after`. A change in diagnostics only changes nothing

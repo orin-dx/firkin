@@ -288,3 +288,23 @@ fn an_exports_target_missing_on_disk_is_followed_once_it_exists() {
     }
     assert_eq!(entry(&plan_workspace(&session, &root), &root, "packages/a").content, "export { B } from \"./a\";\n");
 }
+
+/// Under `follow = "never"`, a relative `export *` into another member's barrel that is not on disk yet reads that
+/// barrel from the member's plan, so the first `--workspace` run already lists its names.
+#[test]
+fn never_reads_a_relative_member_barrel_from_its_plan_before_it_exists() {
+    let (_dir, root) = canonical_temp_root();
+    two_package_workspace(&root);
+    write(&root, "firkin.toml", "[defaults]\nheader = false\n");
+    for name in ["a", "b"] {
+        write(&root, &format!("packages/{name}/tsconfig.json"), "{ \"include\": [\"src\"] }\n");
+    }
+    write(&root, "packages/b/src/b.ts", "export const B = 1;\n");
+    write(&root, "packages/a/src/rel.ts", "export * from \"../../b/src/index\";\n");
+    assert!(!root.join("packages/b/src/index.ts").exists());
+
+    let plans = plan_workspace(&Session::new(), &root);
+    let a = entry(&plans, &root, "packages/a");
+    assert_eq!(a.content, "export { B } from \"./rel\";\n");
+    assert_eq!(codes(&a.diagnostics), Vec::<&str>::new());
+}

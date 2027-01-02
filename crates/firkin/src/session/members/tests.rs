@@ -73,6 +73,17 @@ fn a_project_needs_member_plans_when_it_follows_or_read_a_member_barrel() {
 }
 
 #[test]
+fn a_project_needs_member_plans_when_it_tried_a_member_barrel_not_on_disk() {
+    let members = vec![(Utf8PathBuf::from("/w/b/index.ts"), String::new())];
+    let bare = project("/w/a", FollowPolicy::Never, vec![entry("/w/a/index.ts", "", &["/w/b/index"])]);
+    let js = project("/w/a", FollowPolicy::Never, vec![entry("/w/a/index.ts", "", &["/w/b/index.js"])]);
+    let sibling = project("/w/a", FollowPolicy::Never, vec![entry("/w/a/index.ts", "", &["/w/b/other"])]);
+    assert!(needs_member_plans(&bare, &members));
+    assert!(needs_member_plans(&js, &members));
+    assert!(!needs_member_plans(&sibling, &members));
+}
+
+#[test]
 fn changed_entry_names_ignore_a_change_in_project_diagnostics_only() {
     let before = project("/w/a", FollowPolicy::Never, vec![entry("/w/a/index.ts", "A", &[])]);
     let mut after = before.clone();
