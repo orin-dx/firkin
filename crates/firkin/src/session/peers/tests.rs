@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8PathBuf;
 
-use super::{MAX_PASSES, add_peer_inputs, dependency_order, settle};
+use super::{MAX_PASSES, add_peer_inputs, dependency_order, entries_key, settle};
 use crate::session::entry::PlannedEntry;
 use crate::types::EntryPlan;
 
@@ -56,12 +56,12 @@ fn dependency_order_is_empty_when_no_entry_reads_a_peer() {
 
 #[test]
 fn peer_inputs_are_added_through_every_peer_an_entry_reaches() {
-    let mut entries = vec![
+    let mut entries = [
         planned("a", &["/p/a/x.ts", "/p/b/index.ts"]),
         planned("b", &["/p/b/y.ts", "/p/c/index.ts"]),
         planned("c", &["/p/c/z.ts", "/p/a/index.ts"]),
     ];
-    add_peer_inputs(&mut entries, &outputs());
+    add_peer_inputs(&mut entries.iter_mut().map(|entry| &mut entry.plan).collect::<Vec<_>>(), &outputs());
     let inputs = |index: usize| -> Vec<&str> { entries[index].plan.inputs.iter().map(|path| path.as_str()).collect() };
     assert_eq!(
         inputs(0),
@@ -78,7 +78,7 @@ fn peer_inputs_are_added_through_every_peer_an_entry_reaches() {
 fn plans_that_change_every_pass_stop_at_the_pass_cap_with_a_warning() {
     let mut entries = vec![planned("a", &[]), planned("b", &[])];
     let mut passes = 0;
-    let warning = settle(&mut entries, |planned| {
+    let warning = settle(&mut entries, entries_key, |planned| {
         passes += 1;
         planned[0].plan.content = format!("pass {passes}");
         Ok(vec!["a".to_owned()])
@@ -101,7 +101,7 @@ fn plans_that_change_every_pass_stop_at_the_pass_cap_with_a_warning() {
 fn plans_that_settle_before_the_cap_give_no_warning() {
     let mut entries = vec![planned("a", &[]), planned("b", &[])];
     let mut passes = 0;
-    let warning = settle(&mut entries, |planned| {
+    let warning = settle(&mut entries, entries_key, |planned| {
         passes += 1;
         if passes > 3 {
             return Ok(Vec::new());

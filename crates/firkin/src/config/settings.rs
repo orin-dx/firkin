@@ -9,8 +9,8 @@ use super::{ProjectOverrides, ScopedOverrides};
 use crate::error::Result;
 use crate::tsconfig::LoadedTsconfig;
 use crate::types::{
-    CyclePolicy, DEFAULT_EXCLUDE, ProjectSettings, Provenanced, ResolvedExtension, SpecifierExtension, TypeFormat,
-    ValueSource,
+    CyclePolicy, DEFAULT_EXCLUDE, FollowPolicy, ProjectSettings, Provenanced, ResolvedExtension, SpecifierExtension,
+    TypeFormat, ValueSource,
 };
 
 /// Resolves effective [`ProjectSettings`] with full provenance across overrides, project config,
@@ -49,6 +49,7 @@ pub(crate) fn resolve_project_settings_scoped(
     let specifier_extension =
         resolve_specifier_extension(project_root, overrides, project_toml, workspace_defaults, tsconfig, pkg_json);
     let cycles = resolve_cycles(overrides, project_toml, workspace_defaults);
+    let follow = resolve_follow(project_toml, workspace_defaults);
     let header = resolve_header(overrides, project_toml, workspace_defaults);
     let exclude = resolve_exclude(overrides, project_toml, workspace_defaults);
     let omit = resolve_omit(overrides, project_toml, workspace_defaults);
@@ -66,6 +67,7 @@ pub(crate) fn resolve_project_settings_scoped(
         strip_internal,
         specifier_extension,
         cycles,
+        follow,
         header,
         exclude,
         omit,
@@ -217,6 +219,24 @@ fn resolve_cycles(
         return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
     }
     Provenanced::new(CyclePolicy::Warn, ValueSource::Default)
+}
+
+/// `follow` is a file setting only; no CLI flag or plugin option sets it.
+fn resolve_follow(
+    project_toml: Option<(&Utf8Path, &FirkinToml)>,
+    workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
+) -> Provenanced<FollowPolicy> {
+    if let Some((path, cfg)) = project_toml
+        && let Some(value) = cfg.common.follow
+    {
+        return Provenanced::new(value, ValueSource::ProjectConfig(path.to_owned()));
+    }
+    if let Some((path, defaults)) = workspace_defaults
+        && let Some(value) = defaults.common.follow
+    {
+        return Provenanced::new(value, ValueSource::WorkspaceDefaults(path.to_owned()));
+    }
+    Provenanced::new(FollowPolicy::Never, ValueSource::Default)
 }
 
 fn resolve_header(

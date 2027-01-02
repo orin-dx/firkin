@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use super::*;
-use crate::types::{CyclePolicy, EntryPlan, ProjectSettings, Provenanced, ResolvedExtension, TypeFormat, ValueSource};
+use crate::types::{
+    CyclePolicy, EntryPlan, FollowPolicy, ProjectSettings, Provenanced, ResolvedExtension, TypeFormat, ValueSource,
+};
 
 fn temp_utf8_dir() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -47,6 +49,7 @@ fn dummy_project_plan(project_root: &Utf8Path, output_paths: &[Utf8PathBuf]) -> 
             strip_internal: Provenanced::new(false, ValueSource::Default),
             specifier_extension: Provenanced::new(ResolvedExtension::None, ValueSource::Default),
             cycles: Provenanced::new(CyclePolicy::Warn, ValueSource::Default),
+            follow: Provenanced::new(FollowPolicy::Never, ValueSource::Default),
             header: Provenanced::new(true, ValueSource::Default),
             exclude: Provenanced::new(Vec::new(), ValueSource::Default),
             entries: Provenanced::new(Vec::new(), ValueSource::Default),

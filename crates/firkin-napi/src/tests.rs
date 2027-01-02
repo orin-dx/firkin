@@ -237,11 +237,12 @@ fn generate_verify_explain_per_run_stats_and_clear_cache_end_to_end() {
     let explained = explain_with_session(&session, Some(&opts), Some("src/alpha.ts")).unwrap();
     assert_eq!(explained.tsconfig.as_deref(), Some("tsconfig.json"));
     assert_eq!(explained.matched_files, 1);
-    assert_eq!(explained.settings.len(), 9);
+    assert_eq!(explained.settings.len(), 10);
     assert_eq!(explained.settings[0].setting, "tsconfig");
-    assert_eq!(explained.settings[6].setting, "exclude");
-    assert_eq!(explained.settings[7].setting, "omit");
-    assert_eq!(explained.settings[8].setting, "enabled");
+    assert_eq!(explained.settings[5].setting, "follow");
+    assert_eq!(explained.settings[7].setting, "exclude");
+    assert_eq!(explained.settings[8].setting, "omit");
+    assert_eq!(explained.settings[9].setting, "enabled");
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].name, "index");
     assert_eq!(explained.entries[0].output, "src/index.ts");

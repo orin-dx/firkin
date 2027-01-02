@@ -14,8 +14,8 @@ mod plan;
 pub use self::code::DiagnosticCode;
 pub use self::diagnostic::{Diagnostic, DiagnosticLevel};
 pub use self::options::{
-    CyclePolicy, DepthMode, EntriesMode, OverrideSource, Provenanced, ResolvedExtension, SpecifierExtension,
-    TypeFormat, ValueSource,
+    CyclePolicy, DepthMode, EntriesMode, FollowPolicy, OverrideSource, Provenanced, ResolvedExtension,
+    SpecifierExtension, TypeFormat, ValueSource,
 };
 pub use self::plan::{
     EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision, FileExports, ProjectPlan,

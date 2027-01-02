@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use super::firkin_toml::{TOP_LEVEL_KEYS, find_closest_key};
 use super::*;
 use crate::error::{EntryRefKey, FirkinError};
-use crate::types::{ProjectSettings, Provenanced, RelativePath, ResolvedExtension, ValueSource};
+use crate::types::{FollowPolicy, ProjectSettings, Provenanced, RelativePath, ResolvedExtension, ValueSource};
 
 fn temp_utf8_dir() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -47,6 +47,7 @@ type_format = "declaration"
 strip_internal = false
 specifier_extension = "auto"
 cycles = "warn"
+follow = "workspace"
 header = true
 exclude = ["**/*.mock.ts"]
 omit = ["deprecated", "old"]
@@ -76,6 +77,7 @@ omit = ["deprecated", "old"]
 
     let defaults = cfg.defaults.unwrap();
     assert_eq!(defaults.common.cycles, Some(CyclePolicy::Warn));
+    assert_eq!(defaults.common.follow, Some(FollowPolicy::Workspace));
     assert_eq!(defaults.common.header, Some(true));
     assert_eq!(defaults.common.omit, Some(vec!["deprecated".to_owned(), "old".to_owned()]));
 }
@@ -177,6 +179,8 @@ fn parse_rejects_invalid_enum_values() {
         ("type_format = \"inline\"\n", "type_format", "inline"),
         ("specifier_extension = \"mjs\"\n", "specifier_extension", "mjs"),
         ("cycles = \"ignore\"\n", "cycles", "ignore"),
+        ("follow = \"always\"\n", "follow", "always"),
+        ("[defaults]\nfollow = \"all\"\n", "follow", "all"),
         ("entries = \"magic\"\n", "entries", "magic"),
         ("[workspace]\nentries = \"magic\"\n", "workspace.entries", "magic"),
         ("[entry.index]\ndepth = \"flat\"\n", "depth", "flat"),
@@ -263,6 +267,7 @@ fn json_schema_string_emits_valid_draft_2020_12_with_typed_enums() {
     assert_eq!(enum_values("TypeFormat"), vec!["declaration", "modifier"]);
     assert_eq!(enum_values("SpecifierExtension"), vec!["auto", "none", "js", "ts"]);
     assert_eq!(enum_values("CyclePolicy"), vec!["warn", "error", "off"]);
+    assert_eq!(enum_values("FollowPolicy"), vec!["never", "workspace"]);
     assert_eq!(enum_values("DepthMode"), vec!["recursive", "shallow", "directory-modules"]);
     assert_eq!(enum_values("EntriesMode"), vec!["config", "package-json"]);
 }
@@ -445,6 +450,7 @@ fn resolve_project_settings_precedence_and_provenance() {
     assert_eq!(defaults_only.entries.value[0].name, "index");
     assert_eq!(defaults_only.entries.value[0].output_path, Utf8PathBuf::from("/repo/packages/ui/src/index.ts"));
     assert_eq!(defaults_only.entries.source, ValueSource::Default);
+    assert_eq!(defaults_only.follow, Provenanced::new(FollowPolicy::Never, ValueSource::Default));
 
     // 2. Workspace defaults override built-in defaults.
     let ws_defaults = DefaultsToml {
@@ -454,6 +460,7 @@ fn resolve_project_settings_precedence_and_provenance() {
             strip_internal: Some(false),
             specifier_extension: Some(SpecifierExtension::Js),
             cycles: Some(CyclePolicy::Error),
+            follow: Some(FollowPolicy::Workspace),
             header: Some(false),
             exclude: Some(vec!["**/*.mock.ts".to_owned()]),
             omit: Some(vec!["legacy".to_owned()]),
@@ -470,6 +477,10 @@ fn resolve_project_settings_precedence_and_provenance() {
     assert_eq!(with_ws.omit.source, ValueSource::WorkspaceDefaults(ws_path.to_owned()));
     assert_eq!(with_ws.specifier_extension.value, ResolvedExtension::Js);
     assert_eq!(with_ws.cycles.value, CyclePolicy::Error);
+    assert_eq!(
+        with_ws.follow,
+        Provenanced::new(FollowPolicy::Workspace, ValueSource::WorkspaceDefaults(ws_path.to_owned()))
+    );
     assert!(!with_ws.header.value);
     assert_eq!(with_ws.exclude.value, vec!["**/*.mock.ts".to_owned()]);
 
@@ -478,6 +489,7 @@ fn resolve_project_settings_precedence_and_provenance() {
         common: CommonSettingsToml {
             type_format: Some(TypeFormat::Declaration),
             cycles: Some(CyclePolicy::Off),
+            follow: Some(FollowPolicy::Never),
             exclude: Some(vec!["**/local/**".to_owned()]),
             ..CommonSettingsToml::default()
         },
@@ -496,6 +508,10 @@ fn resolve_project_settings_precedence_and_provenance() {
     assert_eq!(with_proj.type_format.source, ValueSource::ProjectConfig(proj_path.to_owned()));
     assert_eq!(with_proj.cycles.value, CyclePolicy::Off);
     assert_eq!(with_proj.cycles.source, ValueSource::ProjectConfig(proj_path.to_owned()));
+    assert_eq!(
+        with_proj.follow,
+        Provenanced::new(FollowPolicy::Never, ValueSource::ProjectConfig(proj_path.to_owned()))
+    );
     assert_eq!(with_proj.exclude.value, vec!["**/local/**".to_owned()]);
     assert_eq!(with_proj.exclude.source, ValueSource::ProjectConfig(proj_path.to_owned()));
     // Unset in project config still inherits workspace default.

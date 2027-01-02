@@ -175,21 +175,29 @@ impl Session {
     ) -> Result<ProjectPlan> {
         let number = self.cache.begin_plan();
         let plan = on_planning_threads(|| {
-            self.plan_project_scoped(project_root, workspace_defaults, explicit_config, overrides, SkipScope::Project)
+            self.plan_project_scoped(
+                project_root,
+                workspace_defaults,
+                explicit_config,
+                ScopedOverrides { overrides, skip_scope: SkipScope::Project },
+                &[],
+            )
         })??;
         self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
         Ok(plan)
     }
 
-    /// [`Self::plan_project`] on the calling thread, with the scope in which override `skip` names are checked.
-    fn plan_project_scoped(
+    /// [`Self::plan_project`] on the calling thread, with the scope in which override `skip` names are checked and the
+    /// planned barrels of other workspace members, read in place of their files.
+    pub(super) fn plan_project_scoped(
         &self,
         project_root: &Utf8Path,
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         explicit_config: Option<&Utf8Path>,
-        overrides: &ProjectOverrides,
-        skip_scope: SkipScope,
+        scoped: ScopedOverrides<'_>,
+        member_plans: &[(Utf8PathBuf, String)],
     ) -> Result<ProjectPlan> {
+        let overrides = scoped.overrides;
         let project_root = canonicalize_utf8(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let (config_path, project_toml): (Utf8PathBuf, Option<FirkinToml>) = if let Some(path) = explicit_config {
             (path.to_path_buf(), Some(load_explicit_firkin_toml(path)?))
@@ -224,7 +232,7 @@ impl Session {
             workspace_defaults,
             loaded_tsconfig.as_ref().map(|t| &t.0),
             pkg_json.as_ref(),
-            ScopedOverrides { overrides, skip_scope },
+            scoped,
         )?;
 
         let mut project_diagnostics = collect_project_diagnostics(
@@ -273,6 +281,7 @@ impl Session {
             loaded_tsconfig: loaded_tsconfig.as_ref(),
             barrel_targets: &barrel_targets,
             config_inputs: &config_inputs,
+            member_plans,
         };
         let live: Vec<&ResolvedEntry> = settings.entries.value.iter().filter(|e| !e.skipped).collect();
         let (planned, unsettled) = self.plan_entries(&live, &scope)?;
@@ -307,10 +316,19 @@ impl Session {
         let mut plans = on_planning_threads(|| {
             projects
                 .par_iter()
-                .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                .map(|root| {
+                    self.plan_project_scoped(
+                        root,
+                        workspace_defaults,
+                        None,
+                        ScopedOverrides { overrides, skip_scope: SkipScope::Workspace },
+                        &[],
+                    )
+                })
                 .collect::<Result<Vec<_>>>()
         })??;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        self.settle_members(&mut plans, workspace_defaults, overrides)?;
         check_skip_union(overrides, &plans)?;
         check_output_collisions(&plans)?;
         self.prune_unread_under(number, &plans);
@@ -368,7 +386,13 @@ impl Session {
         // Without override `skip` names there is nothing to check across projects; a member that failed above is
         // planned again here so its own error is returned.
         let plan = on_planning_threads(|| {
-            self.plan_project_scoped(member, workspace_defaults, None, overrides, SkipScope::Workspace)
+            self.plan_project_scoped(
+                member,
+                workspace_defaults,
+                None,
+                ScopedOverrides { overrides, skip_scope: SkipScope::Workspace },
+                &[],
+            )
         })??;
         self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
         Ok(MemberPlan::Planned(Box::new(plan)))
@@ -385,7 +409,14 @@ impl Session {
             projects
                 .par_iter()
                 .map(|root| {
-                    (root, self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                    let plan = self.plan_project_scoped(
+                        root,
+                        workspace_defaults,
+                        None,
+                        ScopedOverrides { overrides, skip_scope: SkipScope::Workspace },
+                        &[],
+                    );
+                    (root, plan)
                 })
                 .collect()
         })?;
@@ -413,6 +444,7 @@ impl Session {
             }
         }
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
+        self.settle_members(&mut plans, workspace_defaults, overrides)?;
         if diagnostics.is_empty() {
             check_skip_union(overrides, &plans)?;
         } else if let Some(skip) = &overrides.skip {

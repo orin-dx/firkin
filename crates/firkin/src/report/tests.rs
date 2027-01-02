@@ -8,7 +8,7 @@ use super::*;
 use crate::config::ProjectOverrides;
 use crate::session::Session;
 use crate::types::{
-    CyclePolicy, EntryPlan, ExcludeReason, FileDecision, ProjectSettings, Provenanced, ResolvedEntry,
+    CyclePolicy, EntryPlan, ExcludeReason, FileDecision, FollowPolicy, ProjectSettings, Provenanced, ResolvedEntry,
     ResolvedExtension, TypeFormat, ValueSource,
 };
 
@@ -42,6 +42,7 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
             strip_internal: Provenanced::new(false, ValueSource::Default),
             specifier_extension: Provenanced::new(ResolvedExtension::None, ValueSource::Default),
             cycles: Provenanced::new(CyclePolicy::Warn, ValueSource::Default),
+            follow: Provenanced::new(FollowPolicy::Never, ValueSource::Default),
             header: Provenanced::new(true, ValueSource::Default),
             exclude: Provenanced::new(
                 vec!["**/*.stories.ts".to_owned()],
@@ -92,9 +93,9 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
     };
 
     let report = ExplainReport::from_plan(&plan, Some(Utf8Path::new("src/button.ts")), false);
-    assert_eq!(report.settings.len(), 9);
+    assert_eq!(report.settings.len(), 10);
     assert_eq!(
-        report.settings[7],
+        report.settings[8],
         ExplainSetting {
             setting: "omit".to_owned(),
             value: "legacy, old".to_owned(),
@@ -110,11 +111,15 @@ fn explain_report_includes_exclude_provenance_and_file_diagnostics() {
         }
     );
     assert_eq!(
-        report.settings[8],
+        report.settings[9],
         ExplainSetting { setting: "enabled".to_owned(), value: "true".to_owned(), source: "default".to_owned() }
     );
     assert_eq!(
-        report.settings[6],
+        report.settings[5],
+        ExplainSetting { setting: "follow".to_owned(), value: "never".to_owned(), source: "default".to_owned() }
+    );
+    assert_eq!(
+        report.settings[7],
         ExplainSetting {
             setting: "exclude".to_owned(),
             value: "**/*.stories.ts".to_owned(),

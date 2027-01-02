@@ -24,10 +24,12 @@ pub(super) fn resolve_star_target(
             return StarResolution::UnresolvedBare;
         };
         let norm = normalize_resolved(&utf8, norm_files);
-        // Enforce `follow = "never"` for cross-package `export *`: bare specifiers resolving
-        // outside `norm_root` or inside `node_modules` are never followed.
-        if !is_relative && (is_in_node_modules(&norm, norm_root) || !norm.starts_with(norm_root)) {
+        if !is_relative && is_in_node_modules(&norm, norm_root) {
             return StarResolution::ExternalPackage;
+        }
+        // Outside the project and every `node_modules`: another package of the workspace, followed only on request.
+        if !is_relative && !norm.starts_with(norm_root) {
+            return StarResolution::WorkspacePackage(norm);
         }
         return StarResolution::Resolved(norm);
     }
@@ -234,6 +236,12 @@ pub(super) fn is_relative_specifier(specifier: &str) -> bool {
 fn strip_query_fragment(specifier: &str) -> &str {
     let without_query = specifier.split_once('?').map_or(specifier, |(head, _)| head);
     without_query.split_once('#').map_or(without_query, |(head, _)| head)
+}
+
+/// Whether `path` names a TypeScript declaration file, which in another package is its build output, not its source.
+pub(super) fn is_declaration_file(path: &Utf8Path) -> bool {
+    let name = path.file_name().unwrap_or_default();
+    [".d.ts", ".d.mts", ".d.cts"].iter().any(|ext| name.ends_with(ext))
 }
 
 pub(super) fn is_in_node_modules(path: &Utf8Path, norm_root: &Utf8Path) -> bool {

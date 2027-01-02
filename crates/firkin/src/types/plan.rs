@@ -1,7 +1,7 @@
 //! Plans and results: file decisions, entries, per-project plans, generate and verify results, and run stats.
 
 use super::diagnostic::Diagnostic;
-use super::options::{CyclePolicy, DepthMode, Provenanced, ResolvedExtension, TypeFormat};
+use super::options::{CyclePolicy, DepthMode, FollowPolicy, Provenanced, ResolvedExtension, TypeFormat};
 use super::{ExportItem, OmitReason, RelativePath};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -156,6 +156,8 @@ pub struct ProjectSettings {
     pub specifier_extension: Provenanced<ResolvedExtension>,
     /// Cycle reporting policy.
     pub cycles: Provenanced<CyclePolicy>,
+    /// Whether a bare `export *` is followed into another workspace package.
+    pub follow: Provenanced<FollowPolicy>,
     /// Whether generated files include the header comment.
     pub header: Provenanced<bool>,
     /// Exclude glob patterns (project-relative); the built-in default is [`DEFAULT_EXCLUDE`](super::DEFAULT_EXCLUDE).

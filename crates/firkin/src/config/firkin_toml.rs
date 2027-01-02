@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{FirkinError, Result};
 use crate::file_io::FileIoError;
-use crate::types::{CyclePolicy, DepthMode, EntriesMode, SpecifierExtension, TypeFormat};
+use crate::types::{CyclePolicy, DepthMode, EntriesMode, FollowPolicy, SpecifierExtension, TypeFormat};
 
 const JARO_WINKLER_THRESHOLD: f64 = 0.72;
 
@@ -19,6 +19,7 @@ pub(super) const TOP_LEVEL_KEYS: &[&str] = &[
     "strip_internal",
     "specifier_extension",
     "cycles",
+    "follow",
     "header",
     "exclude",
     "omit",
@@ -35,6 +36,7 @@ const DEFAULTS_KEYS: &[&str] = &[
     "strip_internal",
     "specifier_extension",
     "cycles",
+    "follow",
     "header",
     "exclude",
     "omit",
@@ -62,6 +64,9 @@ pub struct CommonSettingsToml {
     /// Severity policy for barrel-induced cycles (`warn`, `error`, or `off`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycles: Option<CyclePolicy>,
+    /// Whether a bare `export *` is followed into another workspace package (`never` or `workspace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowPolicy>,
     /// Whether generated barrels include the leading header comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<bool>,
@@ -96,7 +101,7 @@ pub struct WorkspaceToml {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct FirkinToml {
     /// Shared project settings (`tsconfig`, `type_format`, `strip_internal`, `specifier_extension`,
-    /// `cycles`, `header`, `exclude`, and `omit`).
+    /// `cycles`, `follow`, `header`, `exclude`, and `omit`).
     #[serde(flatten)]
     pub common: CommonSettingsToml,
     /// Entry names owned by another tool and skipped during generation. Each must name an entry; a CLI or
@@ -339,6 +344,11 @@ fn classify_common_enum_error(table: &toml::Table) -> Option<FirkinError> {
     }
     if let Some(value) = table.get("cycles").and_then(toml::Value::as_str)
         && let Err(err) = CyclePolicy::parse(value)
+    {
+        return Some(err);
+    }
+    if let Some(value) = table.get("follow").and_then(toml::Value::as_str)
+        && let Err(err) = FollowPolicy::parse(value)
     {
         return Some(err);
     }
