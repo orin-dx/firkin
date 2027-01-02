@@ -1,13 +1,13 @@
 //! Rendering of `generate` reports in text, JSON and TOON.
 
 use camino::Utf8Path;
-use michi::kv::{KvItem, KvValue};
+use michi::kv::KvItem;
 use michi::toon::Value as ToonValue;
 use michi::{AgentResponse, OutputFormat as MichiFormat, Section};
 
 use super::wire::{WireGenerateReport, to_pretty_json};
 use super::{
-    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, count_breakdown, push_line,
+    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, count_breakdown, diagnostics_error, push_line,
     render_text_diagnostics, render_text_truncation_hint,
 };
 use crate::error::Result;
@@ -38,7 +38,7 @@ pub fn render_generate(
                         vec![
                             ToonValue::from(e.file.as_str()),
                             ToonValue::from(if e.changed { "wrote" } else { "unchanged" }),
-                            ToonValue::Int(i64::try_from(e.export_count).unwrap_or(i64::MAX)),
+                            ToonValue::from(e.export_count),
                         ]
                     },
                     window.limit_guidance(),
@@ -46,23 +46,18 @@ pub fn render_generate(
                 .section(Section::kv(
                     "summary",
                     vec![
-                        KvItem::new("written", KvValue::Int(i64::try_from(report.written).unwrap_or(i64::MAX))),
-                        KvItem::new("unchanged", KvValue::Int(i64::try_from(report.unchanged).unwrap_or(i64::MAX))),
-                        KvItem::new("skipped", KvValue::Int(i64::try_from(total_skipped).unwrap_or(i64::MAX))),
-                        KvItem::new(
-                            "omittedExports",
-                            KvValue::Int(
-                                i64::try_from(report.omitted_exports.values().sum::<usize>()).unwrap_or(i64::MAX),
-                            ),
-                        ),
+                        KvItem::new("written", report.written),
+                        KvItem::new("unchanged", report.unchanged),
+                        KvItem::new("skipped", total_skipped),
+                        KvItem::new("omittedExports", report.omitted_exports.values().sum::<usize>()),
                     ],
                 ));
 
             if !report.diagnostics.is_empty() {
                 resp = append_toon_diagnostics(resp, &report.diagnostics, opts.limit);
             }
-            if report.has_error {
-                resp = resp.as_error();
+            if let Some(error) = diagnostics_error(&report.diagnostics) {
+                resp = resp.error(error);
             }
             Ok(resp.render(MichiFormat::Text))
         }

@@ -389,6 +389,8 @@ fn verify_stale_formats_snapshot_and_differential_parity() {
     insta::assert_snapshot!(
         toon,
         @"
+    error: conflict
+    message: 1 of 2 barrels are stale
     verify[2]{file,status,missing,extra}:
       src/index.ts,ok,0,0
       src/ui/index.ts,stale,1,1

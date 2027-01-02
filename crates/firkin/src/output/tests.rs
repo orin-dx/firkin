@@ -176,21 +176,21 @@ fn render_error_formats_text_json_and_toon() {
     let toon = render_error(&err, RenderFormat::Toon).unwrap();
     assert_eq!(
         toon,
-        "error: invalid_input\nmessage: \"[firkin::usage] invalid --entry\"\nexit_code: 2\nhelp[1]: run `firkin --help` to inspect command usage"
+        "error: invalid_input\nmessage: \"[firkin::usage] invalid --entry\"\nhelp[1]: run `firkin --help` to inspect command usage"
     );
 }
 
 #[test]
-fn render_error_toon_states_the_class_and_process_exit_code() {
+fn render_error_toon_states_the_error_class_without_an_exit_code_line() {
     let conflict = FirkinError::NonBarrelTarget { path: Utf8PathBuf::from("/proj/src/index.ts") };
     assert_eq!(
         render_error(&conflict, RenderFormat::Toon).unwrap(),
-        "error: conflict\nmessage: \"[firkin::write::non_barrel_target] refusing to overwrite non-barrel file /proj/src/index.ts\"\nexit_code: 1\nhelp[1]: \"move hand-written code to a separate module, skip this entry, or re-run with --force\""
+        "error: conflict\nmessage: \"[firkin::write::non_barrel_target] refusing to overwrite non-barrel file /proj/src/index.ts\"\nhelp[1]: \"move hand-written code to a separate module, skip this entry, or re-run with --force\""
     );
     let io = FirkinError::Io(crate::file_io::FileIoError::read("/proj/a.ts", std::io::Error::other("disk gone")));
     let rendered = render_error(&io, RenderFormat::Toon).unwrap();
     assert_eq!(rendered.lines().next(), Some("error: external_failure"));
-    assert_eq!(rendered.lines().nth(2), Some("exit_code: 1"));
+    assert_eq!(rendered.lines().nth(2), Some("help[1]: check file permissions and that the path exists"));
     let too_deep = FirkinError::TsconfigExtendsDepth { path: Utf8PathBuf::from("/proj/tsconfig.json"), limit: 64 };
     assert_eq!(render_error(&too_deep, RenderFormat::Toon).unwrap().lines().next(), Some("error: invalid_input"));
 }
@@ -206,7 +206,7 @@ fn render_error_toon_classes_unknown_entry_as_invalid_input() {
     };
     assert_eq!(
         render_error(&err, RenderFormat::Toon).unwrap(),
-        "error: invalid_input\nmessage: \"[firkin::config::unknown_entry] unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index\"\nexit_code: 2\nhelp[1]: \"name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries\""
+        "error: invalid_input\nmessage: \"[firkin::config::unknown_entry] unknown entry `iconz` in `skip` (CLI flag); did you mean `icons`?; entries are: icons, index\"\nhelp[1]: \"name an entry declared under `[entries]`, or remove the reference; `firkin explain` lists entries\""
     );
 }
 
@@ -219,7 +219,7 @@ fn render_error_toon_classes_write_containment_errors() {
     };
     assert_eq!(
         render_error(&empty, RenderFormat::Toon).unwrap(),
-        "error: conflict\nmessage: \"[firkin::write::empty_barrel] refusing to replace /proj/src/index.ts (2 existing exports) with an empty barrel: entry `index` matched no exports\"\nexit_code: 1\nhelp[1]: \"the tsconfig file set may match no scanned files (for example a `files`-only tsconfig); run `firkin explain`, or re-run with --force\""
+        "error: conflict\nmessage: \"[firkin::write::empty_barrel] refusing to replace /proj/src/index.ts (2 existing exports) with an empty barrel: entry `index` matched no exports\"\nhelp[1]: \"the tsconfig file set may match no scanned files (for example a `files`-only tsconfig); run `firkin explain`, or re-run with --force\""
     );
     let collision = FirkinError::OutputCollision {
         output: Utf8PathBuf::from("/proj/src/index.ts"),
@@ -230,7 +230,7 @@ fn render_error_toon_classes_write_containment_errors() {
     };
     assert_eq!(
         render_error(&collision, RenderFormat::Toon).unwrap(),
-        "error: conflict\nmessage: \"[firkin::workspace::output_collision] output collision at /proj/src/index.ts: claimed by entry `a` in /proj and entry `b` in /proj/nested\"\nexit_code: 1\nhelp[1]: give each entry a distinct barrel output path"
+        "error: conflict\nmessage: \"[firkin::workspace::output_collision] output collision at /proj/src/index.ts: claimed by entry `a` in /proj and entry `b` in /proj/nested\"\nhelp[1]: give each entry a distinct barrel output path"
     );
     let escape = FirkinError::EntryPathEscapesRoot {
         entry: "index".to_owned(),
@@ -240,7 +240,7 @@ fn render_error_toon_classes_write_containment_errors() {
     };
     assert_eq!(
         render_error(&escape, RenderFormat::Toon).unwrap(),
-        "error: invalid_input\nmessage: \"[firkin::config::entry_escape] entry `index` path `/proj/src/index.ts` resolves to `/outside/index.ts` outside project root `/proj`\"\nexit_code: 2\nhelp[1]: keep every entry output path inside the project root"
+        "error: invalid_input\nmessage: \"[firkin::config::entry_escape] entry `index` path `/proj/src/index.ts` resolves to `/outside/index.ts` outside project root `/proj`\"\nhelp[1]: keep every entry output path inside the project root"
     );
 }
 
@@ -909,8 +909,41 @@ fn empty_entries_emit_counted_summary_and_workspace_explain_covers_all_formats()
         RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() },
     )
     .unwrap();
+    assert_eq!(
+        toon.lines().take(2).collect::<Vec<_>>(),
+        ["error: invalid_input", "message: \"[workspace.project-error] bad tsconfig\""]
+    );
     assert!(toon.contains("projects[1]{project,tsconfig,entries,matched,excluded}:"));
     assert!(toon.contains("diagnostics[1]{level,code,file,message}:"));
+}
+
+#[test]
+fn diagnostics_error_names_the_first_error_and_counts_all_of_them() {
+    assert!(diagnostics_error(&[report_diag(DiagnosticLevel::Warn, "noise")]).is_none());
+    let diags = vec![
+        report_diag(DiagnosticLevel::Warn, "noise"),
+        report_diag(DiagnosticLevel::Error, "one"),
+        report_diag(DiagnosticLevel::Error, "two"),
+    ];
+    let error = diagnostics_error(&diags).unwrap();
+    assert_eq!(
+        error.render(MichiFormat::Text),
+        "error: invalid_input\nmessage: \"[test.code] one\"\nhelp[1]: the `diagnostics` section lists all 2 errors"
+    );
+}
+
+#[test]
+fn toon_generate_with_an_error_diagnostic_leads_with_the_error_block() {
+    let base = Utf8PathBuf::from("/proj");
+    let entry = sample_generate_entry("index", base.join("src/index.ts"), true, 1);
+    let diag = Diagnostic::new(DiagnosticLevel::Error, DiagnosticCode::CycleExportStar, "cycle detected", None);
+    let toon = RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() };
+    let rendered = render_generate(&base, &[entry], &[diag], &RunStats::default(), toon).unwrap();
+    assert_eq!(
+        rendered.lines().take(2).collect::<Vec<_>>(),
+        ["error: invalid_input", "message: \"[cycle.export-star] cycle detected\""]
+    );
+    assert_eq!(rendered.lines().last(), Some("help[1]: the `diagnostics` section lists it"));
 }
 
 fn report_diag(level: DiagnosticLevel, message: &str) -> ReportDiagnostic {
@@ -966,6 +999,8 @@ fn toon_verify_keeps_entry_order_when_nothing_is_truncated() {
     assert_eq!(
         rendered,
         concat!(
+            "error: conflict\n",
+            "message: 1 of 2 barrels are stale\n",
             "verify[2]{file,status,missing,extra}:\n",
             "  src/a.ts,ok,0,0\n",
             "  src/b.ts,stale,1,0\n",

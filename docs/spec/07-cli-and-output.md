@@ -116,7 +116,8 @@ files: 214 matched, 31 excluded (default-floor 21, tsconfig 10)
 
 User-facing errors derive `miette::Diagnostic` with a code and a fix, as in `callisto`. In `--format json` and `--format toon`, CLI errors are structured so scripts and coding agents parse failures without scraping terminal text:
 
-- `--format toon` renders michi's `DomainError` block: `error: <class>` (`invalid_input`, `conflict` or `external_failure`), `message: "[<firkin code>] <message>"`, `exit_code: <real process code>` and `help[1]: …`.
+- `--format toon` renders michi's `DomainError` block: `error: <class>` (`invalid_input`, `conflict` or `external_failure`), `message: "[<firkin code>] <message>"` and `help[1]: …`. The process exit status carries the exit code; the block does not repeat it.
+- A `--format toon` report from `generate`, `verify` or a workspace `explain` that fails leads with the same block, then the report. An error diagnostic gives `invalid_input` with the first error's code and message and a hint pointing at the `diagnostics` section; a `verify` with stale barrels and no error diagnostic gives `conflict` and `<n> of <total> barrels are stale`.
 - `--format json` keeps firkin's own `{error:{code,message,help}}` envelope.
 
 Library errors use one `thiserror` enum `FirkinError` composed with `#[from]` and `#[source]`. File I/O failures are a structured `FileIoError` variant, not a string.

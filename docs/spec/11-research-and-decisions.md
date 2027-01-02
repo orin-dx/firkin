@@ -243,6 +243,10 @@ What [08](08-napi-and-plugins.md) said and what changed:
 - **Diagnostic catalog** ([04](04-cycles-and-diagnostics.md#implemented-diagnostic-catalog)). Gap: the catalog missed six codes the code already emitted (`config.ignored-defaults`, `project.disabled`, `workspace.invalid-glob`, `workspace.non-utf8-path`, `workspace.skip-unchecked`, `workspace.walk-error`). Fix: they are listed, with `plan.peers-unsettled` from M9.3, and a unit test fails when the catalog and the `DiagnosticCode` enum list different codes.
 - **Tests of internals.** Narrowing the API to `pub(crate)` would cut off the integration tests and benches that drive pipeline stages directly. Fix: an unstable `internals` feature, enabled only by the crate's own dev-dependency on itself, makes those modules public again; release and NAPI builds do not enable it.
 
+## michi-core 0.15 (2027-01-01)
+
+- **TOON error blocks** ([07](07-cli-and-output.md#errors)). michi 0.14 dropped `exit_code` from error blocks and removed `DomainError::exit_code()`; 0.13 removed `AgentResponse::as_error()`, which marked JSON and MCP as an error while the text read as a success. Fix: firkin no longer rewrites an `exit_code` line into TOON errors, since the process exit status already says it, and a failing TOON report leads with a `DomainError` block so the text reads as a failure.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

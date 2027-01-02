@@ -1,14 +1,14 @@
 //! Rendering of `verify` reports in text, JSON and TOON.
 
 use camino::Utf8Path;
-use michi::kv::{KvItem, KvValue};
+use michi::kv::KvItem;
 use michi::toon::Value as ToonValue;
-use michi::{AgentResponse, OutputFormat as MichiFormat, Section};
+use michi::{AgentResponse, DomainError, ErrorCode, OutputFormat as MichiFormat, Section};
 
 use super::wire::{WireVerifyReport, to_pretty_json};
 use super::{
-    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, push_line, render_text_diagnostics,
-    render_text_truncation_hint,
+    ListWindow, RenderFormat, RenderOptions, append_toon_diagnostics, diagnostics_error, push_line,
+    render_text_diagnostics, render_text_truncation_hint,
 };
 use crate::error::Result;
 use crate::report::{VerifyEntryReport, VerifyReport};
@@ -42,8 +42,8 @@ pub fn render_verify(
                         vec![
                             ToonValue::from(e.file.as_str()),
                             ToonValue::from(if e.in_sync { "ok" } else { "stale" }),
-                            ToonValue::Int(i64::try_from(e.missing_exports.len()).unwrap_or(i64::MAX)),
-                            ToonValue::Int(i64::try_from(e.extra_exports.len()).unwrap_or(i64::MAX)),
+                            ToonValue::from(e.missing_exports.len()),
+                            ToonValue::from(e.extra_exports.len()),
                         ]
                     },
                     window.limit_guidance(),
@@ -51,16 +51,24 @@ pub fn render_verify(
                 .section(Section::kv(
                     "summary",
                     vec![
-                        KvItem::new("inSync", KvValue::Bool(report.in_sync)),
-                        KvItem::new("stale", KvValue::Int(i64::try_from(report.stale).unwrap_or(i64::MAX))),
-                        KvItem::new("ok", KvValue::Int(i64::try_from(ok_count).unwrap_or(i64::MAX))),
+                        KvItem::new("inSync", report.in_sync),
+                        KvItem::new("stale", report.stale),
+                        KvItem::new("ok", ok_count),
                     ],
                 ));
             if !report.diagnostics.is_empty() {
                 resp = append_toon_diagnostics(resp, &report.diagnostics, opts.limit);
             }
-            if report.stale > 0 || report.has_error {
-                resp = resp.as_error();
+            if let Some(error) = diagnostics_error(&report.diagnostics) {
+                resp = resp.error(error);
+            } else if report.stale > 0 {
+                resp = resp.error(
+                    DomainError::new(
+                        ErrorCode::Conflict,
+                        format!("{} of {} barrels are stale", report.stale, report.entries.len()),
+                    )
+                    .retryable(false),
+                );
             }
             if report.stale > 0 {
                 resp = resp.hint("firkin generate to update");

@@ -109,12 +109,7 @@ pub fn render_error(err: &FirkinError, format: RenderFormat) -> Result<String> {
         RenderFormat::Json => to_pretty_json(&WireErrorEnvelope {
             error: WireError { code: err.code(), message: err.to_string(), help: err.help_text() },
         }),
-        RenderFormat::Toon => {
-            let rendered = AgentResponse::new("error").error(domain_error(err)).render(MichiFormat::Text);
-            // michi always writes `exit_code: 1`; the document must state the code the process exits with.
-            let code = err.exit_code();
-            Ok(rendered.replacen("\nexit_code: 1\n", &format!("\nexit_code: {code}\n"), 1))
-        }
+        RenderFormat::Toon => Ok(AgentResponse::empty().error(domain_error(err)).render(MichiFormat::Text)),
         RenderFormat::Text => Ok(format!("error: {err}\nhelp: {}\n", err.help_text())),
     }
 }
@@ -140,6 +135,22 @@ fn domain_error(err: &FirkinError) -> DomainError {
         FirkinError::Io(_) | FirkinError::PlanningThreads { .. } => ErrorCode::ExternalFailure,
     };
     DomainError::new(class, format!("[{}] {err}", err.code())).retryable(false).hint(err.help_text())
+}
+
+/// The error block a TOON report leads with when any diagnostic is an error, so the document reads as a failure and
+/// not only the exit status. It names the first error diagnostic; the `diagnostics` section lists every one.
+fn diagnostics_error(diags: &[ReportDiagnostic]) -> Option<DomainError> {
+    let mut errors = diags.iter().filter(|d| d.level == DiagnosticLevel::Error);
+    let first = errors.next()?;
+    let hint = match errors.count() {
+        0 => "the `diagnostics` section lists it".to_owned(),
+        rest => format!("the `diagnostics` section lists all {} errors", rest + 1),
+    };
+    Some(
+        DomainError::new(ErrorCode::InvalidInput, format!("[{}] {}", first.code, first.message))
+            .retryable(false)
+            .hint(hint),
+    )
 }
 
 fn append_toon_diagnostics(resp: AgentResponse, visible_diags: &[ReportDiagnostic], limit: usize) -> AgentResponse {
