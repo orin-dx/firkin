@@ -145,7 +145,7 @@ fn render_format_parse_accepts_known_values_and_rejects_unknown() {
 
     let err = RenderFormat::parse("yaml").unwrap_err();
     match err {
-        FirkinError::InvalidConfigValue { key, value, expected } => {
+        FirkinError::InvalidConfigValue { path: None, key, value, expected } => {
             assert_eq!(key, "format");
             assert_eq!(value, "yaml");
             assert_eq!(expected, "text, json, toon");

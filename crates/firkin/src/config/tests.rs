@@ -1310,6 +1310,33 @@ fn extends_path_must_be_relative_and_an_extended_file_holds_only_shared_settings
         panic!("expected an unknown key in the extended file");
     };
     assert_eq!(path, root.join("base.toml"));
+
+    write_toml(&root.join("base.toml"), "cycles = \"loud\"\n");
+    let err = load_firkin_toml(&project).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("invalid value `loud` for `cycles` in {}; expected one of: warn, error, off", root.join("base.toml"))
+    );
+    assert_eq!(err.code(), "firkin::config::invalid_value");
+}
+
+#[test]
+fn a_failed_extends_chain_still_reports_every_file_it_tried() {
+    let (_dir, root) = canonical_temp_dir();
+    let project = root.join("firkin.toml");
+    write_toml(&project, "extends = \"./mid.toml\"\n");
+    write_toml(&root.join("mid.toml"), "extends = [\"./ok.toml\", \"./missing.toml\"]\n");
+    write_toml(&root.join("ok.toml"), "cycles = \"off\"\n");
+    let mut read = Vec::new();
+    let err = load_firkin_toml_reading(&project, &mut read).unwrap_err();
+    assert_eq!(err.code(), "firkin::config::extends_missing");
+    assert_eq!(read, vec![root.join("mid.toml"), root.join("ok.toml"), root.join("missing.toml")]);
+
+    write_toml(&root.join("missing.toml"), "bogus = 1\n");
+    let mut read = Vec::new();
+    let err = load_explicit_firkin_toml_reading(&project, &mut read).unwrap_err();
+    assert_eq!(err.code(), "firkin::config::unknown_key");
+    assert_eq!(read, vec![root.join("mid.toml"), root.join("ok.toml"), root.join("missing.toml")]);
 }
 
 #[test]

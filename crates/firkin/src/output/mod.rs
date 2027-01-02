@@ -45,6 +45,7 @@ impl RenderFormat {
             "json" => Ok(Self::Json),
             "toon" => Ok(Self::Toon),
             _ => Err(FirkinError::InvalidConfigValue {
+                path: None,
                 key: "format".to_owned(),
                 value: value.to_owned(),
                 expected: "text, json, toon",

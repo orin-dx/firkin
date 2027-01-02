@@ -358,6 +358,7 @@ fn plan_workspace_isolated_preserves_config_vs_runtime_error_classification() {
     assert!(!runtime_only.has_config_error);
     assert_eq!(runtime_only.diagnostics[0].fields.get("errorCode").map(String::as_str), Some("firkin::tsconfig::load"));
     assert_eq!(runtime_only.diagnostics[0].fields.get("errorClass").map(String::as_str), Some("runtime"));
+    assert_eq!(runtime_only.failed_inputs, vec![bad_ts.join("firkin.toml"), bad_ts.join("tsconfig.json")]);
 
     let with_cfg_err =
         session.plan_workspace_isolated(&[bad_toml, bad_ts], None, &ProjectOverrides::default()).unwrap();
@@ -369,6 +370,33 @@ fn plan_workspace_isolated_preserves_config_vs_runtime_error_classification() {
             .any(|d| d.fields.get("errorCode").map(String::as_str) == Some("firkin::config::invalid")
                 && d.fields.get("errorClass").map(String::as_str) == Some("config"))
     );
+}
+
+#[test]
+fn plan_workspace_isolated_lists_the_tsconfig_chain_of_a_member_that_failed_to_load_it() {
+    let dir = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let app = root.join("packages/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    std::fs::write(app.join("tsconfig.json"), r#"{ "extends": "../../shared/c0.json" }"#).unwrap();
+    // 64 bases and the member's own config: one more than an `extends` chain may hold.
+    for i in 0..64 {
+        let body = if i < 63 { format!(r#"{{ "extends": "./c{}.json" }}"#, i + 1) } else { "{}".to_owned() };
+        std::fs::write(root.join(format!("shared/c{i}.json")), body).unwrap();
+    }
+
+    let planned =
+        Session::new().plan_workspace_isolated(std::slice::from_ref(&app), None, &ProjectOverrides::default()).unwrap();
+
+    assert_eq!(
+        planned.diagnostics[0].fields.get("errorCode").map(String::as_str),
+        Some("firkin::tsconfig::extends_depth")
+    );
+    let mut expected = vec![app.join("firkin.toml"), app.join("tsconfig.json")];
+    expected.extend((0..64).map(|i| root.join(format!("shared/c{i}.json"))));
+    expected.sort();
+    assert_eq!(planned.failed_inputs, expected);
 }
 
 #[test]

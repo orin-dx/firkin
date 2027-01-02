@@ -24,8 +24,15 @@ pub struct ExtendedToml {
 /// Loads every file `config`, read from `path`, reaches through `extends`, base first: each listed file comes after
 /// its own chain and after the files listed before it. A file reached twice keeps only its later place, which
 /// resolves every key the same way because the later place already overrides the earlier one.
-pub(super) fn load_extends_chain(path: &Utf8Path, config: &FirkinToml) -> Result<Vec<ExtendedToml>> {
-    let mut walk = Walk { root: path, stack: vec![canonicalize_best_effort(path)], files: 1, chain: Vec::new() };
+///
+/// Each file the walk tries to read is pushed to `read` before it is read, so on failure `read` still names the
+/// missing or broken file and every file before it.
+pub(super) fn load_extends_chain(
+    path: &Utf8Path,
+    config: &FirkinToml,
+    read: &mut Vec<Utf8PathBuf>,
+) -> Result<Vec<ExtendedToml>> {
+    let mut walk = Walk { root: path, stack: vec![canonicalize_best_effort(path)], files: 1, chain: Vec::new(), read };
     walk.follow(path, config)?;
     let mut seen = FxHashSet::default();
     let mut chain: Vec<ExtendedToml> =
@@ -36,6 +43,7 @@ pub(super) fn load_extends_chain(path: &Utf8Path, config: &FirkinToml) -> Result
 
 struct Walk<'a> {
     root: &'a Utf8Path,
+    read: &'a mut Vec<Utf8PathBuf>,
     /// Canonical paths from the project file to the file being followed.
     stack: Vec<Utf8PathBuf>,
     /// Files reached so far, the project file included.
@@ -66,6 +74,7 @@ impl Walk<'_> {
             if self.files > MAX_EXTENDS_FILES {
                 return Err(FirkinError::ConfigExtendsDepth { path: self.root.to_owned(), limit: MAX_EXTENDS_FILES });
             }
+            self.read.push(target.clone());
             let base = load_base(path, &target)?;
             self.stack.push(target.clone());
             self.follow(&target, &base)?;

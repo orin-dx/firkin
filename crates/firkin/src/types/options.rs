@@ -27,6 +27,7 @@ impl DepthMode {
             "shallow" => Ok(Self::Shallow),
             "directory-modules" => Ok(Self::DirectoryModules),
             _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                path: None,
                 key: "depth".to_owned(),
                 value: value.to_owned(),
                 expected: "recursive, shallow, directory-modules",
@@ -64,6 +65,7 @@ impl TypeFormat {
             "declaration" => Ok(Self::Declaration),
             "modifier" => Ok(Self::Modifier),
             _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                path: None,
                 key: "type_format".to_owned(),
                 value: value.to_owned(),
                 expected: "declaration, modifier",
@@ -106,6 +108,7 @@ impl SpecifierExtension {
             "js" => Ok(Self::Js),
             "ts" => Ok(Self::Ts),
             _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                path: None,
                 key: "specifier_extension".to_owned(),
                 value: value.to_owned(),
                 expected: "auto, none, js, ts",
@@ -168,6 +171,7 @@ impl CyclePolicy {
             "error" => Ok(Self::Error),
             "off" => Ok(Self::Off),
             _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                path: None,
                 key: "cycles".to_owned(),
                 value: value.to_owned(),
                 expected: "warn, error, off",
@@ -209,6 +213,7 @@ impl EntriesMode {
             "config" => Ok(Self::Config),
             "package-json" => Ok(Self::PackageJson),
             _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                path: None,
                 key: key.to_owned(),
                 value: value.to_owned(),
                 expected: "config, package-json",

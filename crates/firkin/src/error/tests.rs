@@ -50,6 +50,7 @@ fn every_error_variant_has_code_help_and_exit_classification() {
         ),
         (
             FirkinError::InvalidConfigValue {
+                path: None,
                 key: "cycles".to_owned(),
                 value: "bad".to_owned(),
                 expected: "warn, error, off",

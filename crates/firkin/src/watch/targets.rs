@@ -20,12 +20,13 @@ pub(super) struct WatchTargets {
     pub(super) tsconfig_files: Vec<Utf8PathBuf>,
     pub(super) workspace_markers: Vec<Utf8PathBuf>,
     pub(super) member_parent_dirs: Vec<Utf8PathBuf>,
-    /// Every path some entry plan read, sorted.
+    /// Every path some entry plan read, and every config file a project that failed to plan read or tried to read,
+    /// sorted.
     pub(super) inputs: Vec<Utf8PathBuf>,
 }
 
 impl WatchTargets {
-    pub(super) fn from_plans(plans: &[ProjectPlan], target: &ExecutionTarget) -> Self {
+    pub(super) fn from_plans(plans: &[ProjectPlan], failed_inputs: &[Utf8PathBuf], target: &ExecutionTarget) -> Self {
         let mut project_roots: Vec<Utf8PathBuf> = match target {
             ExecutionTarget::Single { project_root, .. } => vec![canonicalize_best_effort(project_root)],
             ExecutionTarget::Workspace { projects, .. } => {
@@ -39,7 +40,7 @@ impl WatchTargets {
         let mut tsconfig_files = Vec::new();
         let mut workspace_markers = Vec::new();
         let mut member_parent_dirs = Vec::new();
-        let mut inputs = Vec::new();
+        let mut inputs = failed_inputs.to_vec();
 
         for plan in plans {
             for entry in &plan.entries {

@@ -1,5 +1,7 @@
 //! One plan-and-generate pass over the watched target, and refreshing the target between passes.
 
+use camino::Utf8PathBuf;
+
 use super::events::PendingCycle;
 
 use crate::config::{ProjectOverrides, load_workspace_defaults};
@@ -10,6 +12,8 @@ use crate::workspace::discover_projects;
 
 pub(super) struct CycleOutput {
     pub(super) plans: Vec<ProjectPlan>,
+    /// Config files the projects that failed to plan read or tried to read.
+    pub(super) failed_inputs: Vec<Utf8PathBuf>,
     pub(super) results: Vec<EntryGenerateResult>,
     pub(super) diagnostics: Vec<Diagnostic>,
 }
@@ -29,14 +33,19 @@ pub(super) fn execute_cycle(
             let mut diagnostics = plan.diagnostics.clone();
             Diagnostic::sort_deterministic(&mut diagnostics);
             diagnostics.dedup();
-            Ok(CycleOutput { plans: vec![plan], results, diagnostics })
+            Ok(CycleOutput { plans: vec![plan], failed_inputs: Vec::new(), results, diagnostics })
         }
         ExecutionTarget::Workspace { projects, discovery_diagnostics, .. } => {
             let mut diagnostics = discovery_diagnostics.clone();
             if projects.is_empty() {
                 Diagnostic::sort_deterministic(&mut diagnostics);
                 diagnostics.dedup();
-                return Ok(CycleOutput { plans: Vec::new(), results: Vec::new(), diagnostics });
+                return Ok(CycleOutput {
+                    plans: Vec::new(),
+                    failed_inputs: Vec::new(),
+                    results: Vec::new(),
+                    diagnostics,
+                });
             }
 
             let planned = session.plan_workspace_isolated(projects, ws_defaults, overrides)?;
@@ -66,7 +75,7 @@ pub(super) fn execute_cycle(
             }
             Diagnostic::sort_deterministic(&mut diagnostics);
             diagnostics.dedup();
-            Ok(CycleOutput { plans: planned.plans, results, diagnostics })
+            Ok(CycleOutput { plans: planned.plans, failed_inputs: planned.failed_inputs, results, diagnostics })
         }
     }
 }

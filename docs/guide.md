@@ -91,7 +91,7 @@ Precedence: CLI flags (or plugin options) > project `firkin.toml` > files it `ex
 
 `[defaults]` in a workspace root `firkin.toml` accepts nine keys: `tsconfig`, `type_format`, `strip_internal`, `specifier_extension`, `cycles`, `header`, `exclude`, `omit`, and `entries`.
 
-`extends` shares settings across projects without a workspace root file. Each path starts with `./` or `../` and is relative to the file that names it; a base can extend another, and a later list entry overrides an earlier one. A base holds only the shared keys `[defaults]` accepts, other than `entries`, plus `extends`; its `tsconfig` and `exclude` are relative to each project, as in `[defaults]`. A missing base, a cycle, or a chain of more than 64 files is an error. `firkin explain` shows which file set each key, and editing a base replans in `firkin watch` and the plugins.
+`extends` shares settings across projects without a workspace root file. Each path starts with `./` or `../` and is relative to the file that names it; a base can extend another, and a later list entry overrides an earlier one. A base holds only the shared keys `[defaults]` accepts, other than `entries`, plus `extends`; its `tsconfig` and `exclude` are relative to each project, as in `[defaults]`. A missing base, a cycle, or a chain of more than 64 files is an error. `firkin explain` shows which file set each key. Editing a base, even a broken or missing one, replans in `firkin watch`; the plugins replan on a change event for a base but do not add it to the bundler's watch list.
 
 ```toml
 # packages/ui/firkin.toml

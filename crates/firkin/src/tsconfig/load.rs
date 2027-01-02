@@ -8,7 +8,7 @@ use oxc_resolver::{ResolveOptions, Resolver, TsConfig, TsconfigDiscovery, Tsconf
 use rustc_hash::FxHashSet;
 
 use super::LoadedTsconfig;
-use super::extends_depth::check_extends_depth;
+use super::extends_depth::{check_extends_depth, unloaded_extends};
 use super::file_set::{
     SymlinkRemap, absolutize_path, compile_exclude_matchers, compile_include_globs, compute_symlink_remap,
     detect_case_insensitive, remap_canonical_to_logical, resolve_tsconfig_path,
@@ -110,6 +110,8 @@ pub fn load_tsconfig(path: &Utf8Path) -> Result<(LoadedTsconfig, Arc<Resolver>)>
         .collect::<Result<Vec<_>>>()?;
 
     let referenced_paths = collect_referenced_paths(&tsconfig)?;
+    let unloaded_extends =
+        if tsconfig.diagnostics().is_empty() { Vec::new() } else { unloaded_extends(&abs_path, &extended_paths) };
 
     let mut diagnostics = Vec::new();
     for diag in tsconfig.diagnostics() {
@@ -179,6 +181,7 @@ pub fn load_tsconfig(path: &Utf8Path) -> Result<(LoadedTsconfig, Arc<Resolver>)>
         path: resolved_path,
         directory,
         extended_paths,
+        unloaded_extends,
         referenced_paths,
         strip_internal: extra.strip_internal.into_option(),
         module_resolution: extra.module_resolution.into_option(),

@@ -45,7 +45,7 @@ pub enum FirkinError {
     },
 
     /// An invalid configuration value was supplied.
-    #[error("invalid value `{value}` for `{key}`; expected one of: {expected}")]
+    #[error("invalid value `{value}` for `{key}`{}; expected one of: {expected}", path.as_ref().map_or(String::new(), |p| format!(" in {p}")))]
     #[cfg_attr(
         feature = "cli",
         diagnostic(
@@ -54,6 +54,8 @@ pub enum FirkinError {
         )
     )]
     InvalidConfigValue {
+        /// The config file that set the value; `None` for a flag or plugin option.
+        path: Option<Utf8PathBuf>,
         /// Config key or flag name.
         key: String,
         /// Rejected input value.

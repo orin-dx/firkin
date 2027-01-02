@@ -116,6 +116,7 @@ impl FromStr for DiagnosticCode {
     /// Parses the dotted wire form; anything else is an error naming the rejected value.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::ALL.iter().copied().find(|code| code.as_str() == s).ok_or_else(|| FirkinError::InvalidConfigValue {
+            path: None,
             key: "diagnostic code".to_owned(),
             value: s.to_owned(),
             expected: "the dotted codes in the diagnostic catalog",

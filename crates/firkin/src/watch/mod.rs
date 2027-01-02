@@ -163,7 +163,7 @@ where
     let baseline = session.stats();
     let initial = execute_cycle(session, &target, request.overrides, request.options.force)?;
     let initial_stats = session.stats_since(&baseline);
-    let mut targets = WatchTargets::from_plans(&initial.plans, &target);
+    let mut targets = WatchTargets::from_plans(&initial.plans, &initial.failed_inputs, &target);
 
     let fallback_path = target.base_dir().to_owned();
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
@@ -223,7 +223,7 @@ where
             match execute_cycle(session, &target, request.overrides, request.options.force) {
                 Ok(cycle) => {
                     let cycle_stats = session.stats_since(&cycle_baseline);
-                    targets = WatchTargets::from_plans(&cycle.plans, &target);
+                    targets = WatchTargets::from_plans(&cycle.plans, &cycle.failed_inputs, &target);
                     let update = watch_state.plan_update(&targets);
                     if apply_watch_update(&mut watcher, &mut watch_state, update, &mut on_cycle) {
                         pending.schedule_rescan(request.options.debounce);

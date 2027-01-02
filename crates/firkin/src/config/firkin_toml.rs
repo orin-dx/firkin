@@ -232,7 +232,10 @@ pub fn parse_firkin_toml(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
     match toml::Value::Table(table.clone()).try_into::<FirkinToml>() {
         Ok(config) => Ok(config),
         Err(err) => {
-            if let Some(enum_err) = classify_enum_error(&table) {
+            if let Some(mut enum_err) = classify_enum_error(&table) {
+                if let FirkinError::InvalidConfigValue { path: file, .. } = &mut enum_err {
+                    *file = Some(path.to_owned());
+                }
                 return Err(enum_err);
             }
             Err(FirkinError::InvalidConfig { path: path.to_owned(), detail: err.to_string() })
@@ -242,8 +245,14 @@ pub fn parse_firkin_toml(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
 
 /// Loads and validates a `firkin.toml` file and its `extends` chain from disk, returning `Ok(None)` when absent.
 pub fn load_firkin_toml(path: &Utf8Path) -> Result<Option<FirkinToml>> {
+    load_firkin_toml_reading(path, &mut Vec::new())
+}
+
+/// [`load_firkin_toml`], pushing to `read` every file reached through `extends` as it is tried, the failing one
+/// included.
+pub(crate) fn load_firkin_toml_reading(path: &Utf8Path, read: &mut Vec<Utf8PathBuf>) -> Result<Option<FirkinToml>> {
     match fs::read_to_string(path) {
-        Ok(content) => with_extends_chain(path, &content).map(Some),
+        Ok(content) => with_extends_chain(path, &content, read).map(Some),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(FileIoError::read(path, err).into()),
     }
@@ -251,14 +260,20 @@ pub fn load_firkin_toml(path: &Utf8Path) -> Result<Option<FirkinToml>> {
 
 /// Loads and validates an explicitly requested `firkin.toml` file and its `extends` chain, failing when it does not
 /// exist.
+#[cfg(any(test, feature = "internals"))]
 pub fn load_explicit_firkin_toml(path: &Utf8Path) -> Result<FirkinToml> {
-    let content = fs::read_to_string(path).map_err(|err| FileIoError::read(path, err))?;
-    with_extends_chain(path, &content)
+    load_explicit_firkin_toml_reading(path, &mut Vec::new())
 }
 
-fn with_extends_chain(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
+/// [`load_explicit_firkin_toml`], pushing to `read` every file reached through `extends` as it is tried.
+pub(crate) fn load_explicit_firkin_toml_reading(path: &Utf8Path, read: &mut Vec<Utf8PathBuf>) -> Result<FirkinToml> {
+    let content = fs::read_to_string(path).map_err(|err| FileIoError::read(path, err))?;
+    with_extends_chain(path, &content, read)
+}
+
+fn with_extends_chain(path: &Utf8Path, content: &str, read: &mut Vec<Utf8PathBuf>) -> Result<FirkinToml> {
     let mut config = parse_firkin_toml(path, content)?;
-    config.extended = load_extends_chain(path, &config)?;
+    config.extended = load_extends_chain(path, &config, read)?;
     Ok(config)
 }
 
