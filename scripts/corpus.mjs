@@ -47,8 +47,8 @@ const CORPUS = [
     repo: "toss/es-toolkit",
     commit: "7b5a2957f99c556e0bba3181a0813b37af8f3544",
     dir: "packages/es-toolkit",
-    // One entry per package.json subpath. `util/hash` maps to an implementation file through a conditional export.
-    firkinToml: 'entries = "package-json"\nskip = ["util/hash"]\n',
+    // One entry per package.json subpath; `util/hash` maps to a file with its own exports, which firkin publishes as written.
+    firkinToml: 'entries = "package-json"\n',
   },
   {
     name: "valibot",
