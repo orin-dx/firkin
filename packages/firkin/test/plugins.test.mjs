@@ -160,6 +160,25 @@ function resultWithInputs(overrides = {}) {
   });
 }
 
+/**
+ * A manual mock binding over `resultWithInputs` whose barrel reports the export count `source.exports` had when the
+ * call started, as a real run reports the sources it read, not any edit made while it runs.
+ */
+function createEditableBinding() {
+  const source = { exports: 1 };
+  const readAtStart = new Map();
+  const mock = createMockBinding(
+    (options) => resultWithInputs({ entries: [entry("src/index.ts", true, readAtStart.get(options))] }),
+    { manual: true },
+  );
+  const generateAsync = mock.binding.generateAsync;
+  mock.binding.generateAsync = (options) => {
+    readAtStart.set(options, source.exports);
+    return generateAsync(options);
+  };
+  return { ...mock, source };
+}
+
 describe("resolvePlatformPackage and loader", () => {
   it("resolves all four supported platform targets", () => {
     assert.equal(resolvePlatformPackage("darwin", "arm64"), "@orin-dx/firkin-darwin-arm64");
@@ -518,6 +537,85 @@ describe("firkinPlugin (Vite)", () => {
     }
   });
 
+  it("judges events that arrive during a run against that run's result, so the run's own writes are quiet", async () => {
+    const { binding, calls, release } = createMockBinding(() => resultWithInputs(), { manual: true });
+    const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
+    const plugin = firkinPlugin({ cwd: ROOT }, { binding, stdout: () => {}, stderr: () => {} });
+    plugin.configureServer(server);
+
+    // The first run's atomic write of its barrel: a dot temp file, then the barrel itself.
+    const first = plugin.buildStart();
+    emitWatch("add", at("src/.tmpAbC123"));
+    emitWatch("unlink", at("src/.tmpAbC123"));
+    emitWatch("add", at("src/index.ts"));
+    const hot = plugin.handleHotUpdate({ file: at("src/index.ts"), server });
+    await release();
+    await first;
+    await hot;
+    assert.equal(calls.length, 1);
+
+    // An edit to an input while a run reads it still earns the follow-up, and the HMR hook waits for it.
+    emitWatch("add", at("src/new.ts"));
+    assert.equal(calls.length, 2);
+    let hotDone = false;
+    const edit = plugin.handleHotUpdate({ file: at("src/a.ts"), server }).then(() => {
+      hotDone = true;
+    });
+    await release();
+    assert.equal(calls.length, 3);
+    assert.equal(hotDone, false);
+    await release();
+    await edit;
+    assert.equal(hotDone, true);
+    assert.equal(calls.length, 3);
+  });
+
+  it("an edit during the first run, before any result exists, earns exactly one follow-up that reads the edit", async () => {
+    const startFirstRun = () => {
+      const mock = createEditableBinding();
+      const stdout = [];
+      const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
+      const plugin = firkinPlugin({ cwd: ROOT }, { binding: mock.binding, stdout: (line) => stdout.push(line) });
+      plugin.configureServer(server);
+      const first = plugin.buildStart();
+      // The first run's atomic write of the barrel it plans: a dot temp file, then the barrel itself.
+      emitWatch("add", at("src/.tmpAbC123"));
+      emitWatch("add", at("src/index.ts"));
+      const selfWrite = plugin.handleHotUpdate({ file: at("src/index.ts"), server });
+      return { ...mock, stdout, server, plugin, first, selfWrite };
+    };
+
+    const quiet = startFirstRun();
+    await quiet.release();
+    await quiet.first;
+    await quiet.selfWrite;
+    assert.equal(quiet.calls.length, 1);
+    assert.equal(quiet.waiting.length, 0);
+    assert.deepEqual(quiet.stdout, ["firkin: updated src/index.ts (1 exports)"]);
+
+    const edited = startFirstRun();
+    edited.source.exports = 2;
+    let hotDone = false;
+    const edit = edited.plugin.handleHotUpdate({ file: at("src/a.ts"), server: edited.server }).then(() => {
+      hotDone = true;
+    });
+    assert.equal(edited.calls.length, 1);
+    await edited.release();
+    assert.equal(edited.calls.length, 2);
+    assert.equal(hotDone, false);
+    await edited.release();
+    await edited.first;
+    await edited.selfWrite;
+    await edit;
+    assert.equal(hotDone, true);
+    assert.equal(edited.calls.length, 2);
+    assert.equal(edited.waiting.length, 0);
+    assert.deepEqual(edited.stdout, [
+      "firkin: updated src/index.ts (1 exports)",
+      "firkin: updated src/index.ts (2 exports)",
+    ]);
+  });
+
   it("coalesces a burst of 500 events into at most two generates: the one in flight and one follow-up", async () => {
     const { binding, calls, release, waiting } = createMockBinding(() => resultWithInputs(), { manual: true });
     const { server, emitWatch } = createMockServer(new Map(), { withWatcher: true });
@@ -670,6 +768,76 @@ describe("firkinRolldownPlugin (Rolldown)", () => {
       await build();
       assert.equal(calls.length, before + 1, `${event} ${rel}`);
     }
+  });
+
+  it("a watchChange during a build is judged against that build's result", async () => {
+    let inputsNow = [at("src"), at("src/index.ts")];
+    const { binding, calls, release } = createMockBinding(
+      () => resultWithInputs({ inputs: inputsNow, entries: [entry("src/index.ts"), entry("lib/index.ts")] }),
+      { manual: true },
+    );
+    const plugin = firkinRolldownPlugin({ cwd: ROOT }, { binding, stdout: () => {} });
+    const build = () => plugin.buildStart.handler({});
+
+    // The build writes a barrel it plans for the first time; the create is its own output, not a change.
+    const first = build();
+    plugin.watchChange(at("lib/index.ts"), { event: "create" });
+    plugin.watchChange(at("lib/.tmpXyZ789"), { event: "create" });
+    await release();
+    await first;
+    await build();
+    assert.equal(calls.length, 1);
+
+    // A file the build newly reads is an input of its result, so an edit during the build reruns at the next one.
+    inputsNow = [at("src"), at("src/index.ts"), at("lib/extra.ts")];
+    plugin.watchChange(at("src/a.ts"), { event: "create" });
+    const second = build();
+    plugin.watchChange(at("lib/extra.ts"), { event: "update" });
+    await release();
+    await second;
+    const third = build();
+    assert.equal(calls.length, 3);
+    await release();
+    await third;
+  });
+
+  it("an edit during the first build, before any result exists, reruns exactly once at the next buildStart", async () => {
+    const startFirstBuild = () => {
+      const mock = createEditableBinding();
+      const stdout = [];
+      const plugin = firkinRolldownPlugin({ cwd: ROOT }, { binding: mock.binding, stdout: (line) => stdout.push(line) });
+      const build = () => plugin.buildStart.handler({});
+      const first = build();
+      // The first build's atomic write of the barrel it plans: a dot temp file, then the barrel itself.
+      plugin.watchChange(at("src/.tmpXyZ789"), { event: "create" });
+      plugin.watchChange(at("src/index.ts"), { event: "create" });
+      return { ...mock, stdout, plugin, build, first };
+    };
+
+    const quiet = startFirstBuild();
+    await quiet.release();
+    await quiet.first;
+    await quiet.build();
+    assert.equal(quiet.calls.length, 1);
+    assert.deepEqual(quiet.stdout, ["firkin: updated src/index.ts (1 exports)"]);
+
+    const edited = startFirstBuild();
+    edited.source.exports = 2;
+    edited.plugin.watchChange(at("src/a.ts"), { event: "update" });
+    await edited.release();
+    await edited.first;
+    assert.equal(edited.calls.length, 1);
+    const second = edited.build();
+    assert.equal(edited.calls.length, 2);
+    await edited.release();
+    await second;
+    await edited.build();
+    assert.equal(edited.calls.length, 2);
+    assert.equal(edited.waiting.length, 0);
+    assert.deepEqual(edited.stdout, [
+      "firkin: updated src/index.ts (1 exports)",
+      "firkin: updated src/index.ts (2 exports)",
+    ]);
   });
 
   it("a burst of 500 watchChange events runs one generate at the next buildStart", async () => {

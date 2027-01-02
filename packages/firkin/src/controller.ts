@@ -21,8 +21,12 @@ export interface BundlerController {
   getRawRootDir(): string;
   configure(update: BundlerConfigUpdate): void;
   setFallbackEntries(entry: BundlerEntryInput | undefined): void;
-  /** Whether a file event can change the barrels; every event is relevant before the first result. */
-  isRelevantChange(filePath: string, kind: ChangeKind): boolean;
+  /**
+   * Reports a file event and calls `onRelevant` if it can change the barrels. An event is judged against the last
+   * result; one that arrives while a run is in flight waits for that run's result, as the run may be what wrote it.
+   * Every event is relevant while there is no result. The promise settles once any run the event caused is done.
+   */
+  fileChanged(filePath: string, kind: ChangeKind, onRelevant: () => void): Promise<void>;
   /**
    * Runs generate, coalesced: while a run is in flight, further requests mark one follow-up run and share the
    * in-flight promise. In build mode a failure (a thrown error or an error diagnostic) rejects; in serve mode it is
@@ -30,6 +34,12 @@ export interface BundlerController {
    */
   schedule(mode: BundlerRunMode): Promise<void>;
   logError(message: string): void;
+}
+
+interface HeldEvent {
+  filePath: string;
+  kind: ChangeKind;
+  onRelevant: () => void;
 }
 
 function collectDiagnostics(result: GenerateResult): Diagnostic[] {
@@ -102,6 +112,7 @@ export function createBundlerController(
   let inputs: InputIndex | undefined;
   let inFlight: Promise<void> | undefined;
   let queued: BundlerRunMode | undefined;
+  let heldEvents: HeldEvent[] = [];
 
   function getBinding(): NativeBinding {
     if (resolvedBinding === undefined) {
@@ -144,18 +155,36 @@ export function createBundlerController(
     }
   }
 
+  function isRelevant(filePath: string, kind: ChangeKind): boolean {
+    return inputs === undefined || inputs.isRelevant(filePath, kind);
+  }
+
+  function releaseHeldEvents(): void {
+    const events = heldEvents;
+    heldEvents = [];
+    for (const event of events) {
+      if (isRelevant(event.filePath, event.kind)) {
+        event.onRelevant();
+      }
+    }
+  }
+
   async function drain(first: BundlerRunMode): Promise<void> {
     try {
       let mode: BundlerRunMode | undefined = first;
       while (mode !== undefined) {
         queued = undefined;
         await runOnce(mode);
+        // Still in flight here, so an event that calls `schedule` queues the follow-up of this drain.
+        releaseHeldEvents();
         mode = queued;
       }
     } finally {
       // Cleared in the same microtask that reads `queued` last, so no request can land between the two.
       inFlight = undefined;
       queued = undefined;
+      // Only left over when a build-mode run threw; judged against the last result that did arrive.
+      releaseHeldEvents();
     }
   }
 
@@ -176,8 +205,15 @@ export function createBundlerController(
 
     setFallbackEntries,
 
-    isRelevantChange(filePath: string, kind: ChangeKind): boolean {
-      return inputs === undefined || inputs.isRelevant(filePath, kind);
+    fileChanged(filePath: string, kind: ChangeKind, onRelevant: () => void): Promise<void> {
+      if (inFlight !== undefined) {
+        heldEvents.push({ filePath, kind, onRelevant });
+        return inFlight;
+      }
+      if (isRelevant(filePath, kind)) {
+        onRelevant();
+      }
+      return inFlight ?? Promise.resolve();
     },
 
     schedule(mode: BundlerRunMode): Promise<void> {

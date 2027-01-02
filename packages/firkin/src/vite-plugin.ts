@@ -103,6 +103,9 @@ export function firkinPlugin(
   }
 
   const controller = createBundlerController(options, hooks, invalidateChangedBarrels);
+  const scheduleServe = (): void => {
+    void controller.schedule("serve");
+  };
 
   return {
     name: "firkin",
@@ -126,9 +129,7 @@ export function firkinPlugin(
     configureServer(devServer: ViteDevServer): void {
       server = devServer;
       const watch = (kind: ChangeKind) => (filePath: string): void => {
-        if (controller.isRelevantChange(filePath, kind)) {
-          void controller.schedule("serve");
-        }
+        void controller.fileChanged(filePath, kind, scheduleServe);
       };
       devServer.watcher?.on("add", watch("add"));
       devServer.watcher?.on("unlink", watch("unlink"));
@@ -142,9 +143,7 @@ export function firkinPlugin(
     async handleHotUpdate(ctx: ViteHmrContext): Promise<void> {
       // Refresh server reference because some hosts invoke HMR without calling configureServer.
       server = ctx.server;
-      if (controller.isRelevantChange(ctx.file, "change")) {
-        await controller.schedule("serve");
-      }
+      await controller.fileChanged(ctx.file, "change", scheduleServe);
     },
   };
 }

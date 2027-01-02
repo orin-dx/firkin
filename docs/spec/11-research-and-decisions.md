@@ -243,6 +243,10 @@ What [08](08-napi-and-plugins.md) said and what changed:
 - **Diagnostic catalog** ([04](04-cycles-and-diagnostics.md#implemented-diagnostic-catalog)). Gap: the catalog missed six codes the code already emitted (`config.ignored-defaults`, `project.disabled`, `workspace.invalid-glob`, `workspace.non-utf8-path`, `workspace.skip-unchecked`, `workspace.walk-error`). Fix: they are listed, with `plan.peers-unsettled` from M9.3, and a unit test fails when the catalog and the `DiagnosticCode` enum list different codes.
 - **Tests of internals.** Narrowing the API to `pub(crate)` would cut off the integration tests and benches that drive pipeline stages directly. Fix: an unstable `internals` feature, enabled only by the crate's own dev-dependency on itself, makes those modules public again; release and NAPI builds do not enable it.
 
+## Plugin events during a run (2027-01-01)
+
+- **Self-writes before the first result** ([08](08-napi-and-plugins.md#vite-plugin)). Wrong: "before the first result, every change is relevant" also covered the first run's own writes, so the watcher's `add` events for its atomic-write temp files and new barrels queued a second generate at every dev server start, and an event during any later run was judged against the result before it. Fix: an event that arrives during a run waits for that run's result and is judged against it. The result lists every barrel the run wrote and every file it read, so an input edited mid-run still earns the follow-up run.
+
 ## michi-core 0.15 (2027-01-01)
 
 - **TOON error blocks** ([07](07-cli-and-output.md#errors)). michi 0.14 dropped `exit_code` from error blocks and removed `DomainError::exit_code()`; 0.13 removed `AgentResponse::as_error()`, which marked JSON and MCP as an error while the text read as a success. Fix: firkin no longer rewrites an `exit_code` line into TOON errors, since the process exit status already says it, and a failing TOON report leads with a `DomainError` block so the text reads as a failure.

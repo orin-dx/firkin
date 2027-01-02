@@ -71,9 +71,9 @@ export function firkinRolldownPlugin(
     },
 
     watchChange(id: string, change?: RolldownWatchChange): void {
-      if (controller.isRelevantChange(id, changeKind(change))) {
+      void controller.fileChanged(id, changeKind(change), () => {
         pending = true;
-      }
+      });
     },
   };
 }
