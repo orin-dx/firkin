@@ -100,10 +100,9 @@ pub mod types;
 
 #[cfg(feature = "cli")]
 pub use cli::run as run_cli;
-pub use config::{CommonSettingsToml, DefaultsToml, EntryOverride, ProjectOverrides, load_workspace_defaults};
+pub use config::{CommonSettingsToml, DefaultsToml, EntryOverride, ProjectOverrides};
 pub use error::{FirkinError, Result};
 pub use file_io::{FileIoError, FileIoOp, canonicalize_best_effort, into_utf8_path, resolve_path};
 pub use session::{
     ExecutionTarget, LoadedWorkspaceDefaults, Session, TargetRequest, WorkspacePlanResult, resolve_execution_target,
 };
-pub use workspace::{WorkspaceKind, WorkspaceRoot, find_workspace_root};
