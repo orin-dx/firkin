@@ -98,6 +98,7 @@ impl Session {
                 content: entry.content.clone(),
                 changed: needs_write,
                 export_count: entry.export_count,
+                exports: entry.exports.clone(),
                 omitted_exports: entry.omitted_exports.clone(),
                 excluded_counts: entry.excluded_counts.clone(),
                 diagnostics: entry.diagnostics.clone(),

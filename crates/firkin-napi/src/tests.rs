@@ -921,3 +921,24 @@ fn async_generate_task_computes_the_same_result_as_generate() {
     assert_eq!(from_task.inputs, from_sync.inputs);
     assert_eq!(from_sync.unchanged, 1);
 }
+
+#[test]
+fn generate_entry_exports_map_each_name_to_the_member_file_it_is_reexported_from() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "src/a.ts", "export const a = 1;\n");
+    write_file(dir.path(), "src/b.ts", "export { a } from \"./a\";\nconst inner = 2;\nexport { inner as renamed };\n");
+    write_file(dir.path(), "src/types.ts", "export interface Shape { id: number }\n");
+    let result = generate(Some(base_options(&dir))).unwrap();
+
+    let src = canonicalize_best_effort(Utf8Path::new(&dir_str(&dir))).join("src");
+    let export = |name: &str, kind: &str, file: &str| NapiBarrelExport {
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        file: src.join(file).into_string(),
+    };
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(
+        result.entries[0].exports,
+        vec![export("Shape", "type", "types.ts"), export("a", "value", "a.ts"), export("renamed", "value", "b.ts")]
+    );
+}

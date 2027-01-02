@@ -26,7 +26,7 @@ The NAPI crate is separate from the library, as in `caliper` (`crates/binding`),
 
 | Function | Returns |
 | --- | --- |
-| `generate(options)` | Results per entry plus summary counts, diagnostics, session stats, `root` (the directory entry paths are relative to), and `inputs`: every path the plans read (sources, scanned directories, configs including probed absent ones, peer barrels), absolute and sorted |
+| `generate(options)` | Results per entry (each with `exports`: every name the barrel emits, its `kind` and the canonical absolute member `file` the barrel re-exports it from, sorted by name bytes) plus summary counts, diagnostics, session stats, `root` (the directory entry paths are relative to), and `inputs`: every path the plans read (sources, scanned directories, configs including probed absent ones, peer barrels), absolute and sorted |
 | `generateAsync(options)` | The same, as a `Promise`. Runs on the libuv thread pool so a dev server's event loop is not blocked; panics are contained in the task |
 | `verify(options)` | Verify results per entry with `inSync`, diff, missing/extra exports, diagnostics, and stats |
 | `explain(options, path?)` | Config provenance, resolved entries, excluded counts, and optional single-file decision |
@@ -38,7 +38,7 @@ Stateless per call. A process-lifetime `Session` (`ParseCache` + `ResolverCache`
 
 | Package | Contents |
 | --- | --- |
-| `@orin-dx/firkin` | `.` (types, `defineConfig` helper for plugin options), `./vite-plugin`, `./rolldown-plugin`, `firkin` / `frk` bin launcher |
+| `@orin-dx/firkin` | `.` (types, `defineConfig` helper for plugin options), `./vite-plugin`, `./rolldown-plugin`, `./vitest`, `firkin` / `frk` bin launcher |
 | `@orin-dx/firkin-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu` | Both the `.node` addon (for plugins) and the native `firkin` binary (for the CLI), as optional dependencies |
 
 Shipping the native `firkin` binary in each `@orin-dx/firkin-<platform>` package alongside the `.node` addon eliminates Node startup overhead for CLI invocations and keeps `crates/firkin-napi` free of CLI dependencies (resolves [open question 6](11-research-and-decisions.md#open-questions)).
@@ -75,6 +75,21 @@ Name `firkin`.
 - Snapshot the flag, clear it, run generate. If generate throws (or fails on error diagnostics), restore the snapshot so the next `buildStart` retries.
 
 Input matching lives in `packages/firkin/src/relevance.ts`; logging and coalesced execution in `packages/firkin/src/controller.ts`. Both plugins share them.
+
+## Vitest import rewrite
+
+`firkinVitestPlugin(options, hooks)` from `./vitest` returns two plugins: the Vite plugin above, and `firkin:vitest-imports`, a normal-order `transform` that runs after TypeScript is stripped and before Vitest hoists `vi.mock`. It keeps the entry `exports` of the last generate result, and only when `process.env.VITEST` was set when the plugin was created.
+
+- For each static `import { ... } from` whose specifier resolves to a barrel, each name becomes an import from the `file` its `exports` entry names, grouped per file in first-use order. The name is the barrel's export name, never the declaring binding's local name: `const inner = 1; export { inner as answer }` is importable as `answer` only.
+- The replacement keeps the declaration's line count, and the transform returns `map: null`.
+- The barrel import is kept, and counted per file in one `firkin: kept N barrel imports in <file> (<reason> <n>, ...)` line on stdout, when it has a namespace or default specifier (`namespace`, `default`), names an export of kind `type` (`type`), names something the barrel does not export (`unknown-name`), has no specifiers (`bare`), has import attributes (`attributes`), or the file calls `vi.mock` / `vi.doMock` with a literal or `import()` of the barrel, under the global `vi`/`vitest` or any alias imported from `"vitest"` (`mocked`).
+- A barrel that any of the projects' `setupFiles` mocks keeps its imports in every test file (`mocked`): a setup-file mock applies to every test. Setup files are scanned as text for a `mock(` / `doMock(` call naming a literal specifier, under any callee name; over-matching only keeps more imports. An unreadable setup file keeps every barrel and warns.
+- A barrel whose nearest `package.json` does not declare `"sideEffects": false` is never rewritten: skipping it would skip its member files' side effects. The first import found warns once per barrel on stderr.
+- Only test files are transformed: files a Vitest project's `include`/`exclude` (and `includeSource`) select, through `configureVitest` and `TestProject.matchesTestGlob`, outside `node_modules`, not virtual. Under plain Vite with `VITEST` set, where `configureVitest` never runs, the default names `*.{test,spec}.{js,ts,...}` stand in. A module under test keeps its barrel imports, so a test's `vi.mock` of the barrel still reaches it. Dynamic `import()` and `export ... from` of a barrel are left as written.
+
+- Vitest's `fsModuleCache` keys a transformed module by its own content, config and plugin names. Through `defineCacheKeyGenerator`, each test file's key also carries a SHA-256 of every barrel's export map, `sideEffects` gate and `package.json` path, and the setup files' contents, so a later run re-rewrites after any of them changes. A test file asked for before the first generate returns `false` and is not cached. Non-test files add nothing to their key.
+
+Measured on a 500-module barrel with 30 Vitest 5.1 files importing one to three names each (`.scratch` spike, macOS arm64): summed collect time 22 to 156 s without the rewrite, 0.8 to 5.5 s with it; wall time 2.0 to 9.9 s against 0.7 to 1.0 s; modules loaded per test file 500 against 1 to 5; v8 coverage 501 files at 16.8% lines against 51 files at 54.2%.
 
 ## Plugin tests
 

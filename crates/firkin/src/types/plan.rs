@@ -2,7 +2,7 @@
 
 use super::diagnostic::Diagnostic;
 use super::options::{CyclePolicy, DepthMode, Provenanced, ResolvedExtension, TypeFormat};
-use super::{ExportItem, OmitReason, RelativePath};
+use super::{BarrelExport, ExportItem, OmitReason, RelativePath};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -121,6 +121,8 @@ pub struct EntryPlan {
     pub export_count: usize,
     /// Sorted unique export names the barrel emits, which `verify` compares against the file on disk.
     pub export_names: Vec<String>,
+    /// Each name the barrel emits with the member file it re-exports it from, sorted by name bytes.
+    pub exports: Vec<BarrelExport>,
     /// Counts of exports left out of the barrel keyed by reason.
     pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Absolute paths this plan read, sorted: every source file analyzed or reached through an export edge, each peer
@@ -194,6 +196,8 @@ pub struct EntryGenerateResult {
     pub changed: bool,
     /// Number of exported symbols.
     pub export_count: usize,
+    /// Each name the barrel emits with the member file it re-exports it from, sorted by name bytes.
+    pub exports: Vec<BarrelExport>,
     /// Counts of exports left out of the barrel keyed by reason.
     pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Excluded file counts by reason.

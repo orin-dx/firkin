@@ -14,6 +14,7 @@ export {
 } from "./rolldown-plugin.ts";
 export {
   defineConfig,
+  type BarrelExport,
   type CyclePolicy,
   type DepthMode,
   type Diagnostic,
@@ -48,3 +49,10 @@ export {
   type ViteUserConfig,
   type ViteWatcher,
 } from "./vite-plugin.ts";
+export {
+  firkinVitestPlugin,
+  type EstreeNode,
+  type KeptImportReason,
+  type VitestImportRewritePlugin,
+  type VitestTransformContext,
+} from "./vitest-plugin.ts";

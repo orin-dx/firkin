@@ -20,7 +20,7 @@ import { rolldown } from "rolldown";
 import { build as viteBuild, createServer as viteCreateServer } from "vite";
 
 const USE_DIST = process.env.FIRKIN_TEST_DIST === "1";
-const { firkinPlugin, firkinRolldownPlugin } = await import(
+const { firkinPlugin, firkinRolldownPlugin, firkinVitestPlugin } = await import(
   USE_DIST ? "../dist/index.js" : "../src/index.ts"
 );
 
@@ -423,6 +423,123 @@ describe("real Vite and Rolldown bundler E2E with native firkin addon", () => {
         } finally {
           await server.close();
         }
+      },
+    );
+  });
+
+  it("real vite.createServer under VITEST loads only the member files a test imports from the barrel", async (t) => {
+    const binding = loadBindingOrSkip(t);
+    if (binding === null) {
+      return;
+    }
+
+    await withTempProject(
+      {
+        "package.json": `${JSON.stringify({ name: "vitest-e2e", type: "module", sideEffects: false }, null, 2)}\n`,
+        "src/a.ts": "export const a = 1;\nexport interface Shape { id: number }\n",
+        "src/renamed.ts": "const inner = 41;\nexport { inner as answer };\n",
+        "src/heavy.ts": "export const heavy = (() => { throw new Error('heavy.ts must not load'); })();\n",
+        "test/a.test.ts":
+          'import { a, type Shape } from "../src/index";\nimport { answer } from "../src/index";\n' +
+          "const s: Shape = { id: a };\nexport const seen = [s.id, answer];\n",
+      },
+      async (cwd) => {
+        const saved = process.env.VITEST;
+        process.env.VITEST = "true";
+        let plugins;
+        try {
+          plugins = firkinVitestPlugin({ cwd, header: false }, { binding, stdout: () => {}, stderr: () => {} });
+        } finally {
+          if (saved === undefined) {
+            delete process.env.VITEST;
+          } else {
+            process.env.VITEST = saved;
+          }
+        }
+        const server = await viteCreateServer({
+          root: cwd,
+          configFile: false,
+          logLevel: "silent",
+          optimizeDeps: { noDiscovery: true },
+          server: { middlewareMode: true, watch: null },
+          plugins,
+        });
+        try {
+          await server.pluginContainer.buildStart({});
+          const mod = await server.ssrLoadModule(path.join(cwd, "test/a.test.ts"));
+          assert.deepEqual(mod.seen, [1, 41]);
+          const loaded = [...server.moduleGraph.idToModuleMap.keys()].map((id) => path.relative(cwd, id)).sort();
+          assert.deepEqual(loaded, ["src/a.ts", "src/renamed.ts", "test/a.test.ts"]);
+        } finally {
+          await server.close();
+        }
+      },
+    );
+  });
+
+  it("real Vitest with fsModuleCache re-rewrites a test after an export moves or the sideEffects gate flips", async (t) => {
+    const binding = loadBindingOrSkip(t);
+    if (binding === null) {
+      return;
+    }
+    const { startVitest } = await import("vitest/node");
+    const manifest = (extra) => `${JSON.stringify({ name: "vitest-cache-e2e", type: "module", ...extra }, null, 2)}\n`;
+
+    await withTempProject(
+      {
+        "package.json": manifest({ sideEffects: false }),
+        "src/a.ts": "export const a = 1;\n",
+        "src/renamed.ts": "const inner = 41;\nexport { inner as answer };\n",
+        "src/marker.ts": "(globalThis as any).markerLoaded = true;\nexport const marker = 0;\n",
+        // The test file never changes, so only the cache key generator can tell Vitest its rewrite is stale.
+        "test/a.test.ts":
+          'import { a, answer } from "../src/index";\n' +
+          'test("barrel", () => {\n  expect([a, answer]).toEqual([1, 41]);\n' +
+          '  expect((globalThis as any).markerLoaded ?? false).toBe(process.env.EXPECT_BARREL === "1");\n});\n',
+      },
+      async (cwd) => {
+        const cacheDir = path.join(cwd, "node_modules", ".vitest-cache");
+        // Each run builds fresh plugins and a fresh Vitest, as a new `vitest run` process would.
+        const run = async (expectBarrel) => {
+          const saved = { VITEST: process.env.VITEST, EXPECT_BARREL: process.env.EXPECT_BARREL };
+          process.env.VITEST = "true";
+          process.env.EXPECT_BARREL = expectBarrel ? "1" : "0";
+          const exitCode = process.exitCode;
+          try {
+            const plugins = firkinVitestPlugin({ cwd, header: false }, { binding, stdout: () => {}, stderr: () => {} });
+            const vitest = await startVitest(
+              "test",
+              [],
+              { root: cwd, config: false, watch: false, globals: true, fsModuleCache: true, reporters: [] },
+              { plugins, logLevel: "silent" },
+            );
+            try {
+              const errors = vitest.state.getFiles().flatMap((file) => file.result?.errors ?? []);
+              return { failed: vitest.state.getCountOfFailedTests(), errors: errors.map((err) => err.message) };
+            } finally {
+              await vitest.close();
+            }
+          } finally {
+            process.exitCode = exitCode;
+            for (const [key, value] of Object.entries(saved)) {
+              if (value === undefined) {
+                delete process.env[key];
+              } else {
+                process.env[key] = value;
+              }
+            }
+          }
+        };
+
+        assert.deepEqual(await run(false), { failed: 0, errors: [] });
+        assert.ok(existsSync(cacheDir), "fsModuleCache wrote no cache, so the runs below prove nothing");
+
+        writeFileSync(path.join(cwd, "src/a.ts"), "export const other = 0;\n");
+        writeFileSync(path.join(cwd, "src/a2.ts"), "export const a = 1;\n");
+        assert.deepEqual(await run(false), { failed: 0, errors: [] });
+
+        writeFileSync(path.join(cwd, "package.json"), manifest({}));
+        assert.deepEqual(await run(true), { failed: 0, errors: [] });
       },
     );
   });

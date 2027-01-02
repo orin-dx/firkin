@@ -217,8 +217,10 @@ describe("resolvePlatformPackage and loader", () => {
     const rolldownMod = await import(
       USE_DIST ? "../dist/rolldown-plugin.js" : "../src/rolldown-plugin.ts"
     );
+    const vitestMod = await import(USE_DIST ? "../dist/vitest-plugin.js" : "../src/vitest-plugin.ts");
     assert.equal(typeof viteMod.firkinPlugin, "function");
     assert.equal(typeof rolldownMod.firkinRolldownPlugin, "function");
+    assert.equal(typeof vitestMod.firkinVitestPlugin, "function");
   });
 });
 

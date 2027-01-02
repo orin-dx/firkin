@@ -170,7 +170,7 @@ flowchart TD
 | --- | --- |
 | `crates/firkin` | The library: `scanner`, `analyzer`, `generator`, `file_io`, `verify`, `config`, `tsconfig`, `types`, `error`, `session`, `watch`, `workspace`, `report`, and `output`. With feature `cli`, the `firkin` and `frk` binaries |
 | `crates/firkin-napi` | The only crate allowed `unsafe` (macro-generated FFI glue). Separate from the library so the library never depends on napi, and free of CLI deps (`clap`, terminal formatting) |
-| `packages/firkin` | `@orin-dx/firkin`: types, `defineConfig`, `./vite-plugin`, `./rolldown-plugin`, shared `controller.ts` (coalesced runs) and `relevance.ts` (input matching), and `firkin` / `frk` bin launcher (`FIRKIN_BIN` override supported) |
+| `packages/firkin` | `@orin-dx/firkin`: types, `defineConfig`, `./vite-plugin`, `./rolldown-plugin`, `./vitest` (barrel import rewrite under Vitest), shared `controller.ts` (coalesced runs) and `relevance.ts` (input matching), and `firkin` / `frk` bin launcher (`FIRKIN_BIN` override supported) |
 | `packages/firkin/npm/*` | Platform package manifests (`darwin-arm64`, `darwin-x64`, `linux-arm64-gnu`, `linux-x64-gnu`) holding the `.node` addon and native `firkin` binary as optional dependencies |
 
 It is one library crate with a `cli` feature, not a core crate plus an agent crate, following monokl. The line between core (plumbing, no serde on result types) and the agent layer (michi, budgets, wire types) is enforced by a test, not by a crate split.

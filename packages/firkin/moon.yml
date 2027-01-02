@@ -18,7 +18,7 @@ tasks:
       - "tsdown.config.ts"
       - "tsconfig.json"
       - "package.json"
-    # The six entry points must exist, so a build that stops emitting one (types included) fails; the glob also caches
+    # The eight entry points must exist, so a build that stops emitting one (types included) fails; the glob also caches
     # tsdown's shared chunks, which a cache hit would otherwise restore stale.
     outputs:
       - "dist/**/*"
@@ -28,8 +28,10 @@ tasks:
       - "dist/vite-plugin.d.ts"
       - "dist/rolldown-plugin.js"
       - "dist/rolldown-plugin.d.ts"
+      - "dist/vitest-plugin.js"
+      - "dist/vitest-plugin.d.ts"
   test:
-    script: "node --test test/plugins.test.mjs && FIRKIN_TEST_DIST=1 node --test test/plugins.test.mjs"
+    script: "node --test test/plugins.test.mjs test/vitest-plugin.test.mjs && FIRKIN_TEST_DIST=1 node --test test/plugins.test.mjs test/vitest-plugin.test.mjs"
     inputs:
       - "src/**/*"
       - "test/**/*"

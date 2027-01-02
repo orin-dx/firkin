@@ -36,6 +36,10 @@
     "./rolldown-plugin": {
       "types": "./dist/rolldown-plugin.d.ts",
       "import": "./dist/rolldown-plugin.js"
+    },
+    "./vitest": {
+      "types": "./dist/vitest-plugin.d.ts",
+      "import": "./dist/vitest-plugin.js"
     }
   },
   "optionalDependencies": {
@@ -55,8 +59,8 @@
     ]
   },
   "peerDependencies": {
-    "vite": ">=5",
-    "rolldown": ">=1.0.0-beta.1"
+    "rolldown": ">=1.0.0-beta.1",
+    "vite": ">=5"
   },
   "peerDependenciesMeta": {
     "vite": {
@@ -71,7 +75,8 @@
     "rolldown": "^1.6.0",
     "tsdown": "^0.23.13",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "build": "tsdown",

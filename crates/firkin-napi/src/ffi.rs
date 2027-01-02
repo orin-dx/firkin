@@ -102,6 +102,18 @@ pub struct NapiRunStats {
     pub resolvers_created: u32,
 }
 
+/// One name a barrel re-exports and the member file it re-exports it from.
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NapiBarrelExport {
+    /// Exported name; importing it from `file` gives the same binding as importing it from the barrel.
+    pub name: String,
+    /// `"value"` for a runtime export, `"type"` for a type-only one.
+    pub kind: String,
+    /// Canonical absolute path of the member file the barrel re-exports `name` from.
+    pub file: String,
+}
+
 /// Per-entry outcome returned inside [`NapiGenerateResult`].
 #[napi(object)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +126,8 @@ pub struct NapiGenerateEntryResult {
     pub changed: bool,
     /// Number of exported symbols emitted in the barrel.
     pub export_count: u32,
+    /// Each name the barrel emits with the member file it re-exports it from, sorted by name bytes.
+    pub exports: Vec<NapiBarrelExport>,
     /// Diagnostics emitted for this entry.
     pub diagnostics: Vec<NapiDiagnostic>,
 }

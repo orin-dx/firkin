@@ -136,6 +136,7 @@ impl Session {
             content: generated.content,
             export_count: generated.export_count,
             export_names: generated.expected_exports,
+            exports: generated.exports,
             omitted_exports: generated.omitted,
             inputs,
             matched_files,

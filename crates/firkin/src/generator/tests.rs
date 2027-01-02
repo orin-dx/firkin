@@ -507,3 +507,50 @@ fn value_export_supersedes_earlier_type_only_export_and_warns_even_in_reexport_c
     assert_eq!(chain_barrel.diagnostics.len(), 1);
     assert_eq!(chain_barrel.diagnostics[0].code, "export.duplicate");
 }
+
+#[test]
+fn exports_name_the_member_file_each_barrel_line_reexports_from() {
+    let origin = |module: &str, name: &str| {
+        Some(ExportOrigin { module: Utf8PathBuf::from(format!("/pkg/src/{module}")), name: name.to_owned() })
+    };
+    let item = |name: &str, kind, origin| ExportItem { name: name.to_owned(), kind, origin };
+    let mut declares = make_file("a.ts", &[]);
+    declares.exports = vec![item("Button", ExportKind::Value, origin("a.ts", "Button"))];
+    let mut reexports = make_file("b.ts", &[]);
+    reexports.exports = vec![
+        item("Button", ExportKind::Value, origin("a.ts", "Button")),
+        item("Props", ExportKind::Type, origin("b.ts", "Props")),
+        item("default", ExportKind::Value, origin("b.ts", "default")),
+    ];
+    let mut renamed = make_file("c.ts", &[]);
+    renamed.exports = vec![item("answer", ExportKind::Value, origin("c.ts", "inner"))];
+
+    let barrel = generate_barrel(
+        &[declares, reexports, renamed],
+        &opts(TypeFormat::Declaration, ResolvedExtension::None, false),
+    );
+
+    let export = |name: &str, kind, file: &str| BarrelExport {
+        name: name.to_owned(),
+        kind,
+        file: Utf8PathBuf::from(format!("/pkg/src/{file}")),
+    };
+    assert_eq!(
+        barrel.exports,
+        vec![
+            export("Button", ExportKind::Value, "a.ts"),
+            export("Props", ExportKind::Type, "b.ts"),
+            export("answer", ExportKind::Value, "c.ts"),
+        ]
+    );
+    assert_eq!(
+        barrel.content,
+        "export { Button } from \"./a\";\nexport type { Props } from \"./b\";\nexport { answer } from \"./c\";\n"
+    );
+}
+
+#[test]
+fn exports_are_empty_when_the_barrel_is() {
+    let barrel = generate_barrel(&[], &opts(TypeFormat::Declaration, ResolvedExtension::None, true));
+    assert_eq!(barrel.exports, Vec::new());
+}

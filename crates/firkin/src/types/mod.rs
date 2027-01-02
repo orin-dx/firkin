@@ -96,6 +96,20 @@ pub struct ExportItem {
     pub origin: Option<ExportOrigin>,
 }
 
+/// One name a generated barrel re-exports, with the member file it re-exports it from.
+///
+/// Importing `name` from `file` gives the same binding as importing it from the barrel, because the barrel's own
+/// export statement for `name` names `file`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BarrelExport {
+    /// Exported name, as the barrel and `file` both export it.
+    pub name: String,
+    /// Value or type classification of the re-export.
+    pub kind: ExportKind,
+    /// Canonical absolute path of the member file the barrel re-exports `name` from.
+    pub file: Utf8PathBuf,
+}
+
 /// Why an export a member file declares is left out of the barrel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OmitReason {

@@ -75,9 +75,29 @@ export default defineConfig({
 
 `buildStart` generates only when `watchChange` reported a relevant change since the last run (the first build always generates), by the same `inputs` rule.
 
+## Vitest import rewrite
+
+```ts
+// vitest.config.ts
+import { defineConfig } from "vitest/config";
+import { firkinVitestPlugin } from "@orin-dx/firkin/vitest";
+
+export default defineConfig({
+  plugins: [firkinVitestPlugin()],
+});
+```
+
+`firkinVitestPlugin(options)` is the Vite plugin plus one step that runs only under Vitest and only in the files Vitest runs as tests (its `include`/`exclude`): `import { a, b as c } from "../src/index"` becomes an import of each name from the member file the barrel re-exports it from. A test then loads the modules it uses instead of every module behind the barrel, and coverage lists only those files. On a 500-module package with 30 tests importing one to three names, summed collect time fell by about 96% and coverage went from 501 files to 51.
+
+- It rewrites only when the barrel's nearest `package.json` declares `"sideEffects": false`, the same promise that lets a bundler skip unused re-exports. Otherwise it keeps the imports and warns once per barrel.
+- Modules under test keep their barrel imports, so `vi.mock` of the barrel still reaches them.
+- It keeps the barrel import, and logs a count per file, for namespace (`import * as`), default and bare (`import "./index"`) imports, imports with attributes, a name the barrel exports only as a type, a name it does not export, and every import of a barrel the file passes to `vi.mock` or `vi.doMock` (also through `import { vi as v } from "vitest"`). A barrel that a `setupFiles` module mocks is never rewritten in any test file.
+- Vitest's on-disk module cache (`fsModuleCache`) is keyed by the barrels' export maps, their `sideEffects` gates and the setup files, so moving an export or editing `package.json` re-rewrites on the next run.
+- Type-only imports are already erased when it runs. Dynamic `import()` and `export ... from` of the barrel are left as written.
+
 ## Native binding
 
-The plugins load the addon from the platform package. It exports `generate`, `generateAsync` (the same, as a `Promise`), `verify`, `explain` and `clearCache`. Targets resolve as in the CLI: a workspace root with no `src/` and no bundler entry runs every member, and the plugins retry a failed member once its config changes and pick up new packages. A generate result's `root` is the directory its entry `file` paths are relative to.
+The plugins load the addon from the platform package. It exports `generate`, `generateAsync` (the same, as a `Promise`), `verify`, `explain` and `clearCache`. Targets resolve as in the CLI: a workspace root with no `src/` and no bundler entry runs every member, and the plugins retry a failed member once its config changes and pick up new packages. A generate result's `root` is the directory its entry `file` paths are relative to, and each entry's `exports` lists every name its barrel emits with `kind` and the absolute `file` it is re-exported from.
 
 ## Documentation
 
