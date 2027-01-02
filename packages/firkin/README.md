@@ -58,7 +58,7 @@ export default defineConfig({
 });
 ```
 
-The plugin generates on the libuv thread pool (`generateAsync`), so the dev server stays responsive. It regenerates only when a change can alter a barrel: an edit to a file the last run read (each result lists them in `inputs`), or a TypeScript file added or removed under a scanned directory. Edits to tests, docs and other files are quiet. Runs are coalesced: one in flight, at most one queued, so saving 500 files costs at most two generates. Error-level diagnostics fail `vite build`; in dev they are logged.
+The plugin generates on the libuv thread pool (`generateAsync`), so the dev server stays responsive. It regenerates only when a change can alter a barrel: an edit to a file the last run read (each result lists them in `inputs`), or a TypeScript file added or removed under a scanned directory. Edits to tests, docs and other files are quiet, and so are firkin's own barrel writes. Runs are coalesced: one in flight, at most one queued, so saving 500 files costs at most two generates. Error-level diagnostics fail `vite build`; in dev they are logged.
 
 ## Rolldown plugin
 
