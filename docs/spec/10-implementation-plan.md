@@ -130,7 +130,7 @@ Acceptance: a 3-project fixture runs in one process with a shared cache (observa
 
 ## M7: watch, init, polish (Done)
 
-`firkin watch`, `firkin init`, `exclude_regex` dropped in favor of globs, `tsc` CI oracle, real Vite/Rolldown E2E and clean tarball install tests, and mutation testing pass. SemVer API check activates after the first published release.
+`firkin watch`, `firkin init`, `exclude_regex` dropped in favor of globs, `tsc` CI oracle, real Vite/Rolldown E2E and clean tarball install tests, and mutation testing pass. The SemVer API check (`just check-api`) checks each PR against the last published release and its pending changeset bump.
 
 ## How M8 to M10 run
 

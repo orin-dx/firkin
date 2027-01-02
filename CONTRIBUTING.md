@@ -57,6 +57,7 @@ Each changeset becomes one bullet in the changelog. Each version lists its bulle
 - **One topic per file** in `.changeset/`, with `"cargo/orin-firkin": minor` for a new capability or `"cargo/orin-firkin": patch` for a fix (or run `just changeset minor "..."`).
 - **Entries appear in filename order within their bump heading.** Prefix a filename with `0-` (then `1-`) to make an entry lead its heading.
 - **Put identifiers, flags and syntax in backticks.**
+- **CI checks the bump against the public API.** `just check-api` fails when the library API changes more than the pending bump allows: pre-1.0, a breaking change needs `minor` and an addition needs `patch`.
 - `just changesets` validates them and prints the changelog and manifest edits the next release would make, so read the rendered text there before merging.
 
 Changesets become the project's changelog, so write them for the people who use it, not for the implementer.

@@ -157,9 +157,26 @@ corpus *libraries:
 bench:
     cargo bench --workspace --locked
 
-# Public API SemVer check against the last published version. Not in `just ci` until a first release exists.
+# Public API SemVer check against the last published version, allowing the bump the pending changesets declare
 check-api:
-    cargo semver-checks check-release
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pkg=$(callisto --format json status | jq -ec '.packages[] | select(.package == "cargo/orin-firkin")')
+    baseline=$(jq -er '.lastReleasedVersion' <<<"$pkg")
+    current=$(jq -er '.currentVersion' <<<"$pkg")
+    bump=$(jq -r '.pendingSeverity // "none"' <<<"$pkg")
+    # cargo-semver-checks reads --release-type with 1.x meaning: below 1.0 a minor bump may break, a patch may add API.
+    # No pending changeset allows a patch, unless Cargo.toml is already bumped (the release PR): then the version decides.
+    case "$baseline:$bump" in
+        0.*:minor | *:major) type=major ;;
+        0.*:patch | *:minor) type=minor ;;
+        *:patch) type=patch ;;
+        *:none) if [ "$current" = "$baseline" ]; then type=patch; else type=; fi ;;
+        *) echo "check-api: unknown pending severity '$bump'" >&2; exit 1 ;;
+    esac
+    args=(--package orin-firkin --baseline-version "$baseline" ${type:+--release-type "$type"})
+    echo "check-api: orin-firkin $current against published $baseline, changesets: $bump, release type: ${type:-from version}"
+    cargo semver-checks check-release "${args[@]}"
 
 clean:
     moon clean 2>/dev/null || true
@@ -174,4 +191,4 @@ pre-commit:
 pre-push: pre-commit lint-affected
 
 # Everything the CI jobs run
-ci: lint test msrv test-ts test-napi doc-check deny machete typos zizmor check-drift changesets coverage
+ci: lint check-api test msrv test-ts test-napi doc-check deny machete typos zizmor check-drift changesets coverage
