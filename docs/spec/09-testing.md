@@ -130,6 +130,10 @@ Gate: a regression over 10% on `full_pipeline` p50 needs justification in the pu
 
 A pinned list of public TypeScript libraries (commit SHAs, not branches). For each: generate barrels into a temp copy, run `tsc --noEmit`, record file count, wall time and diagnostics. Report-only on demand (`just corpus`), not part of `just ci`. Used to catch parser and tsconfig edge cases that fixtures miss, following `caliper`'s practice of validating against real libraries. The list, and how each library is configured and type-checked, live in `scripts/corpus.mjs`.
 
+## Public API
+
+`just check-api` runs `cargo semver-checks` on `orin-firkin` against the last version published to crates.io. The allowed release type is the pending bump `callisto status` reports for the package, which includes its fixed group: below 1.0 a minor bump may break the API and a patch may add to it; with no pending bump only a patch-level change passes. On the release PR, where `Cargo.toml` is already bumped, the version decides. It runs in `just ci` and CI's Public API job.
+
 ## Not in `just ci`
 
 Mutation testing (`just mutants`), the corpus run, and benchmarks. Same as the sibling repos.
