@@ -10,12 +10,12 @@ use super::entry::ProjectScope;
 use super::threads::on_planning_threads;
 use crate::config::{
     DefaultsToml, FirkinToml, ProjectOverrides, ScopedOverrides, SkipScope, check_workspace_skip, configured_tsconfig,
-    join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
+    join_configured_tsconfig, load_explicit_firkin_toml_reading, load_firkin_toml_reading, read_package_json,
     resolve_project_settings_scoped, uses_package_json_entries,
 };
 use crate::error::Result;
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
-use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
+use crate::tsconfig::{LoadedTsconfig, extends_chain_files, find_nearest_tsconfig};
 use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ProjectPlan, ResolvedEntry, ValueSource};
 use crate::workspace::check_output_collisions;
 
@@ -24,17 +24,22 @@ use crate::workspace::check_output_collisions;
 pub struct WorkspacePlanResult {
     /// Successfully planned projects sorted by project root.
     pub plans: Vec<ProjectPlan>,
+    /// Config files the projects that failed to plan read or tried to read, canonicalized, sorted and unique: each
+    /// project's `firkin.toml` and the files its `extends` reaches, and its tsconfig and that config's `extends`
+    /// chain, the missing or broken file included. A change to one may let a failed project plan.
+    pub failed_inputs: Vec<Utf8PathBuf>,
     /// Error diagnostics for projects that failed to plan, sorted deterministically.
     pub diagnostics: Vec<Diagnostic>,
     /// Whether any failed project hit a configuration or usage error (exit code 2).
     pub has_config_error: bool,
 }
 
-/// Warns for each `omit` name no barrel of this project exports. Workspace `[defaults]` names are shared by every
-/// member, so one member not exporting a name says nothing about its spelling, and they are not checked per project.
+/// Warns for each `omit` name no barrel of this project exports. Names from workspace `[defaults]` or a file reached
+/// through `extends` may be shared by many projects, so one project not exporting a name says nothing about its
+/// spelling, and they are not checked per project.
 fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched: &BTreeSet<String>) -> Vec<Diagnostic> {
     let file = match &settings.omit.source {
-        ValueSource::WorkspaceDefaults(_) => return Vec::new(),
+        ValueSource::WorkspaceDefaults(_) | ValueSource::ExtendedConfig(_) => return Vec::new(),
         ValueSource::ProjectConfig(path) => Some(path.clone()),
         ValueSource::CliFlag
         | ValueSource::ProgrammaticOverride
@@ -175,27 +180,36 @@ impl Session {
     ) -> Result<ProjectPlan> {
         let number = self.cache.begin_plan();
         let plan = on_planning_threads(|| {
-            self.plan_project_scoped(project_root, workspace_defaults, explicit_config, overrides, SkipScope::Project)
+            self.plan_project_scoped(
+                project_root,
+                workspace_defaults,
+                explicit_config,
+                ScopedOverrides { overrides, skip_scope: SkipScope::Project },
+                &mut Vec::new(),
+            )
         })??;
         self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
         Ok(plan)
     }
 
-    /// [`Self::plan_project`] on the calling thread, with the scope in which override `skip` names are checked.
+    /// [`Self::plan_project`] on the calling thread, with the scope in which override `skip` names are checked. Pushes
+    /// to `read` the config files it tries to read, so a failed plan still names the files that can fix it.
     fn plan_project_scoped(
         &self,
         project_root: &Utf8Path,
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         explicit_config: Option<&Utf8Path>,
-        overrides: &ProjectOverrides,
-        skip_scope: SkipScope,
+        scoped: ScopedOverrides<'_>,
+        read: &mut Vec<Utf8PathBuf>,
     ) -> Result<ProjectPlan> {
+        let overrides = scoped.overrides;
         let project_root = canonicalize_utf8(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let (config_path, project_toml): (Utf8PathBuf, Option<FirkinToml>) = if let Some(path) = explicit_config {
-            (path.to_path_buf(), Some(load_explicit_firkin_toml(path)?))
+            (path.to_path_buf(), Some(load_explicit_firkin_toml_reading(path, read)?))
         } else {
             let default_path = project_root.join("firkin.toml");
-            let loaded = load_firkin_toml(&default_path)?;
+            read.push(default_path.clone());
+            let loaded = load_firkin_toml_reading(&default_path, read)?;
             (default_path, loaded)
         };
 
@@ -210,7 +224,9 @@ impl Session {
         };
 
         let loaded_tsconfig = match tsconfig_path.as_deref() {
-            Some(p) => Some(self.load_tsconfig_cached(p, &project_root)?),
+            Some(p) => Some(self.load_tsconfig_cached(p, &project_root).inspect_err(|_| {
+                read.extend(extends_chain_files(p));
+            })?),
             None => None,
         };
 
@@ -224,7 +240,7 @@ impl Session {
             workspace_defaults,
             loaded_tsconfig.as_ref().map(|t| &t.0),
             pkg_json.as_ref(),
-            ScopedOverrides { overrides, skip_scope },
+            scoped,
         )?;
 
         let mut project_diagnostics = collect_project_diagnostics(
@@ -242,6 +258,7 @@ impl Session {
                 ValueSource::CliFlag
                 | ValueSource::ProgrammaticOverride
                 | ValueSource::WorkspaceDefaults(_)
+                | ValueSource::ExtendedConfig(_)
                 | ValueSource::Tsconfig(_)
                 | ValueSource::PackageJson(_)
                 | ValueSource::Default => None,
@@ -266,6 +283,8 @@ impl Session {
         let mut config_inputs = vec![config_path.clone(), project_root.join("package.json")];
         config_inputs.extend(settings.tsconfig_path.value.iter().cloned());
         config_inputs.extend(settings.tsconfig_extends.iter().cloned());
+        config_inputs.extend(loaded_tsconfig.iter().flat_map(|ts| ts.0.unloaded_extends.iter().cloned()));
+        config_inputs.extend(project_toml.iter().flat_map(|cfg| cfg.extended.iter().map(|ext| ext.path.clone())));
         config_inputs.extend(workspace_defaults.map(|(path, _)| path.to_owned()));
         let scope = ProjectScope {
             project_root: &project_root,
@@ -307,7 +326,15 @@ impl Session {
         let mut plans = on_planning_threads(|| {
             projects
                 .par_iter()
-                .map(|root| self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                .map(|root| {
+                    self.plan_project_scoped(
+                        root,
+                        workspace_defaults,
+                        None,
+                        ScopedOverrides { overrides, skip_scope: SkipScope::Workspace },
+                        &mut Vec::new(),
+                    )
+                })
                 .collect::<Result<Vec<_>>>()
         })??;
         plans.sort_by(|a, b| a.project_root.cmp(&b.project_root));
@@ -368,7 +395,13 @@ impl Session {
         // Without override `skip` names there is nothing to check across projects; a member that failed above is
         // planned again here so its own error is returned.
         let plan = on_planning_threads(|| {
-            self.plan_project_scoped(member, workspace_defaults, None, overrides, SkipScope::Workspace)
+            self.plan_project_scoped(
+                member,
+                workspace_defaults,
+                None,
+                ScopedOverrides { overrides, skip_scope: SkipScope::Workspace },
+                &mut Vec::new(),
+            )
         })??;
         self.cache.prune_unread(number, std::slice::from_ref(&plan.project_root));
         Ok(MemberPlan::Planned(Box::new(plan)))
@@ -381,22 +414,33 @@ impl Session {
         workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
         overrides: &ProjectOverrides,
     ) -> Result<WorkspacePlanResult> {
-        let results: Vec<(&Utf8PathBuf, Result<ProjectPlan>)> = on_planning_threads(|| {
+        type Planned<'a> = (&'a Utf8PathBuf, Result<ProjectPlan>, Vec<Utf8PathBuf>);
+        let results: Vec<Planned<'_>> = on_planning_threads(|| {
             projects
                 .par_iter()
                 .map(|root| {
-                    (root, self.plan_project_scoped(root, workspace_defaults, None, overrides, SkipScope::Workspace))
+                    let mut read = Vec::new();
+                    let res = self.plan_project_scoped(
+                        root,
+                        workspace_defaults,
+                        None,
+                        ScopedOverrides { overrides, skip_scope: SkipScope::Workspace },
+                        &mut read,
+                    );
+                    (root, res, read)
                 })
                 .collect()
         })?;
 
         let mut plans = Vec::with_capacity(results.len());
         let mut diagnostics = Vec::new();
+        let mut failed_inputs = Vec::new();
         let mut has_config_error = false;
-        for (root, res) in results {
+        for (root, res, read) in results {
             match res {
                 Ok(plan) => plans.push(plan),
                 Err(err) => {
+                    failed_inputs.extend(read.iter().map(|path| canonicalize_best_effort(path)));
                     let is_config = err.is_config_or_usage_error();
                     has_config_error |= is_config;
                     diagnostics.push(
@@ -433,7 +477,9 @@ impl Session {
         }
         Diagnostic::sort_deterministic(&mut diagnostics);
         diagnostics.dedup();
-        Ok(WorkspacePlanResult { plans, diagnostics, has_config_error })
+        failed_inputs.sort();
+        failed_inputs.dedup();
+        Ok(WorkspacePlanResult { plans, failed_inputs, diagnostics, has_config_error })
     }
 }
 

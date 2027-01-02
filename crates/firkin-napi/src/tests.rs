@@ -847,6 +847,26 @@ fn generate_at_a_workspace_root_lists_failed_members_member_dirs_and_markers() {
 }
 
 #[test]
+fn generate_at_a_workspace_root_lists_the_config_chain_of_a_failed_member_as_inputs() {
+    let dir = TempDir::new().unwrap();
+    write_two_member_workspace(&dir);
+    write_file(dir.path(), "packages/b/firkin.toml", "extends = \"../../shared/base.toml\"\n");
+    write_file(dir.path(), "shared/base.toml", "bogus_key = 1\n");
+
+    let result = generate_with_session(&Session::new(), Some(&base_options(&dir))).unwrap();
+
+    let root = canonical_dir(&dir);
+    assert_eq!(result.unplanned_roots, vec![root.join("packages/b").as_str().to_owned()]);
+    let outside_a: Vec<&str> = result
+        .inputs
+        .iter()
+        .map(String::as_str)
+        .filter(|input| !input.starts_with(root.join("packages/a/").as_str()))
+        .collect();
+    assert_eq!(outside_a, vec![root.join("packages/b/firkin.toml").as_str(), root.join("shared/base.toml").as_str()]);
+}
+
+#[test]
 fn bundler_fallback_entries_keep_a_workspace_root_a_single_project() {
     let dir = TempDir::new().unwrap();
     write_two_member_workspace(&dir);

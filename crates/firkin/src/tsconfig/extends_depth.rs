@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::inherit::{package_extends_candidates, read_jsonc_value, relative_extends_candidates};
 use crate::error::{FirkinError, Result};
-use crate::file_io::normalize_lexical;
+use crate::file_io::{canonicalize_best_effort, normalize_lexical};
 
 /// Most configs one `extends` chain may hold, the config itself included.
 pub(super) const MAX_EXTENDS_DEPTH: usize = 64;
@@ -140,16 +140,60 @@ fn read_reference_targets(path: &Utf8Path) -> Vec<Utf8PathBuf> {
 
 /// Resolves the configs `path` names in `extends`, in declaration order.
 fn read_extends_targets(path: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let dir = path.parent().unwrap_or(Utf8Path::new("."));
+    read_extends_specs(path).iter().filter_map(|spec| resolve_extends_target(dir, spec)).collect()
+}
+
+fn read_extends_specs(path: &Utf8Path) -> Vec<String> {
     let Ok(Some(value)) = read_jsonc_value(path) else {
         return Vec::new();
     };
-    let specs: Vec<&str> = match value.get("extends") {
-        Some(Value::String(spec)) => vec![spec.as_str()],
-        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
-        _ => return Vec::new(),
-    };
-    let dir = path.parent().unwrap_or(Utf8Path::new("."));
-    specs.into_iter().filter_map(|spec| resolve_extends_target(dir, spec)).collect()
+    match value.get("extends") {
+        Some(Value::String(spec)) => vec![spec.clone()],
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The configs `root`'s `extends` chains reach that are not in `extended`, the chain `oxc_resolver` loaded. A base it
+/// could not load surfaces only as a resolver diagnostic, so callers walk the chain only when there is one.
+pub(super) fn unloaded_extends(root: &Utf8Path, extended: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
+    let loaded: FxHashSet<Utf8PathBuf> = extended.iter().map(|p| canonicalize_best_effort(p)).collect();
+    extends_chain_files(root)
+        .into_iter()
+        .skip(1)
+        .filter(|path| !loaded.contains(&canonicalize_best_effort(path)))
+        .collect()
+}
+
+/// Every config the `extends` chains from `root` reach, `root` first and the rest sorted, read without `oxc_resolver`
+/// so it works when loading the chain fails. A relative `extends` naming no file yields the path as written, since
+/// creating that file changes the chain; an unresolvable package name yields nothing.
+pub(crate) fn extends_chain_files(root: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let root = normalize_lexical(root);
+    let mut seen: FxHashSet<Utf8PathBuf> = FxHashSet::default();
+    seen.insert(root.clone());
+    let mut pending = vec![root.clone()];
+    let mut found = Vec::new();
+    while let Some(config) = pending.pop() {
+        let dir = config.parent().unwrap_or(Utf8Path::new(".")).to_owned();
+        for spec in read_extends_specs(&config) {
+            let target = resolve_extends_target(&dir, &spec).or_else(|| {
+                (spec.starts_with('.') || Utf8Path::new(&spec).is_absolute())
+                    .then(|| normalize_lexical(&dir.join(&spec)))
+            });
+            if let Some(target) = target
+                && seen.insert(target.clone())
+            {
+                found.push(target.clone());
+                pending.push(target);
+            }
+        }
+    }
+    found.sort();
+    let mut files = vec![root];
+    files.extend(found);
+    files
 }
 
 fn resolve_extends_target(dir: &Utf8Path, spec: &str) -> Option<Utf8PathBuf> {

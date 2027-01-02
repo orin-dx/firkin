@@ -66,7 +66,7 @@ export interface GenerateEntryResult {
 export interface GenerateResult {
   /** Absolute directory entry `file` paths are relative to: the project root, or the workspace root. */
   root: string;
-  /** Absolute paths the plans read, sorted: sources, scanned directories, config files and peer barrels. */
+  /** Absolute paths the plans read, sorted: sources, scanned directories, config files and peer barrels, plus the config files a member that failed to plan read, such as a broken `extends` base. */
   inputs: string[];
   /** Canonical roots of workspace members that failed to plan; empty for a single project. */
   unplannedRoots: string[];

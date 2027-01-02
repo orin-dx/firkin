@@ -126,7 +126,9 @@ pub struct NapiGenerateResult {
     /// call ran every member of a workspace.
     pub root: String,
     /// Absolute paths the plans read, sorted and unique: sources, scanned directories, config files (including ones
-    /// probed but absent) and peer barrels. A change to any other existing file leaves the result unchanged.
+    /// probed but absent) and peer barrels, plus the config files a workspace member that failed to plan read or tried
+    /// to read, such as a broken or missing `extends` base. A change to any other existing file leaves the result
+    /// unchanged.
     pub inputs: Vec<String>,
     /// Canonical roots of workspace members that failed to plan, sorted; a change under one may let it plan. Empty
     /// for a single project.

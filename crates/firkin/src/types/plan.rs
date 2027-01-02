@@ -125,8 +125,8 @@ pub struct EntryPlan {
     pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Absolute paths this plan read, sorted: every source file analyzed or reached through an export edge, each peer
     /// barrel taken from its plan together with that plan's inputs, the directories scanned, the project's
-    /// `firkin.toml`, `package.json`, tsconfig and `extends` chain, and each path a relative re-export named without
-    /// finding a file, with its directory. Editing, adding or removing any other file in a directory not listed here
+    /// `firkin.toml` and the files it extends, `package.json`, tsconfig and its `extends` chain, and each path a relative
+    /// re-export named without finding a file, with its directory. Editing, adding or removing any other file in a directory not listed here
     /// leaves the plan unchanged, except a newly nearer tsconfig or a file a bare or `paths` specifier now resolves to.
     pub inputs: Vec<Utf8PathBuf>,
     /// Relative paths of files included in this entry.

@@ -113,7 +113,7 @@ Locked in with the owner before M1 implementation:
 - **Lazy barrel optimization.** Explicit named exports (`export { A } from "./a"`) allow Rolldown and Rspack lazy barrel optimization to skip unused submodules; `export *` generators defeat it.
 - **`@internal` attachment and allocator reuse.** Replaced the 5-byte comment gap heuristic with a whitespace-only gap check (at most one blank line, CRLF- and indentation-safe). Parallel analysis reuses one OXC `Allocator` per Rayon worker thread via `map_init` and `Allocator::reset()`.
 - **Safe overwrite guard.** Writer refuses to overwrite an existing target file containing hand-written non-export statements unless `--force` is passed.
-- **Trimmed v0.1 config surface.** Dropped `exclude_regex`, deferred `firkin.toml` `extends` chains (root `[defaults]` covers sharing), and deferred `follow = "workspace"` (`follow = "never"` with `star.unresolved`).
+- **Trimmed v0.1 config surface.** Dropped `exclude_regex`, deferred `firkin.toml` `extends` chains (root `[defaults]` covers sharing), and deferred `follow = "workspace"` (`follow = "never"` with `star.unresolved`). `extends` ships in 0.3 as settings-only bases resolved like `[defaults]` ([ADR 0006](../adr/0006-firkin-toml-extends-shares-settings-like-defaults.md)).
 - **Smart workspace auto-detection.** Running `firkin` at a workspace root with no `src/` auto-enables `--workspace`.
 - **Minimal-question `firkin init`.** Detect first, prompt only for judgment calls, support `--yes` for non-interactive/agent runs, and write minimal overrides only.
 - **Fast dev oracle.** TypeScript 7.1 (`tsgo`) adopted as the fast dev oracle alongside `tsc`.

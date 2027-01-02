@@ -739,3 +739,21 @@ fn extends_depth_checks_the_chain_of_a_referenced_project() {
     };
     assert_eq!((path, limit), (sub, 64));
 }
+
+#[test]
+fn missing_extends_targets_are_listed_as_unloaded() {
+    let (_tmp, root) = temp_dir();
+    let project = root.join("app/tsconfig.json");
+    write(&project, r#"{ "extends": ["./mid.json", "../shared/missing.json"] }"#);
+    write(&root.join("app/mid.json"), r#"{ "extends": "../shared/broken.json" }"#);
+    write(&root.join("shared/broken.json"), r#"{ "include": "#);
+
+    let (loaded, _) = load_tsconfig(&project).unwrap();
+    // `oxc_resolver` lists the unparsable base among the configs it extends; only the missing one is left out.
+    assert_eq!(loaded.unloaded_extends, vec![root.join("shared/missing.json")]);
+
+    write(&root.join("shared/broken.json"), "{}");
+    write(&root.join("shared/missing.json"), "{}");
+    let (loaded, _) = load_tsconfig(&project).unwrap();
+    assert_eq!(loaded.unloaded_extends, Vec::<Utf8PathBuf>::new());
+}

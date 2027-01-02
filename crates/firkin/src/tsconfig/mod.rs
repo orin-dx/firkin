@@ -11,6 +11,7 @@ mod inherit;
 mod load;
 mod specifier;
 
+pub(crate) use self::extends_depth::extends_chain_files;
 use self::file_set::SymlinkRemap;
 #[cfg(any(test, feature = "internals"))]
 pub use self::load::build_resolver;
@@ -31,6 +32,10 @@ pub struct LoadedTsconfig {
     pub directory: Utf8PathBuf,
     /// Transitive `extends` targets resolved by `oxc_resolver`.
     pub extended_paths: Vec<Utf8PathBuf>,
+    /// `extends` targets at any depth missing from [`Self::extended_paths`] because `oxc_resolver` could not load
+    /// them, such as a file that does not exist yet, sorted. Creating or fixing one changes the config, so each is a
+    /// plan input.
+    pub(crate) unloaded_extends: Vec<Utf8PathBuf>,
     /// Transitive project `references` tsconfig paths resolved by `oxc_resolver`.
     pub referenced_paths: Vec<Utf8PathBuf>,
     /// Effective `compilerOptions.stripInternal` setting.

@@ -7,6 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::extends::{ExtendedToml, load_extends_chain};
 use crate::error::{FirkinError, Result};
 use crate::file_io::FileIoError;
 use crate::types::{CyclePolicy, DepthMode, EntriesMode, SpecifierExtension, TypeFormat};
@@ -14,6 +15,7 @@ use crate::types::{CyclePolicy, DepthMode, EntriesMode, SpecifierExtension, Type
 const JARO_WINKLER_THRESHOLD: f64 = 0.72;
 
 pub(super) const TOP_LEVEL_KEYS: &[&str] = &[
+    "extends",
     "tsconfig",
     "type_format",
     "strip_internal",
@@ -92,9 +94,35 @@ pub struct WorkspaceToml {
     pub entries: Option<EntriesMode>,
 }
 
+/// `extends` in `firkin.toml`: one path or a list of paths.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ExtendsToml {
+    /// One file to inherit settings from.
+    One(String),
+    /// Files to inherit settings from; a later file overrides an earlier one.
+    Many(Vec<String>),
+}
+
+impl ExtendsToml {
+    /// The paths as written, in declaration order.
+    #[must_use]
+    pub fn paths(&self) -> &[String] {
+        match self {
+            Self::One(path) => std::slice::from_ref(path),
+            Self::Many(paths) => paths,
+        }
+    }
+}
+
 /// Parsed `firkin.toml` configuration file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct FirkinToml {
+    /// `firkin.toml` files whose shared settings this file inherits, each path relative to this file and starting with
+    /// `./` or `../`. A later file overrides an earlier one, this file overrides them all, and a list replaces an
+    /// inherited list. A file reached through `extends` may set only shared settings and `extends`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<ExtendsToml>,
     /// Shared project settings (`tsconfig`, `type_format`, `strip_internal`, `specifier_extension`,
     /// `cycles`, `header`, `exclude`, and `omit`).
     #[serde(flatten)]
@@ -118,6 +146,11 @@ pub struct FirkinToml {
     /// Shared defaults inherited by projects in a workspace (workspace root file only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defaults: Option<DefaultsToml>,
+    /// Every file reached through `extends`, base first. [`load_firkin_toml`] fills it; [`parse_firkin_toml`], which
+    /// reads no other file, leaves it empty.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub extended: Vec<ExtendedToml>,
 }
 
 impl FirkinToml {
@@ -199,7 +232,10 @@ pub fn parse_firkin_toml(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
     match toml::Value::Table(table.clone()).try_into::<FirkinToml>() {
         Ok(config) => Ok(config),
         Err(err) => {
-            if let Some(enum_err) = classify_enum_error(&table) {
+            if let Some(mut enum_err) = classify_enum_error(&table) {
+                if let FirkinError::InvalidConfigValue { path: file, .. } = &mut enum_err {
+                    *file = Some(path.to_owned());
+                }
                 return Err(enum_err);
             }
             Err(FirkinError::InvalidConfig { path: path.to_owned(), detail: err.to_string() })
@@ -207,19 +243,38 @@ pub fn parse_firkin_toml(path: &Utf8Path, content: &str) -> Result<FirkinToml> {
     }
 }
 
-/// Loads and validates a `firkin.toml` file from disk, returning `Ok(None)` when absent.
+/// Loads and validates a `firkin.toml` file and its `extends` chain from disk, returning `Ok(None)` when absent.
 pub fn load_firkin_toml(path: &Utf8Path) -> Result<Option<FirkinToml>> {
+    load_firkin_toml_reading(path, &mut Vec::new())
+}
+
+/// [`load_firkin_toml`], pushing to `read` every file reached through `extends` as it is tried, the failing one
+/// included.
+pub(crate) fn load_firkin_toml_reading(path: &Utf8Path, read: &mut Vec<Utf8PathBuf>) -> Result<Option<FirkinToml>> {
     match fs::read_to_string(path) {
-        Ok(content) => parse_firkin_toml(path, &content).map(Some),
+        Ok(content) => with_extends_chain(path, &content, read).map(Some),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(FileIoError::read(path, err).into()),
     }
 }
 
-/// Loads and validates an explicitly requested `firkin.toml` file, failing when it does not exist.
+/// Loads and validates an explicitly requested `firkin.toml` file and its `extends` chain, failing when it does not
+/// exist.
+#[cfg(any(test, feature = "internals"))]
 pub fn load_explicit_firkin_toml(path: &Utf8Path) -> Result<FirkinToml> {
+    load_explicit_firkin_toml_reading(path, &mut Vec::new())
+}
+
+/// [`load_explicit_firkin_toml`], pushing to `read` every file reached through `extends` as it is tried.
+pub(crate) fn load_explicit_firkin_toml_reading(path: &Utf8Path, read: &mut Vec<Utf8PathBuf>) -> Result<FirkinToml> {
     let content = fs::read_to_string(path).map_err(|err| FileIoError::read(path, err))?;
-    parse_firkin_toml(path, &content)
+    with_extends_chain(path, &content, read)
+}
+
+fn with_extends_chain(path: &Utf8Path, content: &str, read: &mut Vec<Utf8PathBuf>) -> Result<FirkinToml> {
+    let mut config = parse_firkin_toml(path, content)?;
+    config.extended = load_extends_chain(path, &config, read)?;
+    Ok(config)
 }
 
 /// Loads effective workspace defaults from `<workspace_root>/firkin.toml`, merging `[workspace].entries`

@@ -248,7 +248,8 @@ Details: [`docs/spec/09-testing.md`](docs/spec/09-testing.md).
 | `globset`-based TypeScript `include`/`exclude` matching verified against `tsc` | Shipped ([03](docs/spec/03-tsconfig.md#file-set)) |
 | Specifier extension auto-detection verified against TS 7.1.2 `tsc --noEmit` | Shipped ([03](docs/spec/03-tsconfig.md#specifier-extensions)) |
 | `package.json` `exports` reverse mapping (default when `exports` exists) | Shipped ([05](docs/spec/05-monorepo.md#entries-from-packagejson)) |
-| `follow = "workspace"` and `firkin.toml` `extends` | Deferred past v0.1 |
+| `firkin.toml` `extends` (settings-only bases, [ADR 0006](docs/adr/0006-firkin-toml-extends-shares-settings-like-defaults.md)) | Shipped ([06](docs/spec/06-config.md#files-and-precedence)) |
+| `follow = "workspace"` | Deferred past v0.1 |
 
 ## Out of scope
 

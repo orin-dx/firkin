@@ -83,6 +83,7 @@ fn display_implementations_cover_all_domain_types() {
         (ValueSource::CliFlag, "CLI flag"),
         (ValueSource::ProjectConfig(Utf8PathBuf::from("firkin.toml")), "firkin.toml"),
         (ValueSource::WorkspaceDefaults(Utf8PathBuf::from("../firkin.toml")), "workspace defaults (../firkin.toml)"),
+        (ValueSource::ExtendedConfig(Utf8PathBuf::from("/shared/base.toml")), "extended config (/shared/base.toml)"),
         (ValueSource::Tsconfig("stripInternal".to_owned()), "tsconfig (stripInternal)"),
         (ValueSource::PackageJson(Utf8PathBuf::from("package.json")), "package.json (package.json)"),
         (ValueSource::Default, "default"),

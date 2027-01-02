@@ -171,6 +171,7 @@ pub const fn exclude_reason(source: &ValueSource) -> ExcludeReason {
         ValueSource::CliFlag
         | ValueSource::ProgrammaticOverride
         | ValueSource::ProjectConfig(_)
+        | ValueSource::ExtendedConfig(_)
         | ValueSource::WorkspaceDefaults(_)
         | ValueSource::Tsconfig(_)
         | ValueSource::PackageJson(_) => ExcludeReason::UserExclude,

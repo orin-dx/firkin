@@ -13,7 +13,7 @@ Order of work, milestone status, and acceptance criteria. Milestones M0 through 
 | M4 | `crates/firkin-napi` bindings (`generate`, `verify`, `explain`, `clearCache`), `@orin-dx/firkin` Vite/Rolldown plugins, native bin launcher | Done |
 | M5 | Callisto release wiring, 4-target native archives + platform npm packages (`packages/firkin/npm/*`), proto plugin, release verification | Done |
 | M6 | Monorepo discovery (`.moon/workspace.yml`, `pnpm-workspace.yaml`, `package.json#workspaces`), shared `Session`, `--workspace`, collision check, `entries = "package-json"` | Done (`follow = "workspace"` deferred past v0.1) |
-| M7 | `firkin watch`, `firkin init`, mutation testing pass, real bundler E2E, tarball install verification | Done (`firkin.toml` `extends` deferred past v0.1) |
+| M7 | `firkin watch`, `firkin init`, mutation testing pass, real bundler E2E, tarball install verification | Done (`firkin.toml` `extends` deferred past v0.1, shipped in 0.3: [06](06-config.md#files-and-precedence)) |
 | M8 | Module split; crash, write containment and config fixes; I/O and resolver speed | Done |
 | M9 | Module facts with binding identity ([ADR 0005](../adr/0005-module-facts-with-binding-identity.md), Proposed) | Done |
 | M10 | Async NAPI and input-driven plugins; typed diagnostic codes and a narrow public API; supply chain | Done (`NPM_TOKEN` stays until the owner adds the npm trusted publisher) |

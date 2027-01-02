@@ -648,3 +648,29 @@ fn type_reexport_kind_follows_the_chain_to_the_declaration() {
          export type { ChainPoint, ChainShape } from \"./via-typed\";\n"
     );
 }
+
+/// A project inherits settings through a two-file `extends` chain: each key comes from the nearest file that sets it,
+/// and a list replaces the inherited one. The extended files are plan inputs, so an edit to one replans the project.
+#[test]
+fn firkin_toml_extends_chain_sets_the_barrel_and_an_edit_to_a_base_replans() {
+    let (_dir, root) = common::copy_fixture("firkin-toml-extends");
+    let app = root.join("app");
+    let golden = std::fs::read_to_string(app.join("expected/index.ts")).unwrap();
+
+    let session = Session::new();
+    let plan = session.plan_project(&app, None, None, &CliOverrides::default()).unwrap();
+    assert_eq!(plan.entries[0].content, golden);
+    assert_eq!(plan.settings.type_format.source.to_string(), format!("extended config ({root}/shared/root.toml)"));
+    assert_eq!(plan.settings.header.source.to_string(), format!("extended config ({root}/shared/base.toml)"));
+    let inputs = &plan.entries[0].inputs;
+    for base in ["shared/base.toml", "shared/root.toml"] {
+        assert!(inputs.contains(&root.join(base)), "{base} is not a plan input: {inputs:?}");
+    }
+
+    write(&root, "shared/base.toml", "extends = \"./root.toml\"\nheader = false\nexclude = []\n");
+    let replanned = session.plan_project(&app, None, None, &CliOverrides::default()).unwrap();
+    assert_eq!(
+        replanned.entries[0].content,
+        "export { type A, a } from \"./a\";\nexport { generated } from \"./b.gen\";\nexport { c } from \"./internal/c\";\n"
+    );
+}

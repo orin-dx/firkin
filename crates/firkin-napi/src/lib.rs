@@ -58,6 +58,7 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
     let cwd = if let Some(raw) = options.cwd.as_deref() {
         if raw.trim().is_empty() {
             return Err(FirkinError::InvalidConfigValue {
+                path: None,
                 key: "cwd".to_owned(),
                 value: raw.to_owned(),
                 expected: "non-empty directory path",
@@ -74,6 +75,7 @@ fn parse_napi_options(options: &NapiOptions) -> Result<ParsedOptions, FirkinErro
         Some(raw) => {
             if raw.trim().is_empty() {
                 return Err(FirkinError::InvalidConfigValue {
+                    path: None,
                     key: "config".to_owned(),
                     value: raw.to_owned(),
                     expected: "non-empty config file path",
@@ -137,6 +139,7 @@ fn parse_entries_map(
     for (name, path) in sorted {
         if name.trim().is_empty() {
             return Err(FirkinError::InvalidConfigValue {
+                path: None,
                 key: key_prefix.to_owned(),
                 value: name.clone(),
                 expected: "non-empty entry name",
@@ -144,6 +147,7 @@ fn parse_entries_map(
         }
         if path.trim().is_empty() {
             return Err(FirkinError::InvalidConfigValue {
+                path: None,
                 key: format!("{key_prefix}.{name}"),
                 value: path.clone(),
                 expected: "non-empty barrel output path",
@@ -166,6 +170,7 @@ fn parse_entry_overrides(
     for (name, override_cfg) in sorted {
         if name.trim().is_empty() {
             return Err(FirkinError::InvalidConfigValue {
+                path: None,
                 key: "entry".to_owned(),
                 value: name.clone(),
                 expected: "non-empty entry name",

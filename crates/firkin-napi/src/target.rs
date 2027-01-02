@@ -15,6 +15,9 @@ pub(crate) struct PlannedTarget {
     pub(crate) plans: Vec<ProjectPlan>,
     /// Target-level diagnostics: discovery, skipped members, members that failed to plan, and each plan's own.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Config files the members that failed to plan read or tried to read, canonical and sorted, so a fix to a
+    /// broken or missing base outside the member is seen.
+    pub(crate) failed_inputs: Vec<Utf8PathBuf>,
     /// Canonical roots of workspace members that produced no plan, sorted. They have no inputs, so a caller deciding
     /// relevance from inputs alone would never retry them.
     pub(crate) unplanned_roots: Vec<Utf8PathBuf>,
@@ -42,13 +45,14 @@ impl PlannedTarget {
         to_strings(&self.workspace_markers)
     }
 
-    /// Absolute paths any entry plan read, sorted and unique.
+    /// Absolute paths any entry plan read, and the config files members that failed to plan read, sorted and unique.
     pub(crate) fn inputs(&self) -> Vec<String> {
         let mut inputs: Vec<String> = self
             .plans
             .iter()
             .flat_map(|plan| &plan.entries)
             .flat_map(|entry| &entry.inputs)
+            .chain(&self.failed_inputs)
             .map(|path| path.as_str().to_owned())
             .collect();
         inputs.sort();
@@ -86,6 +90,7 @@ pub(crate) fn plan_target(
                 base_dir: plan.project_root.clone(),
                 diagnostics: plan.diagnostics.clone(),
                 plans: vec![plan],
+                failed_inputs: Vec::new(),
                 unplanned_roots: Vec::new(),
                 member_parent_dirs: Vec::new(),
                 workspace_markers: Vec::new(),
@@ -94,12 +99,12 @@ pub(crate) fn plan_target(
         ExecutionTarget::Workspace { workspace_root, projects, .. } => {
             let mut diagnostics = target.discovery_diagnostics().to_vec();
             diagnostics.extend(target.skipped_projects_diagnostic());
-            let plans = if projects.is_empty() {
-                Vec::new()
+            let (plans, failed_inputs) = if projects.is_empty() {
+                (Vec::new(), Vec::new())
             } else {
                 let planned = session.plan_workspace_isolated(projects, ws_defaults, &parsed.overrides)?;
                 diagnostics.extend(planned.diagnostics);
-                planned.plans
+                (planned.plans, planned.failed_inputs)
             };
             for plan in &plans {
                 diagnostics.extend(plan.diagnostics.iter().cloned());
@@ -123,6 +128,7 @@ pub(crate) fn plan_target(
                 base_dir: workspace_root.clone(),
                 plans,
                 diagnostics,
+                failed_inputs,
                 unplanned_roots,
                 member_parent_dirs,
                 workspace_markers,

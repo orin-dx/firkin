@@ -159,7 +159,11 @@ impl Session {
         let loaded = Arc::new(load_tsconfig(&key)?);
         let deps = collect_tsconfig_deps(&key, &loaded.0, project_root);
         self.resolvers_created.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut guard) = self.tsconfigs.write() {
+        // A base that failed to load has no snapshot to go stale when it is created or fixed, so such a config is
+        // loaded again on every plan until its whole chain loads.
+        if loaded.0.unloaded_extends.is_empty()
+            && let Ok(mut guard) = self.tsconfigs.write()
+        {
             guard.insert(key, CachedTsconfigEntry { value: Arc::clone(&loaded), deps });
         }
         Ok(loaded)
