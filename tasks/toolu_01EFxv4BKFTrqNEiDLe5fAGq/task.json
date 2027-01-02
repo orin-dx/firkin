@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01EFxv4BKFTrqNEiDLe5fAGq",
+  "agent_id": "aea910bc7490f6b8e",
+  "task_description": "Vitest import rewrite spike",
+  "token_usage": {
+    "input_tokens": 264,
+    "cache_creation_tokens": 222738,
+    "cache_read_tokens": 18442144,
+    "output_tokens": 81987,
+    "api_call_count": 130
+  },
+  "started_at": "2027-01-01T20:40:01.188633-08:00",
+  "completed_at": "2027-01-01T21:06:59.069794-08:00"
+}

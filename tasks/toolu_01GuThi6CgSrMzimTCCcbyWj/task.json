@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GuThi6CgSrMzimTCCcbyWj",
+  "agent_id": "a967b3247166900e6",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify follow=workspace change",
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 258447,
+    "cache_read_tokens": 3861277,
+    "output_tokens": 25881,
+    "api_call_count": 36
+  },
+  "started_at": "2027-01-01T21:15:06.603564-08:00",
+  "completed_at": "2027-01-01T21:18:31.348086-08:00"
+}

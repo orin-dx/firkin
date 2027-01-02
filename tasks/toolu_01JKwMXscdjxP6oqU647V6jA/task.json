@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01JKwMXscdjxP6oqU647V6jA",
+  "agent_id": "a9c9657cbc7460e9a",
+  "task_description": "Safe sideEffects hint",
+  "token_usage": {
+    "input_tokens": 238,
+    "cache_creation_tokens": 261982,
+    "cache_read_tokens": 20379153,
+    "output_tokens": 73597,
+    "api_call_count": 117
+  },
+  "started_at": "2027-01-01T20:40:01.401689-08:00",
+  "completed_at": "2027-01-01T21:32:07.57251-08:00"
+}
