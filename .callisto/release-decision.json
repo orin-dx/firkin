@@ -3,17 +3,16 @@
   "entries": [
     {
       "package": "cargo/firkin-napi",
-      "targetVersion": "0.1.0",
+      "targetVersion": "0.2.0",
       "reasons": [
         {
-          "kind": "fixedGroup",
-          "groupId": "firkin"
+          "kind": "changeset"
         }
       ]
     },
     {
       "package": "cargo/orin-firkin",
-      "targetVersion": "0.1.0",
+      "targetVersion": "0.2.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -22,29 +21,25 @@
     },
     {
       "package": "npm/@orin-dx/firkin",
-      "targetVersion": "0.1.0",
+      "targetVersion": "0.2.0",
       "reasons": [
         {
-          "kind": "fixedGroup",
-          "groupId": "firkin"
+          "kind": "changeset"
         }
       ]
     }
   ],
   "consumedChangesets": [
-    ".changeset/0-initial-release.md",
-    ".changeset/config-honesty.md",
-    ".changeset/crates-io-orin-firkin.md",
-    ".changeset/default-exports-not-lifted.md",
-    ".changeset/empty-tsconfig-match-warns.md",
-    ".changeset/entries-from-package-exports.md",
-    ".changeset/exclude-internal-and-underscore-paths.md",
-    ".changeset/faster-resolution-and-reads.md",
-    ".changeset/omit-config-key.md",
-    ".changeset/same-binding-not-duplicate.md",
-    ".changeset/star-walk-and-extends-depth.md",
-    ".changeset/strip-internal-by-default.md",
-    ".changeset/write-containment.md"
+    ".changeset/binding-identity.md",
+    ".changeset/facts-cache-and-own-barrel-count.md",
+    ".changeset/napi-async-and-input-relevance.md",
+    ".changeset/plan-inputs-and-peer-barrels.md",
+    ".changeset/plugins-ignore-own-writes-during-run.md",
+    ".changeset/safe-side-effects-hint.md",
+    ".changeset/star-cycle-omit-count.md",
+    ".changeset/toon-reports-lead-with-error-block.md",
+    ".changeset/typed-codes-narrow-api.md",
+    ".changeset/watch-rescan-new-directories.md"
   ],
-  "digest": "12870b26be474ebb67f431ab12e3d539d212e191cc601c27c4aa60f9dd1e851e"
+  "digest": "99b5bae79d48a4bd3970069efc201e38f181bb87934d6b190aa6d1989d7aaadb"
 }

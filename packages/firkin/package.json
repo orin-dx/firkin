@@ -1,6 +1,6 @@
 {
   "name": "@orin-dx/firkin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "tsconfig-aware, monorepo-aware TypeScript barrel file generator",
   "license": "MIT",
   "publishConfig": {
@@ -39,10 +39,10 @@
     }
   },
   "optionalDependencies": {
-    "@orin-dx/firkin-darwin-arm64": "0.1.0",
-    "@orin-dx/firkin-darwin-x64": "0.1.0",
-    "@orin-dx/firkin-linux-arm64-gnu": "0.1.0",
-    "@orin-dx/firkin-linux-x64-gnu": "0.1.0"
+    "@orin-dx/firkin-darwin-arm64": "0.2.0",
+    "@orin-dx/firkin-darwin-x64": "0.2.0",
+    "@orin-dx/firkin-linux-arm64-gnu": "0.2.0",
+    "@orin-dx/firkin-linux-x64-gnu": "0.2.0"
   },
   "napi": {
     "binaryName": "firkin_napi",
