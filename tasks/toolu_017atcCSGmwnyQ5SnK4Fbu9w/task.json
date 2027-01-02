@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_017atcCSGmwnyQ5SnK4Fbu9w",
+  "agent_id": "a390fb73aea95a7b9",
+  "task_description": "Resolve PR 42 conflicts again",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 83718,
+    "cache_read_tokens": 2198184,
+    "output_tokens": 9755,
+    "api_call_count": 32
+  },
+  "started_at": "2027-01-01T12:12:58.054453-08:00",
+  "completed_at": "2027-01-01T12:31:21.586843-08:00"
+}

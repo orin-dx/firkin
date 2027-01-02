@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01LmyrDJ1hhCSwj9dMfpXJpb",
+  "agent_id": "ac9595363597d1f2a",
+  "task_description": "0.2.0 hardening follow-ups",
+  "token_usage": {
+    "input_tokens": 254,
+    "cache_creation_tokens": 203421,
+    "cache_read_tokens": 16587152,
+    "output_tokens": 63243,
+    "api_call_count": 126
+  },
+  "started_at": "2026-12-31T22:56:12.287001-08:00",
+  "completed_at": "2026-12-31T23:27:20.272062-08:00"
+}

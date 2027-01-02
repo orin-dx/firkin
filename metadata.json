@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MBA3NHQJM346930ZA4055GJK",
+  "strategy": "manual-commit",
+  "branch": "refactor/narrow-workspace-reexports",
+  "checkpoints_count": 12,
+  "files_touched": [
+    ".changeset/typed-codes-narrow-api.md",
+    "crates/firkin/src/lib.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 104,
+    "cache_creation_tokens": 636134,
+    "cache_read_tokens": 14714388,
+    "output_tokens": 22463,
+    "api_call_count": 52,
+    "subagent_tokens": {
+      "input_tokens": 158,
+      "cache_creation_tokens": 163333,
+      "cache_read_tokens": 7942071,
+      "output_tokens": 23342,
+      "api_call_count": 79
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1867,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 1864,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "571161b7e138880c72b73841642948f0c2dbb879"
+  ]
+}
