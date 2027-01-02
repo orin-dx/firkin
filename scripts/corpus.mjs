@@ -7,7 +7,8 @@
 //   2. `firkin generate --force` twice from a clean tree, the second on one thread. The barrels must match byte for
 //      byte.
 //   3. `firkin verify` must pass on the generated tree.
-//   4. `tsc --noEmit` again. Diagnostics not in the baseline are reported as new.
+//   4. `tsc --noEmit` again. Diagnostics not in the baseline are reported as new, unless an entry's `expected` list
+//      explains them: those are printed with their reason, and an expectation that no longer matches is a problem.
 //
 // Configuration: zero-config (`src/index.ts`, settings from the library's tsconfig) unless an entry sets `firkinToml`,
 // which is written into the package before generating. `--force` because most real index files carry a few
@@ -38,8 +39,27 @@ const CORPUS = [
     commit: "4cab1900d08e0997abc4f17aec3cbfe18958d766",
     dir: ".",
     tsc: { moduleResolution: "bundler" },
+    expected: [
+      {
+        pattern: /^src\/tests\/async\.test\.ts\(\d+,\d+\): error TS2339: Property 'try' does not exist on type 'typeof import\(".*\/src\/index"\)'\.$/,
+        reason:
+          "upstream's src/index.ts hand-writes `tryit as try`. No member file exports `try`; firkin exports `tryit` by name and never authors an alias, so `--force` drops it.",
+      },
+    ],
   },
-  { name: "remeda", repo: "remeda/remeda", commit: "800d4e823054b7ee999bc8b7c061f65b6be5805a", dir: "packages/remeda" },
+  {
+    name: "remeda",
+    repo: "remeda/remeda",
+    commit: "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+    dir: "packages/remeda",
+    expected: [
+      {
+        pattern: /^src\/times\.test-d\.ts\(6,18\): error TS5114: Instantiations of type 'TimesArray' appear infinitely circular\.$/,
+        reason:
+          "tsc's instantiation-depth check depends on check order, and the baseline already reports TS5114 for `TimesArray` and `SubSampled` in nine places. The barrel's `times` line is not the cause: restoring upstream's `export * from \"./times\"` still reports it.",
+      },
+    ],
+  },
   { name: "kysely", repo: "kysely-org/kysely", commit: "1706527d02b12f5e4e70ec3c6736422801f9019b", dir: "." },
   { name: "jose", repo: "panva/jose", commit: "58bb92ae61193d83eb6cb7dc4a538b435d9eb822", dir: "." },
   {
@@ -49,6 +69,19 @@ const CORPUS = [
     dir: "packages/es-toolkit",
     // One entry per package.json subpath; `util/hash` maps to a file with its own exports, which firkin publishes as written.
     firkinToml: 'entries = "package-json"\n',
+    expected: [
+      {
+        pattern:
+          /^src\/compat\/(function\/partial|function\/partialRight|toolkit)\.spec\.ts\(\d+,\d+\): error TS1192: Module '".*\/src\/compat\/index"' has no default export\.$/,
+        reason:
+          "upstream's src/compat/index.ts hand-writes `export { toolkit as default } from './toolkit.ts'`. No member file has a default export; firkin exports `toolkit` by name and never authors a `default` alias, so `--force` drops the line.",
+      },
+      {
+        pattern: /^tests\/__proto__\.spec\.ts\(\d+,\d+\): error TS2305: Module '"es-toolkit"' has no exported member 'toMerged'\.$/,
+        reason:
+          "upstream's root src/index.ts re-exports the `./object` and other subpath barrels. Each subpath is its own entry, so its directory stays out of the root barrel, counted under `peer entry boundary`. `merge` still resolves, to the compat version via src/browser.ts.",
+      },
+    ],
   },
   {
     name: "valibot",
@@ -145,13 +178,22 @@ function corpusRun(lib, bin) {
 
   const remaining = new Map();
   for (const line of baseline.errors) remaining.set(line, (remaining.get(line) ?? 0) + 1);
-  const added = after.errors.filter((line) => {
+  const fresh = after.errors.filter((line) => {
     const left = remaining.get(line) ?? 0;
     if (left > 0) remaining.set(line, left - 1);
     return left === 0;
   });
+  const expected = (lib.expected ?? []).map((rule) => ({ ...rule, lines: [] }));
+  const added = fresh.filter((line) => {
+    const rule = expected.find((candidate) => candidate.pattern.test(line));
+    rule?.lines.push(line);
+    return !rule;
+  });
 
   const problems = [];
+  for (const rule of expected.filter((candidate) => candidate.lines.length === 0)) {
+    problems.push(`expected tsc error no longer occurs; remove its corpus entry: ${rule.pattern}`);
+  }
   for (const gen of [first, second]) {
     if (gen.status !== 0) problems.push(`firkin generate exited ${gen.status}: ${gen.report.error?.message}`);
   }
@@ -174,6 +216,7 @@ function corpusRun(lib, bin) {
     diagnostics,
     baseline: baseline.errors.length,
     added,
+    explained: expected.filter((rule) => rule.lines.length > 0),
     problems,
     pkg,
   };
@@ -198,17 +241,22 @@ function main() {
 
   const row = (cells) => console.log(`| ${cells.join(" | ")} |`);
   const header = ["Library", "Files", "Exports", "firkin ms", "tsc ms", "firkin diagnostics", "tsc baseline"];
-  row([...header, "tsc new", "Problems"]);
-  row(["---", "---:", "---:", "---:", "---:", "---", "---:", "---:", "---:"]);
+  row([...header, "tsc new", "tsc expected", "Problems"]);
+  row(["---", "---:", "---:", "---:", "---:", "---", "---:", "---:", "---:", "---:"]);
   for (const r of results) {
     const diagnostics = Object.entries(r.diagnostics).map(([code, n]) => `${code} ${n}`).join(", ") || "none";
     const ms = [r.firkinMs, r.tscMs].map((value) => value.toFixed(0));
-    row([r.name, r.files, r.exports, ...ms, diagnostics, r.baseline, r.added.length, r.problems.length]);
+    const explained = r.explained.reduce((sum, rule) => sum + rule.lines.length, 0);
+    row([r.name, r.files, r.exports, ...ms, diagnostics, r.baseline, r.added.length, explained, r.problems.length]);
   }
-  for (const r of results.filter((r) => r.added.length > 0 || r.problems.length > 0)) {
+  for (const r of results.filter((r) => r.added.length > 0 || r.explained.length > 0 || r.problems.length > 0)) {
     console.log(`\n## ${r.name} (${r.pkg})`);
     for (const problem of r.problems) console.log(`- ${problem}`);
     for (const line of r.added) console.log(`- ${line}`);
+    for (const rule of r.explained) {
+      console.log(`- Expected: ${rule.reason}`);
+      for (const line of rule.lines) console.log(`  - ${line}`);
+    }
   }
 }
 
