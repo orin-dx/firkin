@@ -1,6 +1,6 @@
 //! Project and workspace planning: settings, entries and scanned file decisions per project.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use rayon::prelude::*;
@@ -9,14 +9,16 @@ use super::Session;
 use super::entry::ProjectScope;
 use super::threads::on_planning_threads;
 use crate::config::{
-    DefaultsToml, FirkinToml, ProjectOverrides, ScopedOverrides, SkipScope, check_workspace_skip, configured_tsconfig,
-    join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml, read_package_json,
-    resolve_project_settings_scoped, uses_package_json_entries,
+    DefaultsToml, FirkinToml, PackageJsonInfo, ProjectOverrides, ScopedOverrides, SideEffects, SkipScope,
+    check_workspace_skip, configured_tsconfig, join_configured_tsconfig, load_explicit_firkin_toml, load_firkin_toml,
+    read_package_json, resolve_project_settings_scoped, uses_package_json_entries,
 };
 use crate::error::Result;
 use crate::file_io::{canonicalize_best_effort, canonicalize_utf8};
 use crate::tsconfig::{LoadedTsconfig, find_nearest_tsconfig};
-use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ProjectPlan, ResolvedEntry, ValueSource};
+use crate::types::{
+    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, LoadEffect, ProjectPlan, ResolvedEntry, ValueSource,
+};
 use crate::workspace::check_output_collisions;
 
 /// Outcome of isolated parallel workspace planning.
@@ -59,11 +61,61 @@ fn unmatched_omit_diagnostics(settings: &crate::types::ProjectSettings, matched:
         .collect()
 }
 
+/// Checks the `sideEffects` field against the modules under the project root that its barrels reach. Without the
+/// field, suggests `false` only when no reached module may have an effect at load; with `false`, warns about the
+/// modules that certainly have one, since a possible effect such as `const x = f()` is usually safe to drop with its
+/// unused exports. `true` and a glob array are the package's own decision and get neither.
+fn side_effects_diagnostic(
+    pkg: &PackageJsonInfo,
+    project_root: &Utf8Path,
+    entries: &[EntryPlan],
+) -> Option<Diagnostic> {
+    // A module outside the project root belongs to another package, whose own `sideEffects` field governs it.
+    let mut modules: BTreeMap<&Utf8Path, LoadEffect> = BTreeMap::new();
+    for entry in entries {
+        for (path, &effect) in &entry.side_effect_modules {
+            if let Ok(relative) = path.strip_prefix(project_root) {
+                modules.entry(relative).and_modify(|known| *known = (*known).max(effect)).or_insert(effect);
+            }
+        }
+    }
+    match pkg.side_effects {
+        SideEffects::Unset if modules.is_empty() => Some(Diagnostic::new(
+            DiagnosticLevel::Info,
+            DiagnosticCode::DerivedLazyBarrel,
+            "no module the barrels reach has top-level side effects; set `\"sideEffects\": false` in package.json to unlock Rolldown and Rspack lazy barrel skipping",
+            Some(pkg.path.clone()),
+        )),
+        SideEffects::False => {
+            let certain: Vec<&str> = modules
+                .iter()
+                .filter(|(_, effect)| **effect == LoadEffect::Certain)
+                .map(|(path, _)| path.as_str())
+                .collect();
+            let first = certain.first()?;
+            Some(
+                Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    DiagnosticCode::PackageSideEffectsConflict,
+                    format!(
+                        "package.json sets `\"sideEffects\": false`, but {} module(s) the barrels reach run code at load time, starting with `{first}`; bundlers may drop that code, so list those files in a `sideEffects` array instead",
+                        certain.len()
+                    ),
+                    Some(pkg.path.clone()),
+                )
+                .with_field("count", certain.len().to_string())
+                .with_field("files", certain.join(",")),
+            )
+        }
+        SideEffects::Unset | SideEffects::True | SideEffects::Patterns => None,
+    }
+}
+
 fn collect_project_diagnostics(
     loaded_tsconfig: Option<&LoadedTsconfig>,
     project_toml: Option<(&Utf8Path, &FirkinToml)>,
     workspace_defaults: Option<(&Utf8Path, &DefaultsToml)>,
-    pkg_json: Option<&crate::config::PackageJsonInfo>,
+    pkg_json: Option<&PackageJsonInfo>,
     settings: &crate::types::ProjectSettings,
     overrides: &ProjectOverrides,
 ) -> Vec<Diagnostic> {
@@ -92,58 +144,50 @@ fn collect_project_diagnostics(
         pkg_json,
     ) && overrides.entries.is_empty();
 
-    if let Some(pkg) = pkg_json {
-        if opted_into_pkg_entries {
-            for key in &pkg.unmapped_exports {
-                diagnostics.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Warn,
-                        DiagnosticCode::EntriesUnmapped,
-                        format!("package.json export `{key}` could not be mapped unambiguously to a source file"),
-                        Some(pkg.path.clone()),
-                    )
-                    .with_field("export", key.clone()),
-                );
-            }
-            for key in &pkg.wildcard_exports {
+    if let Some(pkg) = pkg_json
+        && opted_into_pkg_entries
+    {
+        for key in &pkg.unmapped_exports {
+            diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticLevel::Warn,
+                    DiagnosticCode::EntriesUnmapped,
+                    format!("package.json export `{key}` could not be mapped unambiguously to a source file"),
+                    Some(pkg.path.clone()),
+                )
+                .with_field("export", key.clone()),
+            );
+        }
+        for key in &pkg.wildcard_exports {
+            diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticLevel::Info,
+                    DiagnosticCode::EntriesUnmapped,
+                    format!("package.json export `{key}` is a wildcard subpath that exposes files directly; no barrel is generated for it"),
+                    Some(pkg.path.clone()),
+                )
+                .with_field("export", key.clone()),
+            );
+        }
+        if matches!(settings.entries.source, ValueSource::PackageJson(_)) {
+            for name in &pkg.module_entries {
+                let Some(source) = pkg.exports_entries.get(name) else {
+                    continue;
+                };
+                let source = source.strip_prefix(&settings.project_root).unwrap_or(source);
                 diagnostics.push(
                     Diagnostic::new(
                         DiagnosticLevel::Info,
-                        DiagnosticCode::EntriesUnmapped,
-                        format!("package.json export `{key}` is a wildcard subpath that exposes files directly; no barrel is generated for it"),
+                        DiagnosticCode::EntriesModuleTarget,
+                        format!(
+                            "package.json export `{name}` maps to `{source}`, which declares its own exports; it is published as written, not generated as a barrel"
+                        ),
                         Some(pkg.path.clone()),
                     )
-                    .with_field("export", key.clone()),
+                    .with_field("entry", name.clone())
+                    .with_field("source", source.as_str()),
                 );
             }
-            if matches!(settings.entries.source, ValueSource::PackageJson(_)) {
-                for name in &pkg.module_entries {
-                    let Some(source) = pkg.exports_entries.get(name) else {
-                        continue;
-                    };
-                    let source = source.strip_prefix(&settings.project_root).unwrap_or(source);
-                    diagnostics.push(
-                        Diagnostic::new(
-                            DiagnosticLevel::Info,
-                            DiagnosticCode::EntriesModuleTarget,
-                            format!(
-                                "package.json export `{name}` maps to `{source}`, which declares its own exports; it is published as written, not generated as a barrel"
-                            ),
-                            Some(pkg.path.clone()),
-                        )
-                        .with_field("entry", name.clone())
-                        .with_field("source", source.as_str()),
-                    );
-                }
-            }
-        }
-        if !pkg.side_effects_false {
-            diagnostics.push(Diagnostic::new(
-                DiagnosticLevel::Info,
-                DiagnosticCode::DerivedLazyBarrel,
-                "package.json does not set `\"sideEffects\": false`; add it to unlock Rolldown and Rspack lazy barrel skipping",
-                Some(pkg.path.clone()),
-            ));
         }
     }
     diagnostics.push(
@@ -287,6 +331,9 @@ impl Session {
         project_diagnostics.extend(unsettled);
 
         project_diagnostics.extend(unmatched_omit_diagnostics(&settings, &matched_omit));
+        if let Some(pkg) = &pkg_json {
+            project_diagnostics.extend(side_effects_diagnostic(pkg, &project_root, &entry_plans));
+        }
         Diagnostic::sort_deterministic(&mut project_diagnostics);
         project_diagnostics.dedup();
 

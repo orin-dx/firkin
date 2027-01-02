@@ -177,7 +177,7 @@ Runs in parallel after M9.3.
 | M10.2 API hygiene | `types/`, `report/`, `lib.rs`, every diagnostic call site | `DiagnosticCode` enum with the dotted wire form; `lib.rs` exports only the consumer API, the rest `pub(crate)` | Wire output unchanged (snapshot); a test that every code in [04](04-cycles-and-diagnostics.md#implemented-diagnostic-catalog) round-trips; minor-bump changeset naming the narrowed API |
 | M10.3 Supply chain | `.github/workflows/` | Build attestations for the `.node` addons as well as the CLI archives; npm trusted publishing instead of `NPM_TOKEN`; a dependency audit job for the JS lockfile | Release dry run passes; `NPM_TOKEN` removed from the workflow after the owner adds the trusted publisher |
 
-Not planned, revisit on evidence: a test-time import rewrite for Vitest (unblocked by M9.2), a `sideEffects: false` hint, bulk directory stats (`getattrlistbulk`, `statx`) if the M8.3 profile shows `stat` on top, bounding concurrent `open` calls (kernel `open` is 59% of CPU after M8.3, which looks like name-cache contention at 18 threads), and an opt-in persisted index (own ADR; `PRINCIPLES.md` rules it out today).
+Not planned, revisit on evidence: a test-time import rewrite for Vitest (unblocked by M9.2), bulk directory stats (`getattrlistbulk`, `statx`) if the M8.3 profile shows `stat` on top, bounding concurrent `open` calls (kernel `open` is 59% of CPU after M8.3, which looks like name-cache contention at 18 threads), and an opt-in persisted index (own ADR; `PRINCIPLES.md` rules it out today).
 
 ## Brief template for a sister agent
 

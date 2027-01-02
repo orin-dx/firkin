@@ -82,6 +82,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
         export_count: 1,
         export_names: vec!["A".to_owned()],
         inputs: Vec::new(),
+        side_effect_modules: BTreeMap::new(),
         matched_files: vec![Utf8PathBuf::from("src/a.ts")],
         excluded_counts,
         file_decisions: vec![

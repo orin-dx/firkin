@@ -32,8 +32,35 @@ pub struct PackageJsonInfo {
     pub unmapped_exports: Vec<String>,
     /// Wildcard subpath export keys (`./utils/*`), which expose files directly and have no barrel.
     pub wildcard_exports: Vec<String>,
-    /// Whether `sideEffects` is explicitly set to `false`.
-    pub side_effects_false: bool,
+    /// What the `sideEffects` field declares.
+    pub side_effects: SideEffects,
+}
+
+/// The `sideEffects` declaration of a `package.json`, which bundlers read to decide what code they may drop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SideEffects {
+    /// No `sideEffects` field, or a value that is neither a boolean nor an array.
+    #[default]
+    Unset,
+    /// `"sideEffects": true`: every module may have side effects.
+    True,
+    /// `"sideEffects": false`: no module has side effects, so bundlers may drop any module whose exports go unused.
+    False,
+    /// `"sideEffects": [globs]`: the package lists the files with side effects itself.
+    Patterns,
+}
+
+impl SideEffects {
+    fn from_json(value: Option<&JsonValue>) -> Self {
+        match value {
+            Some(JsonValue::Bool(true)) => Self::True,
+            Some(JsonValue::Bool(false)) => Self::False,
+            Some(JsonValue::Array(_)) => Self::Patterns,
+            Some(JsonValue::Null | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Object(_)) | None => {
+                Self::Unset
+            }
+        }
+    }
 }
 
 /// Extracts workspace member glob patterns from a parsed `package.json` JSON value.
@@ -119,7 +146,7 @@ pub fn read_package_json(
         .filter(|t| *t == "module" || *t == "commonjs")
         .map(ToOwned::to_owned);
     let has_workspaces = package_json_workspaces_globs(&value).is_some();
-    let side_effects_false = obj.get("sideEffects").and_then(JsonValue::as_bool) == Some(false);
+    let side_effects = SideEffects::from_json(obj.get("sideEffects"));
 
     let rel_out_dir = out_dir.and_then(|dir| relative_dir(project_root, dir));
     let rel_root_dir = root_dir.and_then(|dir| relative_dir(project_root, dir));
@@ -185,6 +212,6 @@ pub fn read_package_json(
         module_entries,
         unmapped_exports,
         wildcard_exports,
-        side_effects_false,
+        side_effects,
     }))
 }

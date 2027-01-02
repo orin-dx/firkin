@@ -13,7 +13,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::binding::{Binding, BindingMap};
 use super::facts::{analyze_program_semantics, declared_export};
 use super::resolve::source_type_for_path;
-use crate::types::{ExportItem, ExportKind};
+use super::side_effects::top_level_effect;
+use crate::types::{ExportItem, ExportKind, LoadEffect};
 
 /// Recorded module specifier import or re-export used for barrel self-import detection.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -33,6 +34,8 @@ pub(super) struct SingleFileParse {
     pub(super) imports: Vec<RecordedImport>,
     pub(super) parse_errors: Vec<String>,
     pub(super) has_export_assignment: bool,
+    /// The strongest effect a top-level statement may have at load; possible for a file that did not parse.
+    pub(super) load_effect: Option<LoadEffect>,
 }
 
 /// One export as written in a single file, before its re-export target is resolved.
@@ -164,6 +167,7 @@ pub(super) fn parse_single_file(allocator: &mut Allocator, path: &Utf8Path, sour
                 imports: extract_recorded_imports(module_record),
                 parse_errors: Vec::new(),
                 has_export_assignment: semantics.has_export_assignment,
+                load_effect: top_level_effect(&ret.program.body),
             }
         } else {
             let mut parse_errors: Vec<String> = ret.diagnostics.iter().map(ToString::to_string).collect();
@@ -176,6 +180,7 @@ pub(super) fn parse_single_file(allocator: &mut Allocator, path: &Utf8Path, sour
                 imports: Vec::new(),
                 parse_errors,
                 has_export_assignment: false,
+                load_effect: Some(LoadEffect::Possible),
             }
         }
     };
