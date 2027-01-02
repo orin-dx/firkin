@@ -1,5 +1,6 @@
 //! State one analysis pass shares across its worker threads: each file's facts and finished star-walk results.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -11,6 +12,7 @@ use super::cache::Lookup;
 use super::node::StarNode;
 use super::parse::{SingleFileParse, parse_single_file};
 use crate::file_io::{ContentHash, FileSnapshot, FileStamp, read_snapshot};
+use crate::types::LoadEffect;
 
 /// One file's policy-free facts with the stamp and content hash of the bytes they were parsed from.
 #[derive(Debug)]
@@ -86,6 +88,22 @@ impl RunMemo {
         inputs.sort();
         inputs.dedup();
         inputs
+    }
+
+    /// The paths this pass read whose module may have an effect at load, with how sure that is. A path whose read
+    /// failed has a possible effect, since nothing shows it is free of one.
+    pub(super) fn side_effect_modules(&self) -> BTreeMap<Utf8PathBuf, LoadEffect> {
+        let guard = self.facts.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .iter()
+            .filter_map(|(path, cell)| {
+                let effect = match cell.get() {
+                    Some(Ok(facts)) => facts.parse.load_effect,
+                    Some(Err(_)) | None => Some(LoadEffect::Possible),
+                };
+                effect.map(|effect| (path.clone(), effect))
+            })
+            .collect()
     }
 
     /// Whether this is the first time this pass reports `path`'s shared result.

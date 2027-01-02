@@ -585,22 +585,126 @@ fn ignored_defaults_warning_skips_the_workspace_root_config() {
     assert_eq!(ignored_defaults_files(&member), vec![Some(member.join("firkin.toml"))]);
 }
 
-#[test]
-fn lazy_barrel_hint_appears_only_without_side_effects_false() {
-    let (_dir, root) = canonical_temp_root();
-    let session = Session::new();
-    let hint_count = |pkg_json: &str| {
-        let project = root.join(format!("p{}", pkg_json.len()));
-        std::fs::create_dir_all(project.join("src")).unwrap();
-        std::fs::write(project.join("package.json"), pkg_json).unwrap();
-        std::fs::write(project.join("tsconfig.json"), "{}\n").unwrap();
-        std::fs::write(project.join("src/a.ts"), "export const A = 1;\n").unwrap();
-        let plan = session.plan_project(&project, None, None, &ProjectOverrides::default()).unwrap();
-        plan.diagnostics.iter().filter(|d| d.code == "derived.lazy-barrel").count()
-    };
+/// Plans a project with `pkg_json` and `files` (relative path, content) and returns its `sideEffects` diagnostics.
+fn side_effects_diagnostics(pkg_json: &str, files: &[(&str, &str)]) -> (TempDir, Utf8PathBuf, Vec<Diagnostic>) {
+    let (dir, temp) = canonical_temp_root();
+    // The project sits one level down, so a fixture can place a module outside it.
+    let root = temp.join("pkg");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("package.json"), pkg_json).unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    for (path, content) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let plan = Session::new().plan_project(&root, None, None, &ProjectOverrides::default()).unwrap();
+    let diagnostics = plan
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code == DiagnosticCode::DerivedLazyBarrel || d.code == DiagnosticCode::PackageSideEffectsConflict)
+        .collect();
+    (dir, root, diagnostics)
+}
 
-    assert_eq!(hint_count(r#"{ "name": "a" }"#), 1);
-    assert_eq!(hint_count(r#"{ "name": "a", "sideEffects": false }"#), 0);
+const PURE_MEMBER: (&str, &str) = ("src/a.ts", "export const A = 1;\nexport function f() {}\n");
+
+#[test]
+fn lazy_barrel_hint_appears_when_no_reached_module_has_side_effects() {
+    let (_dir, root, diagnostics) = side_effects_diagnostics(r#"{ "name": "a" }"#, &[PURE_MEMBER]);
+    assert_eq!(
+        diagnostics,
+        vec![Diagnostic::new(
+            DiagnosticLevel::Info,
+            DiagnosticCode::DerivedLazyBarrel,
+            "no module the barrels reach has top-level side effects; set `\"sideEffects\": false` in package.json to unlock Rolldown and Rspack lazy barrel skipping",
+            Some(root.join("package.json")),
+        )]
+    );
+}
+
+#[test]
+fn lazy_barrel_hint_is_withheld_when_a_reached_module_has_side_effects() {
+    let polyfill = ("src/polyfill.ts", "import \"./shim\";\nexport const P = 1;\n");
+    let computed = ("src/computed.ts", "export const C = create();\n");
+    for member in [polyfill, computed] {
+        let (_dir, _, diagnostics) = side_effects_diagnostics(r#"{ "name": "a" }"#, &[PURE_MEMBER, member]);
+        assert_eq!(diagnostics, Vec::<Diagnostic>::new(), "{}", member.0);
+    }
+}
+
+#[test]
+fn side_effects_false_with_certain_effects_warns_with_every_such_file_counted() {
+    let files = [
+        PURE_MEMBER,
+        ("src/b.ts", "export * from \"../lib/register\";\n"),
+        ("lib/register.ts", "export const R = 1;\nglobalThis.registry = {};\n"),
+        ("src/c.ts", "export const C = 1;\nconsole.log(C);\n"),
+        ("src/d.ts", "export const D = create();\n"),
+    ];
+    let (_dir, root, diagnostics) = side_effects_diagnostics(r#"{ "name": "a", "sideEffects": false }"#, &files);
+    assert_eq!(
+        diagnostics,
+        vec![
+            Diagnostic::new(
+                DiagnosticLevel::Warn,
+                DiagnosticCode::PackageSideEffectsConflict,
+                "package.json sets `\"sideEffects\": false`, but 2 module(s) the barrels reach run code at load time, starting with `lib/register.ts`; bundlers may drop that code, so list those files in a `sideEffects` array instead",
+                Some(root.join("package.json")),
+            )
+            .with_field("count", "2")
+            .with_field("files", "lib/register.ts,src/c.ts")
+        ]
+    );
+}
+
+#[test]
+fn modules_outside_the_project_root_do_not_block_the_hint() {
+    let files = [
+        PURE_MEMBER,
+        ("src/b.ts", "export * from \"../../shared/register\";\n"),
+        ("../shared/register.ts", "export const R = 1;\nregister();\n"),
+    ];
+    let (_dir, root, diagnostics) = side_effects_diagnostics(r#"{ "name": "a" }"#, &files);
+    assert_eq!(
+        diagnostics.iter().map(|d| (d.code, d.file.clone())).collect::<Vec<_>>(),
+        vec![(DiagnosticCode::DerivedLazyBarrel, Some(root.join("package.json")))]
+    );
+}
+
+#[test]
+fn members_the_barrel_never_loads_do_not_block_the_hint() {
+    let hint = |files: &[(&str, &str)]| {
+        let (_dir, _, diagnostics) = side_effects_diagnostics(r#"{ "name": "a" }"#, files);
+        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    let no_exports = ("src/a.test-d.ts", "test(\"types\", () => {});\n");
+    let type_only = ("src/b.test-d.ts", "export type T = string;\ntest(\"types\", () => {});\n");
+    let modifier = ("firkin.toml", "type_format = \"modifier\"\n");
+    assert_eq!(hint(&[PURE_MEMBER, no_exports]), vec![DiagnosticCode::DerivedLazyBarrel]);
+    assert_eq!(hint(&[PURE_MEMBER, type_only]), vec![DiagnosticCode::DerivedLazyBarrel]);
+    // `export { type T } from "./b.test-d"` loads the module under `verbatimModuleSyntax`.
+    assert_eq!(hint(&[PURE_MEMBER, type_only, modifier]), Vec::<DiagnosticCode>::new());
+}
+
+#[test]
+fn side_effects_false_without_certain_effects_is_silent() {
+    // A computed export is dropped with its unused exports, which is what `"sideEffects": false` asks for.
+    let computed = ("src/computed.ts", "export const C = create();\nexport const D = obj.prop;\n");
+    let (_dir, _, diagnostics) =
+        side_effects_diagnostics(r#"{ "name": "a", "sideEffects": false }"#, &[PURE_MEMBER, computed]);
+    assert_eq!(diagnostics, Vec::<Diagnostic>::new());
+}
+
+#[test]
+fn side_effects_array_or_true_gets_neither_hint_nor_warning() {
+    let effectful = ("src/c.ts", "export const C = 1;\nconsole.log(C);\n");
+    for pkg_json in [r#"{ "sideEffects": ["./src/c.ts"] }"#, r#"{ "sideEffects": [] }"#, r#"{ "sideEffects": true }"#] {
+        for files in [&[PURE_MEMBER][..], &[PURE_MEMBER, effectful][..]] {
+            let (_dir, _, diagnostics) = side_effects_diagnostics(pkg_json, files);
+            assert_eq!(diagnostics, Vec::<Diagnostic>::new(), "{pkg_json}");
+        }
+    }
 }
 
 #[test]

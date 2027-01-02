@@ -42,7 +42,7 @@ diagnostic_codes! {
     CycleExportStar => "cycle.export-star",
     /// A file imports a peer entry's barrel.
     CyclePeerBarrelImport => "cycle.peer-barrel-import",
-    /// `package.json` omits `"sideEffects": false`.
+    /// `package.json` sets no `sideEffects` field, while no module the barrels reach has top-level side effects.
     DerivedLazyBarrel => "derived.lazy-barrel",
     /// How `specifier_extension = "auto"` resolved.
     DerivedSpecifierExtension => "derived.specifier-extension",
@@ -58,6 +58,8 @@ diagnostic_codes! {
     ExportUnsupportedAssignment => "export.unsupported-assignment",
     /// A source file could not be read.
     IoReadError => "io.read-error",
+    /// `package.json` sets `"sideEffects": false`, while a module the barrels reach has top-level side effects.
+    PackageSideEffectsConflict => "package.side-effects-conflict",
     /// The parser reported syntax errors.
     ParseSyntaxError => "parse.syntax-error",
     /// Entries that re-export each other's barrels did not settle.

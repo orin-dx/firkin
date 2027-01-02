@@ -22,7 +22,7 @@ pub use self::firkin_toml::{
 pub use self::firkin_toml::{EntriesToml, EntryOverrideToml, WorkspaceToml, parse_firkin_toml};
 #[cfg(any(test, feature = "internals"))]
 pub use self::package_json::read_nearest_package_type;
-pub use self::package_json::{PackageJsonInfo, read_package_json};
+pub use self::package_json::{PackageJsonInfo, SideEffects, read_package_json};
 pub(crate) use self::package_json::{find_nearest_package_json_path, package_json_workspaces_globs};
 #[cfg(any(test, feature = "internals"))]
 pub use self::settings::resolve_project_settings;

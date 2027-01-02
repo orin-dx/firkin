@@ -72,6 +72,33 @@ Ordering: diagnostics sort by file path, then code, then message. Determinism ap
 
 Diagnostics that explain a derived choice are `info` with code prefix `derived.` (such as `derived.specifier-extension` and `derived.lazy-barrel`). They print only with `--verbose` or in `explain`, so default output stays short. The earlier draft code `tsconfig.derived` is retired in favor of `derived.*`.
 
+## Top-level side effects
+
+The analyzer records, per file, whether the module may run code with an effect when it loads. The rule is syntactic and conservative. A top-level statement is side-effect-free only when it is:
+
+- an import with bindings or an `import type` (a bare `import "./x"` or `import {} from "./x"` counts as a side effect);
+- an export or re-export without a declaration, or `export as namespace`;
+- a function, enum, type alias, interface, ambient (`declare`) or `import x = A.B` declaration;
+- a class without decorators, static blocks, effectful static initializers or an effectful `extends` expression;
+- a namespace whose body follows the same rule;
+- a `const`, `let` or `var` binding to a plain identifier whose initializer is absent, a literal, an identifier, a function or arrow, a template, unary (not `delete`), object or array expression built from those (no spread), a `/* @__PURE__ */` call or `new` with such arguments, or one of those wrapped in `as`, `satisfies`, `!` or parentheses;
+- `export default` or `export =` of such an expression.
+
+Anything else counts, at one of two strengths:
+
+- **Certain:** the statement runs code by design. A bare import, an expression statement, control flow, a `using` declaration, a decorator or a static block.
+- **Possible:** a binding initializer, destructuring (it may run getters), default export, `export =`, `extends` clause or static field calls code the syntax cannot see into, as in `export const x = create()`. A file that cannot be read or parsed is possible too.
+
+A possible effect usually only computes an export, and dropping it with its unused exports is what `"sideEffects": false` asks for, so only certain effects warn.
+
+The `sideEffects` check covers every module under the project root that the project's barrels read, `export *` targets outside the entry's source directory included. A module outside the project root belongs to another package, whose own `sideEffects` field governs it. A member file the barrel never loads at run time is left out: one it re-exports nothing from, and, with `type_format = "declaration"`, one it re-exports only types from (`export type` is erased; `export { type T }` still loads the module under `verbatimModuleSyntax`):
+
+| `package.json` `sideEffects` | No reached module has an effect | Possible effects only | Some certain effect |
+| --- | --- | --- | --- |
+| absent, or not a boolean or array | info `derived.lazy-barrel` | nothing | nothing |
+| `false` | nothing | nothing | warn `package.side-effects-conflict` |
+| `true`, or an array of globs | nothing | nothing | nothing (the package decided) |
+
 ## Implemented diagnostic catalog
 
 | Code | Default level | Meaning |
@@ -81,7 +108,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `cycle.barrel-self-import` | `warn` / `error` / `info` | File imports its own entry barrel (`info` for erased `import type`) |
 | `cycle.export-star` | `warn` / `error` | Recursive `export *` loop encountered while following transitive star re-exports |
 | `cycle.peer-barrel-import` | `warn` / `error` / `info` | File imports a peer entry's barrel (`info` for erased `import type`) |
-| `derived.lazy-barrel` | `info` | Notes when `package.json` omits `"sideEffects": false` (relevant to Rolldown/Rspack lazy barrel skipping) |
+| `derived.lazy-barrel` | `info` | `package.json` has no `sideEffects` field and no module the barrels reach has top-level side effects, so `"sideEffects": false` is safe to add (Rolldown/Rspack lazy barrel skipping). Withheld when any reached module has side effects |
 | `derived.specifier-extension` | `info` | Records how `specifier_extension = "auto"` resolved from `tsconfig.json` and `package.json` |
 | `entries.module-target` | `info` | A `package.json` subpath maps to a file that declares its own exports; it is published as written and is not an entry |
 | `entries.unmapped` | `warn` / `info` | A `package.json` `exports` key could not be mapped unambiguously to a source file when entries come from `package.json` (`info` for wildcard subpaths, which expose files directly) |
@@ -89,6 +116,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `export.specifier-collision` | `warn` | Two source files resolve to the same generated module specifier |
 | `export.unsupported-assignment` | `warn` | File uses CommonJS `export = ...` syntax that cannot be emitted as named ESM exports |
 | `io.read-error` | `error` | Source file could not be read during analysis |
+| `package.side-effects-conflict` | `warn` | `package.json` sets `"sideEffects": false`, but modules the barrels reach certainly run code at load time, which bundlers may drop; `count` is how many, `files` lists them (project-relative, sorted) |
 | `parse.syntax-error` | `error` | OXC parser reported syntax errors in a source file |
 | `plan.peers-unsettled` | `warn` | Entries whose sources re-export each other's barrels never settle: a replanning pass brings back an earlier state, or 64 passes go by; `entries` lists them, and their barrels are from the last pass |
 | `project.disabled` | `info` | The project sets `enabled = false`, so no barrel is generated |

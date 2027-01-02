@@ -358,7 +358,7 @@ fn read_package_json_parses_metadata_and_maps_exports() {
     assert_eq!(info.name.as_deref(), Some("@scope/ui"));
     assert_eq!(info.module_type.as_deref(), Some("module"));
     assert!(info.has_workspaces);
-    assert!(info.side_effects_false);
+    assert_eq!(info.side_effects, SideEffects::False);
 
     assert_eq!(info.exports_entries.get("index"), Some(&root.join("src/index.ts")));
     assert_eq!(info.exports_entries.get("server"), Some(&root.join("src/server.tsx")));
@@ -561,7 +561,7 @@ fn resolve_entries_precedence_overrides_skip_and_peer_boundaries() {
         has_workspaces: false,
         exports_entries: pkg_entries,
         unmapped_exports: Vec::new(),
-        side_effects_false: false,
+        side_effects: SideEffects::Unset,
         has_exports: false,
         module_entries: BTreeSet::new(),
         wildcard_exports: Vec::new(),
@@ -719,7 +719,7 @@ fn read_package_json_side_effects_and_root_out_dir_edge_cases() {
     .unwrap();
 
     let info = read_package_json(&root, Some(&root), Some(&root.join("lib"))).unwrap().unwrap();
-    assert!(!info.side_effects_false);
+    assert_eq!(info.side_effects, SideEffects::True);
     assert!(!info.has_workspaces);
     assert_eq!(info.exports_entries.get("index"), Some(&root.join("lib/index.ts")));
     assert_eq!(info.exports_entries.get("direct"), Some(&root.join("lib/direct.ts")));

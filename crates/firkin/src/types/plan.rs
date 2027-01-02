@@ -108,6 +108,18 @@ pub struct FileExports {
     pub star_cycle_skipped: usize,
 }
 
+/// How sure the analyzer is that a module runs code with an effect when it loads, which a bundler told
+/// `"sideEffects": false` may drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LoadEffect {
+    /// A binding initializer, default export, `extends` clause or static field calls code the syntax cannot see into,
+    /// or the file could not be read or parsed.
+    Possible,
+    /// A statement runs code by design: a bare `import "./x"`, an expression statement, control flow, a decorator, a
+    /// static block or a `using` declaration.
+    Certain,
+}
+
 /// Planned barrel generation output for a single entry (pure computation, no disk writes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryPlan {
@@ -129,6 +141,9 @@ pub struct EntryPlan {
     /// finding a file, with its directory. Editing, adding or removing any other file in a directory not listed here
     /// leaves the plan unchanged, except a newly nearer tsconfig or a file a bare or `paths` specifier now resolves to.
     pub inputs: Vec<Utf8PathBuf>,
+    /// Absolute paths among `inputs` whose module may run code at load time, with how sure that is. Member files the
+    /// barrel never loads at run time, because it re-exports nothing or only erased types from them, are left out.
+    pub side_effect_modules: BTreeMap<Utf8PathBuf, LoadEffect>,
     /// Relative paths of files included in this entry.
     pub matched_files: Vec<Utf8PathBuf>,
     /// Counts of excluded files keyed by exclusion reason.

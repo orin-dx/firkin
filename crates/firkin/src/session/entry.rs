@@ -13,7 +13,8 @@ use crate::file_io::canonicalize_best_effort;
 use crate::generator::{GenerateOptions, generate_barrel};
 use crate::scanner::{ScanRequest, exclude_reason, scan_entry};
 use crate::types::{
-    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, ExcludeReason, ProjectSettings, ResolvedEntry,
+    Diagnostic, DiagnosticCode, DiagnosticLevel, EntryPlan, ExcludeReason, ExportKind, FileExports, LoadEffect,
+    ProjectSettings, ResolvedEntry, TypeFormat,
 };
 
 /// What every entry of one project shares while it is planned.
@@ -51,6 +52,28 @@ fn empty_tsconfig_match_diagnostic(
         format!("tsconfig.json excluded all candidate files in `{source_dir}`; check {}", ts.selection_fields()),
         Some(source_dir.to_owned()),
     ))
+}
+
+/// Drops the member files the barrel never loads at run time: those it re-exports nothing from, and, with separate
+/// `export type` lines, those it re-exports only types from. Every other module read stays, since an export edge
+/// reached it.
+fn loaded_side_effect_modules(
+    mut modules: BTreeMap<Utf8PathBuf, LoadEffect>,
+    files: &[FileExports],
+    settings: &ProjectSettings,
+) -> BTreeMap<Utf8PathBuf, LoadEffect> {
+    let erased_types = match settings.type_format.value {
+        TypeFormat::Declaration => true,
+        // `export { type A } from "./a"` still loads `./a` under `verbatimModuleSyntax`.
+        TypeFormat::Modifier => false,
+    };
+    for file in files {
+        let loaded = file.exports.iter().any(|item| item.kind == ExportKind::Value || !erased_types);
+        if !loaded {
+            modules.remove(&file.module);
+        }
+    }
+    modules
 }
 
 impl Session {
@@ -124,6 +147,7 @@ impl Session {
             .map(|(_, abs)| abs.strip_prefix(project_root).map_or_else(|_| abs.clone(), Utf8Path::to_path_buf))
             .collect();
 
+        let side_effect_modules = loaded_side_effect_modules(analyzed.side_effect_modules, &analyzed.files, settings);
         let mut inputs = analyzed.inputs;
         inputs.extend(scan.directories);
         inputs.extend(scope.config_inputs.iter().cloned());
@@ -138,6 +162,7 @@ impl Session {
             export_names: generated.expected_exports,
             omitted_exports: generated.omitted,
             inputs,
+            side_effect_modules,
             matched_files,
             excluded_counts: scan.excluded_counts,
             file_decisions: scan.file_decisions,

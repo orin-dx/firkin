@@ -18,8 +18,8 @@ pub use self::options::{
     TypeFormat, ValueSource,
 };
 pub use self::plan::{
-    EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision, FileExports, ProjectPlan,
-    ProjectSettings, ResolvedEntry, RunStats,
+    EntryGenerateResult, EntryPlan, EntryVerifyResult, ExcludeReason, FileDecision, FileExports, LoadEffect,
+    ProjectPlan, ProjectSettings, ResolvedEntry, RunStats,
 };
 /// Relative path within an entry source directory, always using `/` separators.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -18,6 +18,7 @@ fn planned(name: &str, inputs: &[&str]) -> PlannedEntry {
             export_names: Vec::new(),
             omitted_exports: BTreeMap::new(),
             inputs,
+            side_effect_modules: BTreeMap::new(),
             matched_files: Vec::new(),
             excluded_counts: BTreeMap::new(),
             file_decisions: Vec::new(),

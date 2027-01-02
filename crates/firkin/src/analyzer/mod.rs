@@ -3,6 +3,8 @@
 //! Each file is parsed in a thread-local OXC [`Allocator`] that is reset after every file so no arena-borrowed
 //! lifetime escapes this module. All returned data is fully owned and deterministically ordered.
 
+use std::collections::BTreeMap;
+
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
@@ -10,7 +12,7 @@ use oxc_resolver::Resolver;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, FileExports, RelativePath};
+use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, FileExports, LoadEffect, RelativePath};
 
 mod binding;
 mod cache;
@@ -21,6 +23,7 @@ mod memo;
 mod node;
 mod parse;
 mod resolve;
+mod side_effects;
 
 pub use self::cache::ParseCache;
 use self::diagnose::emit_star_cycle_diagnostics;
@@ -64,6 +67,8 @@ pub struct AnalyzeOutput {
     /// Sorted paths the pass read or looked for: every file whose exports it needed, and each missing relative
     /// re-export target with its directory.
     pub inputs: Vec<Utf8PathBuf>,
+    /// Paths among `inputs` whose module may run code with an effect at load, with how sure that is.
+    pub side_effect_modules: BTreeMap<Utf8PathBuf, LoadEffect>,
 }
 
 /// Parsed summary of an existing barrel file on disk.
@@ -129,6 +134,7 @@ struct PerFileOutcome {
 /// assert!(out.files.is_empty());
 /// assert!(out.diagnostics.is_empty());
 /// assert!(out.inputs.is_empty());
+/// assert!(out.side_effect_modules.is_empty());
 /// ```
 pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext<'_>) -> AnalyzeOutput {
     let norm_own_barrel = ctx.own_barrel.map(normalize_path);
@@ -172,7 +178,12 @@ pub fn analyze_files(files: &[(RelativePath, Utf8PathBuf)], ctx: &AnalyzeContext
     }
     Diagnostic::sort_deterministic(&mut diagnostics);
     diagnostics.dedup();
-    AnalyzeOutput { files: out_files, diagnostics, inputs: env.memo.inputs() }
+    AnalyzeOutput {
+        files: out_files,
+        diagnostics,
+        inputs: env.memo.inputs(),
+        side_effect_modules: env.memo.side_effect_modules(),
+    }
 }
 
 /// Removes every export whose binding is the entry's own barrel: a name found only through the own barrel, reached
