@@ -186,6 +186,41 @@ impl fmt::Display for CyclePolicy {
     }
 }
 
+/// Whether a bare `export *` is followed into another package of the workspace.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FollowPolicy {
+    /// Never follow: the names are left out and `star.unresolved` reports the specifier.
+    #[default]
+    Never,
+    /// Follow a specifier that resolves to a source file outside every `node_modules` directory.
+    Workspace,
+}
+
+impl FollowPolicy {
+    /// Parses a follow policy string.
+    pub fn parse(value: &str) -> Result<Self, crate::error::FirkinError> {
+        match value {
+            "never" => Ok(Self::Never),
+            "workspace" => Ok(Self::Workspace),
+            _ => Err(crate::error::FirkinError::InvalidConfigValue {
+                key: "follow".to_owned(),
+                value: value.to_owned(),
+                expected: "never, workspace",
+            }),
+        }
+    }
+}
+
+impl fmt::Display for FollowPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Never => f.write_str("never"),
+            Self::Workspace => f.write_str("workspace"),
+        }
+    }
+}
+
 /// Entry discovery mode (`config` or `package-json`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]

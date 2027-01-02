@@ -10,7 +10,7 @@ use oxc_resolver::Resolver;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, FileExports, RelativePath};
+use crate::types::{CyclePolicy, Diagnostic, ExportItem, ExportKind, FileExports, FollowPolicy, RelativePath};
 
 mod binding;
 mod cache;
@@ -43,6 +43,8 @@ pub struct AnalyzeContext<'a> {
     pub strip_internal: bool,
     /// Reporting severity for barrel-induced cycle diagnostics.
     pub cycle_policy: CyclePolicy,
+    /// Whether a bare `export *` is followed into another workspace package.
+    pub follow: FollowPolicy,
     /// Output path of the entry's own barrel, distinguishing self-imports from peer-barrel imports.
     pub own_barrel: Option<&'a Utf8Path>,
     /// Output paths of the entry's own barrel and peer barrels for self-import and zombie-export protection.
@@ -112,7 +114,7 @@ struct PerFileOutcome {
 /// ```
 /// # use camino::Utf8Path;
 /// # use firkin::analyzer::{AnalyzeContext, ParseCache, analyze_files};
-/// # use firkin::types::CyclePolicy;
+/// # use firkin::types::{CyclePolicy, FollowPolicy};
 /// let cache = ParseCache::new();
 /// let ctx = AnalyzeContext {
 ///     cache: &cache,
@@ -120,6 +122,7 @@ struct PerFileOutcome {
 ///     tsconfig_key: None,
 ///     strip_internal: false,
 ///     cycle_policy: CyclePolicy::Warn,
+///     follow: FollowPolicy::Never,
 ///     own_barrel: None,
 ///     barrel_targets: &[],
 ///     peer_plans: &[],

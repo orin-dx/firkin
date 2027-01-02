@@ -1313,3 +1313,33 @@ fn oracle_a_cycle_of_peer_barrels_typechecks() {
         "{stdout}"
     );
 }
+
+/// With `follow = "workspace"`, the barrel re-exports another package's names through the local `export *` file, and
+/// `tsc` resolves each name the barrel lists, as a type or a value as the barrel says.
+#[test]
+fn oracle_follow_workspace_barrel_typechecks() {
+    let Some(tsc) = find_tsc() else {
+        return;
+    };
+    let (_dir, root) = common::copy_fixture("follow-workspace");
+    let projects = vec![root.join("packages/core"), root.join("packages/types")];
+    let ws_cfg = root.join("firkin.toml");
+    let ws_toml = load_firkin_toml(&ws_cfg).unwrap().unwrap();
+    let defaults = ws_toml.defaults.as_ref().map(|defaults| (ws_cfg.as_path(), defaults));
+    let session = Session::new();
+    for plan in session.plan_workspace(&projects, defaults, &CliOverrides::default()).unwrap() {
+        session.generate_project(&plan, false).unwrap();
+    }
+    let core = root.join("packages/core");
+    assert_eq!(
+        std::fs::read_to_string(core.join("src/index.ts")).unwrap(),
+        std::fs::read_to_string(root.join("expected/core.ts")).unwrap()
+    );
+    write(
+        &core,
+        "src/consumer.ts",
+        "import { Role, createClient, type EntityId, type Timestamped } from \"./index\";\n\
+         export const used: [Role, string, EntityId, Timestamped | null] = [Role.Admin, createClient(), \"id\", null];\n",
+    );
+    let _stdout = run_tsc(&tsc, &core, &["--noEmit", "-p", "tsconfig.json", "--isolatedModules"]);
+}

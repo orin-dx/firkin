@@ -25,6 +25,9 @@ pub(super) struct ProjectScope<'a> {
     pub(super) barrel_targets: &'a [Utf8PathBuf],
     /// Config paths the project plan read or probed, which every entry's inputs include.
     pub(super) config_inputs: &'a [Utf8PathBuf],
+    /// Planned barrels of other workspace members in this run, as `(canonical output path, content)`, read in place
+    /// of their files on disk.
+    pub(super) member_plans: &'a [(Utf8PathBuf, String)],
 }
 
 /// One entry's plan with the `omit` names its barrel matched.
@@ -84,6 +87,7 @@ impl Session {
             tsconfig_key: tsconfig_ref.map(|t| t.path.as_path()),
             strip_internal: settings.strip_internal.value,
             cycle_policy: settings.cycles.value,
+            follow: settings.follow.value,
             own_barrel: Some(own_barrel.as_path()),
             barrel_targets: scope.barrel_targets,
             peer_plans,

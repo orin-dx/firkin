@@ -162,7 +162,7 @@ fn formats_json_and_toon_work_across_generate_verify_and_explain() {
 
     let (code, stdout, _) = run_exec(&["explain", "--format", "toon", "--cwd", root.as_str()]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(stdout.contains("settings[9]{setting,value,source}:"));
+    assert!(stdout.contains("settings[10]{setting,value,source}:"));
 
     let (code, _, stderr) = run_bin(&["generate", "--format", "yaml", "--cwd", root.as_str()], None);
     assert_eq!(code, 2);
@@ -1240,7 +1240,7 @@ fn explain_reports_tsconfig_and_enabled_provenance() {
         serde_json::json!({"setting": "tsconfig", "value": "tsconfig.json", "source": "CLI flag"})
     );
     assert_eq!(
-        parsed["settings"][8],
+        parsed["settings"][9],
         serde_json::json!({"setting": "enabled", "value": "false", "source": toml_path.as_str()})
     );
 }

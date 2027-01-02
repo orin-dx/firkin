@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "paths": { "@acme/types": ["../types/src/index.ts"] }
+  },
+  "include": ["src/**/*"]
+}

@@ -99,7 +99,7 @@ Diagnostics that explain a derived choice are `info` with code prefix `derived.`
 | `scan.non-utf8-path` | `warn` | Scanner skipped a filesystem path that is not valid UTF-8 |
 | `scan.walk-error` | `warn` | Filesystem walk error encountered while scanning; scanning continues |
 | `star.missing-target` | `warn` | Relative or alias `export *` target does not exist on disk and is not a peer barrel planned in the same run |
-| `star.unresolved` | `warn` | Bare or external `export *` specifier cannot be enumerated |
+| `star.unresolved` | `warn` | Bare or external `export *` specifier cannot be enumerated: a package in `node_modules`, a workspace package under `follow = "never"`, or a workspace package's declaration file |
 | `tsconfig.allow-js` | `info` | `tsconfig.json` enables `allowJs`, while `.js`/`.jsx` files are not scanned |
 | `tsconfig.content-mappers` | `info` | `tsconfig.json` defines `contentMappers`, while mapped non-TypeScript assets are not scanned |
 | `tsconfig.diagnostic` | `warn` | Warning or invalid glob reported while loading `tsconfig.json` |

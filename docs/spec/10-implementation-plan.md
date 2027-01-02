@@ -12,7 +12,7 @@ Order of work, milestone status, and acceptance criteria. Milestones M0 through 
 | M3 | Specifier extension auto-detection (`tsc` oracle verified), Level 1 & 1b cycle diagnostics, silent-drop diagnostics | Done |
 | M4 | `crates/firkin-napi` bindings (`generate`, `verify`, `explain`, `clearCache`), `@orin-dx/firkin` Vite/Rolldown plugins, native bin launcher | Done |
 | M5 | Callisto release wiring, 4-target native archives + platform npm packages (`packages/firkin/npm/*`), proto plugin, release verification | Done |
-| M6 | Monorepo discovery (`.moon/workspace.yml`, `pnpm-workspace.yaml`, `package.json#workspaces`), shared `Session`, `--workspace`, collision check, `entries = "package-json"` | Done (`follow = "workspace"` deferred past v0.1) |
+| M6 | Monorepo discovery (`.moon/workspace.yml`, `pnpm-workspace.yaml`, `package.json#workspaces`), shared `Session`, `--workspace`, collision check, `entries = "package-json"` | Done (`follow = "workspace"` added later, [ADR 0007](../adr/0007-follow-star-re-exports-into-workspace-packages.md)) |
 | M7 | `firkin watch`, `firkin init`, mutation testing pass, real bundler E2E, tarball install verification | Done (`firkin.toml` `extends` deferred past v0.1) |
 | M8 | Module split; crash, write containment and config fixes; I/O and resolver speed | Done |
 | M9 | Module facts with binding identity ([ADR 0005](../adr/0005-module-facts-with-binding-identity.md), Proposed) | Done |
@@ -111,7 +111,7 @@ Acceptance: boundary tests in [09](09-testing.md#boundary-e2e-and-packaging-test
 
 Acceptance: a dry-run release (`callisto release --dry-run`) lists every package; `just verify-release` passes against a pre-release.
 
-## M6: monorepo (Done; `follow = "workspace"` deferred past v0.1)
+## M6: monorepo (Done; `follow = "workspace"` added later)
 
 Depends on M2 and M4.
 
@@ -121,7 +121,7 @@ Depends on M2 and M4.
 | Shared cache and resolver across projects | |
 | `--workspace` for `generate`, `verify`, `explain` | |
 | `workspace.output-collision` check | |
-| `follow = "workspace"` | Deferred past v0.1 |
+| `follow = "workspace"` | Deferred past v0.1; shipped with [ADR 0007](../adr/0007-follow-star-re-exports-into-workspace-packages.md) (Proposed) |
 | `entries = "package-json"` | Shipped; default when `package.json` has `exports` ([ADR 0004](../adr/0004-barrels-follow-declared-export-intent.md)) |
 | `monorepo-moon` fixture and `workspace_verify_50_projects` bench | |
 | Documented moon task file | [05](05-monorepo.md#moon-tasks) |

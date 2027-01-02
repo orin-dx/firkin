@@ -8,8 +8,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use firkin::output::{RenderFormat, RenderOptions, render_explain, render_generate, render_verify};
 use firkin::types::{
     CyclePolicy, DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, EntryPlan,
-    EntryVerifyResult, ExcludeReason, FileDecision, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry,
-    ResolvedExtension, RunStats, TypeFormat, ValueSource,
+    EntryVerifyResult, ExcludeReason, FileDecision, FollowPolicy, ProjectPlan, ProjectSettings, Provenanced,
+    ResolvedEntry, ResolvedExtension, RunStats, TypeFormat, ValueSource,
 };
 
 fn opts(format: RenderFormat) -> RenderOptions {
@@ -157,6 +157,7 @@ fn sample_explain_plan() -> ProjectPlan {
             ),
             specifier_extension: Provenanced::new(ResolvedExtension::Js, ValueSource::CliFlag),
             cycles: Provenanced::new(CyclePolicy::Warn, ValueSource::Default),
+            follow: Provenanced::new(FollowPolicy::Never, ValueSource::Default),
             header: Provenanced::new(false, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             exclude: Provenanced::new(vec!["src/secret.ts".to_owned()], ValueSource::Default),
             entries: Provenanced::new(entries_cfg, ValueSource::ProjectConfig(base.join("firkin.toml"))),
@@ -443,6 +444,11 @@ fn assert_explain_project_json_snapshot(json: &str) {
           "source": "default"
         },
         {
+          "setting": "follow",
+          "value": "never",
+          "source": "default"
+        },
+        {
           "setting": "header",
           "value": "false",
           "source": "/proj/firkin.toml"
@@ -501,6 +507,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
     strip_internal: true (workspace defaults (/ws/firkin.toml))
     specifier_extension: js (CLI flag)
     cycles: warn (default)
+    follow: never (default)
     header: false (/proj/firkin.toml)
     exclude: src/secret.ts (default)
     omit: none (default)
@@ -519,12 +526,13 @@ fn assert_explain_project(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[9]{setting,value,source}:
+    settings[10]{setting,value,source}:
       tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
       strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
       cycles,warn,default
+      follow,never,default
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
       omit,none,default
@@ -539,7 +547,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
 
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["matchedFiles"], 1);
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 9);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 10);
     assert_eq!(parsed.get("fileQuery"), None);
     for rendered in [text.as_str(), json.as_str(), toon.as_str()] {
         for setting in [
@@ -548,6 +556,7 @@ fn assert_explain_project(plan: &ProjectPlan) {
             "strip_internal",
             "specifier_extension",
             "cycles",
+            "follow",
             "header",
             "exclude",
             "omit",
@@ -595,6 +604,11 @@ fn assert_explain_included_json_snapshot(json: &str) {
         {
           "setting": "cycles",
           "value": "warn",
+          "source": "default"
+        },
+        {
+          "setting": "follow",
+          "value": "never",
           "source": "default"
         },
         {
@@ -672,12 +686,13 @@ fn assert_explain_included_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[9]{setting,value,source}:
+    settings[10]{setting,value,source}:
       tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
       strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
       cycles,warn,default
+      follow,never,default
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
       omit,none,default
@@ -739,6 +754,11 @@ fn assert_explain_excluded_json_snapshot(json: &str) {
         {
           "setting": "cycles",
           "value": "warn",
+          "source": "default"
+        },
+        {
+          "setting": "follow",
+          "value": "never",
           "source": "default"
         },
         {
@@ -817,12 +837,13 @@ fn assert_explain_excluded_file(plan: &ProjectPlan) {
     tsconfigExtends: tsconfig.base.json
     matchedFiles: 1
     excludedFiles: 3
-    settings[9]{setting,value,source}:
+    settings[10]{setting,value,source}:
       tsconfig,tsconfig.build.json,/proj/firkin.toml
       type_format,declaration,default
       strip_internal,"true",workspace defaults (/ws/firkin.toml)
       specifier_extension,js,CLI flag
       cycles,warn,default
+      follow,never,default
       header,"false",/proj/firkin.toml
       exclude,src/secret.ts,default
       omit,none,default

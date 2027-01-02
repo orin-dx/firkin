@@ -21,19 +21,25 @@ use super::memo::FileFacts;
 use super::node::{StarItem, StarNode};
 use super::parse::{OriginRef, StarExport, sorted_bindings};
 use super::resolve::{
-    format_rel_path, is_in_node_modules, is_relative_specifier, normalize_resolved, normalize_scanned,
-    relative_target_path, resolve_planned_barrel, resolve_relative_fallback, resolve_star_target,
+    format_rel_path, is_declaration_file, is_in_node_modules, is_relative_specifier, normalize_resolved,
+    normalize_scanned, relative_target_path, resolve_planned_barrel, resolve_relative_fallback, resolve_star_target,
 };
 use super::{PerFileOutcome, SharedEnv};
 use crate::file_io::into_utf8_path;
-use crate::types::{Diagnostic, DiagnosticCode, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, RelativePath};
+use crate::types::{
+    Diagnostic, DiagnosticCode, DiagnosticLevel, ExportKind, ExportOrigin, FileExports, FollowPolicy, RelativePath,
+};
 
 /// Classification of a star re-export target lookup.
 pub(super) enum StarResolution {
     Resolved(Utf8PathBuf),
     ExternalPackage,
+    /// A bare specifier resolved, after symlinks, outside the project and every `node_modules` directory.
+    WorkspacePackage(Utf8PathBuf),
     UnresolvedBare,
-    MissingTarget { tried: Option<Utf8PathBuf> },
+    MissingTarget {
+        tried: Option<Utf8PathBuf>,
+    },
 }
 
 pub(super) fn analyze_one_file(
@@ -379,7 +385,8 @@ impl<'w, 'e> StarWalk<'w, 'e> {
     }
 
     /// The own barrel or a peer barrel planned in this run that `specifier` names from `from`, when the file is not on
-    /// disk yet, so a first run treats it as later runs will.
+    /// disk yet, so a first run treats it as later runs will. A bare specifier naming another workspace member's barrel
+    /// is that member's package, found only under `follow = "workspace"`.
     fn planned_peer(&self, from: &Utf8Path, specifier: &str) -> Option<Utf8PathBuf> {
         resolve_planned_barrel(
             from,
@@ -388,6 +395,11 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             self.env.norm_own_barrel.as_deref(),
             self.env.ctx.peer_plans,
         )
+        .filter(|peer| {
+            self.env.ctx.follow == FollowPolicy::Workspace
+                || is_relative_specifier(specifier)
+                || peer.starts_with(&self.env.norm_root)
+        })
     }
 
     /// Takes a finished file off the path and publishes its result when no path-dependent cut shaped it.
@@ -414,6 +426,16 @@ impl<'w, 'e> StarWalk<'w, 'e> {
                 &self.env.norm_files,
             ) {
                 StarResolution::Resolved(target) => target,
+                StarResolution::WorkspacePackage(target) => {
+                    if self.env.ctx.follow == FollowPolicy::Workspace && !is_declaration_file(&target) {
+                        target
+                    } else if let Some(peer) = self.planned_peer(&from.path, specifier) {
+                        peer
+                    } else {
+                        self.push_unfollowed_workspace_diag(from, specifier, &target);
+                        return Step::Done;
+                    }
+                }
                 StarResolution::ExternalPackage | StarResolution::UnresolvedBare => {
                     if let Some(peer) = self.planned_peer(&from.path, specifier) {
                         peer
@@ -511,12 +533,36 @@ impl<'w, 'e> StarWalk<'w, 'e> {
             Diagnostic::new(
                 DiagnosticLevel::Warn,
                 DiagnosticCode::StarUnresolved,
-                format!(
-                    "cannot enumerate exports from bare specifier `{specifier}` in `export *`; replace with explicit named re-exports"
-                ),
+                match self.env.ctx.follow {
+                    FollowPolicy::Never => format!(
+                        "cannot enumerate exports from bare specifier `{specifier}` in `export *`; replace with explicit named re-exports"
+                    ),
+                    FollowPolicy::Workspace => format!(
+                        "cannot resolve bare specifier `{specifier}` in `export *`; a workspace package is followed once its `exports` target exists on disk or through a tsconfig `paths` alias, so generate that package first or add an alias"
+                    ),
+                },
                 Some(file_rel),
             )
             .with_field("specifier", specifier),
+        ));
+    }
+
+    /// Reports an `export *` of another workspace package that is not followed: `follow = "never"`, or a target that is
+    /// the package's build output rather than its source.
+    fn push_unfollowed_workspace_diag(&self, from: &mut Frame, specifier: &str, target: &Utf8Path) {
+        let file_rel = format_rel_path(&from.path, &self.env.norm_root);
+        let message = match self.env.ctx.follow {
+            FollowPolicy::Never => format!(
+                "`export *` from workspace package `{specifier}` is not followed; set `follow = \"workspace\"` or replace it with explicit named re-exports"
+            ),
+            FollowPolicy::Workspace => format!(
+                "`export * from \"{specifier}\"` resolves to declaration file `{target}`, the package's build output; point its `exports` `types` condition at source or add a tsconfig `paths` alias"
+            ),
+        };
+        from.items.push(StarItem::Diagnostic(
+            Diagnostic::new(DiagnosticLevel::Warn, DiagnosticCode::StarUnresolved, message, Some(file_rel))
+                .with_field("specifier", specifier)
+                .with_field("resolved", target.as_str()),
         ));
     }
 

@@ -351,6 +351,7 @@ fn explain_settings(plan: &ProjectPlan) -> Vec<ExplainSetting> {
             &settings.specifier_extension.source,
         ),
         row("cycles", settings.cycles.value.to_string(), &settings.cycles.source),
+        row("follow", settings.follow.value.to_string(), &settings.follow.source),
         row("header", settings.header.value.to_string(), &settings.header.source),
         row("exclude", list_value(&settings.exclude.value), &settings.exclude.source),
         row("omit", list_value(&settings.omit.value), &settings.omit.source),

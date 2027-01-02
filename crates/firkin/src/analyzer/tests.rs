@@ -43,6 +43,7 @@ fn default_ctx<'a>(cache: &'a ParseCache, project_root: &'a Utf8Path) -> Analyze
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: None,
         barrel_targets: &[],
         peer_plans: &[],
@@ -555,6 +556,7 @@ fn detects_barrel_self_imports_for_runtime_and_type_only_imports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
         peer_plans: &[],
@@ -633,6 +635,7 @@ fn warns_on_bare_specifier_and_node_modules_star_reexports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: None,
         barrel_targets: &[],
         peer_plans: &[],
@@ -833,6 +836,7 @@ fn resolves_tsconfig_path_aliases_for_star_reexports_and_barrel_self_imports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
         peer_plans: &[],
@@ -867,6 +871,7 @@ fn star_walk_refuses_to_read_generated_barrel_preventing_zombie_exports() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: Some(&barrel_targets[0]),
         barrel_targets: &barrel_targets,
         peer_plans: &[],
@@ -996,6 +1001,7 @@ fn runtime_imports_of_own_and_peer_barrels_report_at_configured_severity() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Error,
+        follow: FollowPolicy::Never,
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
         peer_plans: &[],
@@ -1056,6 +1062,59 @@ fn warns_on_export_equals_and_accepts_empty_export_in_pure_barrel() {
     assert_eq!(empty_export.exports, Vec::<ExportItem>::new());
 }
 
+/// With `follow = "workspace"`, the same `export *` is followed to the other package's source, which becomes an input,
+/// while a package inside `node_modules` is still not followed.
+#[test]
+fn workspace_follow_walks_a_bare_star_into_another_package_but_not_into_node_modules() {
+    let dir = FixtureDir::new();
+    let pkg_a = dir.root.join("packages/a");
+    let (_, other) = dir.write("packages/b/src/index.ts", "export const Foreign = 1;\nexport type Shape = {};\n");
+    let other = normalize_path(&other);
+    let _installed = dir.write("packages/a/node_modules/dep/index.ts", "export const Installed = 1;\n");
+    let (_, tsconfig) = dir.write(
+        "packages/a/tsconfig.json",
+        r#"{ "compilerOptions": { "paths": { "@acme/b": ["../b/src/index.ts"], "dep": ["./node_modules/dep/index.ts"] } } }"#,
+    );
+    let facade = dir.write("packages/a/src/facade.ts", "export * from \"@acme/b\";\nexport * from \"dep\";\n");
+
+    let cache = ParseCache::new();
+    let resolver = ts_resolver(Some(&tsconfig));
+    let ctx = AnalyzeContext {
+        cache: &cache,
+        resolver: Some(&resolver),
+        tsconfig_key: Some(&tsconfig),
+        strip_internal: false,
+        cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Workspace,
+        own_barrel: None,
+        barrel_targets: &[],
+        peer_plans: &[],
+        project_root: &pkg_a,
+    };
+
+    let out = analyze_files(&[facade], &ctx);
+    assert_eq!(
+        kinds(&out.files[0].exports),
+        vec![export("Foreign", ExportKind::Value), export("Shape", ExportKind::Type)]
+    );
+    let origin = out.files[0].exports[0].origin.as_ref().unwrap();
+    assert_eq!((origin.module.as_path(), origin.name.as_str()), (other.as_path(), "Foreign"));
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(out.diagnostics[0].code, "star.unresolved");
+    assert_eq!(out.diagnostics[0].fields["specifier"], "dep");
+    assert!(out.inputs.contains(&other), "inputs: {:?}", out.inputs);
+}
+
+#[test]
+fn declaration_files_are_recognized_by_every_declaration_extension() {
+    for name in ["a/index.d.ts", "a/index.d.mts", "a/index.d.cts"] {
+        assert!(resolve::is_declaration_file(Utf8Path::new(name)), "{name}");
+    }
+    for name in ["a/index.ts", "a/index.mts", "a/d.ts", "a/index.d.tsx"] {
+        assert!(!resolve::is_declaration_file(Utf8Path::new(name)), "{name}");
+    }
+}
+
 #[test]
 fn cross_package_bare_star_reexport_outside_project_root_is_unresolved() {
     let dir = FixtureDir::new();
@@ -1077,6 +1136,7 @@ fn cross_package_bare_star_reexport_outside_project_root_is_unresolved() {
         tsconfig_key: Some(&tsconfig),
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: None,
         barrel_targets: &[],
         peer_plans: &[],
@@ -1105,6 +1165,7 @@ fn parse_cache_invalidates_when_shadowing_star_file_is_created() {
         tsconfig_key: None,
         strip_internal: false,
         cycle_policy: CyclePolicy::Warn,
+        follow: FollowPolicy::Never,
         own_barrel: None,
         barrel_targets: &[],
         peer_plans: &[],
@@ -1172,6 +1233,7 @@ fn type_only_peer_barrel_import_reports_info() {
     let resolver = ts_resolver(None);
     let ctx = AnalyzeContext {
         cycle_policy: CyclePolicy::Error,
+        follow: FollowPolicy::Never,
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
         peer_plans: &[],
@@ -1368,6 +1430,7 @@ fn inline_type_reexport_of_own_barrel_reports_info() {
     let cache = ParseCache::new();
     let ctx = AnalyzeContext {
         cycle_policy: CyclePolicy::Error,
+        follow: FollowPolicy::Never,
         own_barrel: Some(&own),
         barrel_targets: &barrel_targets,
         peer_plans: &[],

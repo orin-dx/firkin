@@ -6,7 +6,7 @@ use super::*;
 use crate::error::FirkinError;
 use crate::types::{
     CyclePolicy, DepthMode, Diagnostic, DiagnosticCode, EntryGenerateResult, EntryPlan, EntryVerifyResult,
-    ExcludeReason, FileDecision, OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry,
+    ExcludeReason, FileDecision, FollowPolicy, OmitReason, ProjectPlan, ProjectSettings, Provenanced, ResolvedEntry,
     ResolvedExtension, RunStats, TypeFormat, ValueSource,
 };
 
@@ -126,6 +126,7 @@ fn sample_plan(tsconfig: Option<(&str, &[&str])>, with_excluded: bool) -> Projec
             ),
             specifier_extension: Provenanced::new(ResolvedExtension::Js, ValueSource::CliFlag),
             cycles: Provenanced::new(CyclePolicy::Warn, ValueSource::Default),
+            follow: Provenanced::new(FollowPolicy::Never, ValueSource::Default),
             header: Provenanced::new(false, ValueSource::ProjectConfig(base.join("firkin.toml"))),
             exclude: Provenanced::new(vec!["src/secret.ts".to_owned()], ValueSource::Default),
             entries: Provenanced::new(entries_cfg, ValueSource::ProjectConfig(base.join("firkin.toml"))),
@@ -720,14 +721,14 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     assert_eq!(parsed["projectRoot"], "/proj");
     assert_eq!(parsed["tsconfig"], "tsconfig.build.json");
     assert_eq!(parsed["tsconfigExtends"], serde_json::json!(["tsconfig.base.json"]));
-    assert_eq!(parsed["settings"].as_array().unwrap().len(), 9);
+    assert_eq!(parsed["settings"].as_array().unwrap().len(), 10);
     assert_eq!(
         parsed["settings"][0],
         serde_json::json!({"setting": "tsconfig", "value": "tsconfig.build.json", "source": "default"})
     );
-    assert_eq!(parsed["settings"][6]["setting"], "exclude");
-    assert_eq!(parsed["settings"][7], serde_json::json!({ "setting": "omit", "value": "none", "source": "default" }));
-    assert_eq!(parsed["settings"][8], serde_json::json!({"setting": "enabled", "value": "true", "source": "default"}));
+    assert_eq!(parsed["settings"][7]["setting"], "exclude");
+    assert_eq!(parsed["settings"][8], serde_json::json!({ "setting": "omit", "value": "none", "source": "default" }));
+    assert_eq!(parsed["settings"][9], serde_json::json!({"setting": "enabled", "value": "true", "source": "default"}));
     assert_eq!(parsed["entries"][1]["skipped"], true);
     assert_eq!(parsed["matchedFiles"], 1);
     assert!(parsed.get("fileQuery").is_none());
@@ -735,7 +736,7 @@ fn render_explain_whole_project_covers_text_json_and_toon() {
     let toon =
         render_explain(&plan_extends, None, RenderOptions { format: RenderFormat::Toon, ..RenderOptions::default() })
             .unwrap();
-    assert!(toon.contains("settings[9]{setting,value,source}:"));
+    assert!(toon.contains("settings[10]{setting,value,source}:"));
     assert!(toon.contains("tsconfig,tsconfig.build.json,default"));
     assert!(toon.contains("enabled,\"true\",default"));
     assert!(toon.contains("type_format,declaration,default"));
@@ -1024,6 +1025,7 @@ fn text_workspace_explain_separates_projects_with_one_blank_line() {
         "strip_internal: true (workspace defaults (/ws/firkin.toml))\n",
         "specifier_extension: js (CLI flag)\n",
         "cycles: warn (default)\n",
+        "follow: never (default)\n",
         "header: false (/proj/firkin.toml)\n",
         "exclude: src/secret.ts (default)\n",
         "omit: none (default)\n",

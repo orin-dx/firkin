@@ -54,6 +54,18 @@ fn enum_parsers_reject_unknown_values() {
 }
 
 #[test]
+fn follow_policy_parses_each_value_and_rejects_others() {
+    assert_eq!(FollowPolicy::parse("never").ok(), Some(FollowPolicy::Never));
+    assert_eq!(FollowPolicy::parse("workspace").ok(), Some(FollowPolicy::Workspace));
+    match FollowPolicy::parse("always") {
+        Err(crate::error::FirkinError::InvalidConfigValue { key, value, expected }) => {
+            assert_eq!((key.as_str(), value.as_str(), expected), ("follow", "always", "never, workspace"));
+        }
+        other => assert_eq!(format!("{other:?}"), "InvalidConfigValue"),
+    }
+}
+
+#[test]
 fn display_implementations_cover_all_domain_types() {
     let rel = RelativePath::new("src/button.ts");
     assert_eq!(rel.as_ref(), "src/button.ts");

@@ -28,7 +28,14 @@ Results are grouped per project and reported in sorted order. One failing projec
 
 `export * from "@scope/ui"` where `@scope/ui` is a workspace package:
 
-v0.1 keeps `follow = "never"`: firkin emits a `star.unresolved` warning and omits the foreign package's names. Following another package's source couples one barrel's content to another package's source, making this package stale whenever the other changes. `follow = "workspace"` is deferred past v0.1.
+`follow` decides ([ADR 0007](../adr/0007-follow-star-re-exports-into-workspace-packages.md), Proposed):
+
+- `follow = "never"` (default): firkin warns `star.unresolved`, says `follow = "workspace"` would follow it, and omits the package's names.
+- `follow = "workspace"`: firkin follows the specifier when the project's resolver finds it, after symlinks, at a source file outside every `node_modules` directory: a member linked by the package manager through its `package.json` `exports`, or a tsconfig `paths` alias. The barrel lists those names, re-exported through the local file that holds the `export *`. A declaration file (`.d.ts`) is the member's build output: it is not followed, and `star.unresolved` says to point the member's `exports` `types` condition at source or add a `paths` alias. A package installed from a registry stays in `node_modules` and is never followed.
+
+Following another package couples this barrel to that package's source. Every file of it the walk reads is an input of the entry, so `firkin watch` and the plugins rebuild when one changes and `firkin verify` fails when the barrel falls behind. An `export *` loop through two packages is `cycle.export-star`, as inside one.
+
+When the followed file is another member's barrel, a `--workspace` run reads it from that member's plan in the same run, not from disk: projects that follow workspace packages or read another member's barrel are replanned against the other members' plans until they settle, and take the inputs of the barrels they read. One `generate --workspace` leaves every barrel in sync, except that a member barrel reached only through `exports` and not on disk yet is followed from the next run (the resolver cannot resolve a missing `exports` target; `star.unresolved` says so, and a `paths` alias avoids it). A bare specifier under `follow = "never"` never reaches another member's barrel. A single-project run reads the other barrel from disk. Barrels that never settle get `plan.peers-unsettled`.
 
 ## Entries from package.json
 
