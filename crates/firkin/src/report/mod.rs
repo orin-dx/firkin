@@ -10,8 +10,8 @@ use camino::Utf8Path;
 use crate::file_io::{canonicalize_best_effort, rel_display};
 use crate::session::{aggregate_excluded_counts, aggregate_omitted_exports, explain_file_decision};
 use crate::types::{
-    DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult, ProjectPlan,
-    RunStats, ValueSource,
+    BarrelExport, DepthMode, Diagnostic, DiagnosticCode, DiagnosticLevel, EntryGenerateResult, EntryVerifyResult,
+    ProjectPlan, RunStats, ValueSource,
 };
 
 /// Diagnostic projected relative to a presentation base directory.
@@ -54,6 +54,8 @@ pub struct GenerateEntryReport {
     pub changed: bool,
     /// Number of exported symbols in the generated barrel.
     pub export_count: usize,
+    /// Each name the barrel emits with the member file it re-exports it from, sorted by name bytes.
+    pub exports: Vec<BarrelExport>,
     /// Visible diagnostics emitted for this entry.
     pub diagnostics: Vec<ReportDiagnostic>,
 }
@@ -125,6 +127,7 @@ impl GenerateReport {
                     file: rel_display(&entry.file, base_dir),
                     changed: entry.changed,
                     export_count: entry.export_count,
+                    exports: entry.exports.clone(),
                     diagnostics: project_diagnostics_list(&entry.diagnostics, base_dir, include_derived),
                 })
                 .collect(),

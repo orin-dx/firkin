@@ -274,17 +274,15 @@ fn convert_generate_report(report: &GenerateReport, planned: &PlannedTarget) -> 
         unplanned_roots: planned.unplanned_roots(),
         member_parent_dirs: planned.member_parent_dirs(),
         workspace_markers: planned.workspace_markers(),
-        // The report holds one entry per planned entry, in plan order.
         entries: report
             .entries
             .iter()
-            .zip(planned.plans.iter().flat_map(|plan| &plan.entries))
-            .map(|(entry, plan)| NapiGenerateEntryResult {
+            .map(|entry| NapiGenerateEntryResult {
                 name: entry.name.clone(),
                 file: entry.file.clone(),
                 changed: entry.changed,
                 export_count: to_u32(entry.export_count),
-                exports: plan.exports.iter().map(convert_barrel_export).collect(),
+                exports: entry.exports.iter().map(convert_barrel_export).collect(),
                 diagnostics: entry.diagnostics.iter().map(convert_diagnostic).collect(),
             })
             .collect(),

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { loadNativeBinding } from "./loader.ts";
@@ -18,8 +19,20 @@ export interface VitestTransformContext {
   resolve(source: string, importer: string): Promise<{ id: string } | null>;
 }
 
+/** The part of Vitest's `configureVitest` context the rewrite reads. */
+export interface VitestConfigureContext {
+  project: {
+    config: { setupFiles: string[] };
+    matchesTestGlob(moduleId: string, source?: () => string): boolean;
+  };
+  defineCacheKeyGenerator?(
+    generator: (context: { id: string; sourceCode: string }) => string | false | null | undefined,
+  ): void;
+}
+
 export interface VitestImportRewritePlugin {
   name: string;
+  configureVitest(context: VitestConfigureContext): void;
   transform(this: VitestTransformContext, code: string, id: string): Promise<{ code: string; map: null } | null>;
 }
 
@@ -44,11 +57,17 @@ interface BarrelState {
 }
 
 /**
- * Vitest's default test file names. Only these are rewritten: a module under test keeps its barrel imports, so a
- * `vi.mock` of the barrel in the test still reaches it.
+ * Vitest's default test file names, used only when no Vitest project reports its own `include`/`exclude` (the plugin
+ * runs under plain Vite with `VITEST` set). Only test files are rewritten: a module under test keeps its barrel
+ * imports, so a `vi.mock` of the barrel in the test still reaches it.
  */
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const MOCK_CALLS = new Set(["mock", "doMock"]);
+/**
+ * A `mock`/`doMock` call naming a literal specifier, under any callee name. Setup files are scanned as text, before
+ * any transform, so a TypeScript setup file needs no parser; matching too much only keeps more barrel imports.
+ */
+const SETUP_MOCK = /\b(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?(["'`])([^"'`]+)\1/g;
 
 function nearestPackageJson(file: string): string | undefined {
   for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
@@ -118,8 +137,27 @@ function nameOf(node: unknown): string | undefined {
   return typeof name === "string" ? name : stringValue(node);
 }
 
-/** Specifier strings `vi.mock` / `vi.doMock` name, as a literal or as `import("...")`. */
+/** Local names `vi` and `vitest` go by in `program`: the globals, plus any alias imported from `"vitest"`. */
+function viNames(program: EstreeNode): Set<string> {
+  const names = new Set(["vi", "vitest"]);
+  for (const decl of (program.body as EstreeNode[] | undefined) ?? []) {
+    if (decl.type !== "ImportDeclaration" || stringValue(decl.source) !== "vitest") {
+      continue;
+    }
+    for (const spec of (decl.specifiers as EstreeNode[] | undefined) ?? []) {
+      const imported = nameOf(spec.imported);
+      const local = nameOf(spec.local);
+      if (spec.type === "ImportSpecifier" && (imported === "vi" || imported === "vitest") && local !== undefined) {
+        names.add(local);
+      }
+    }
+  }
+  return names;
+}
+
+/** Specifier strings `vi.mock` / `vi.doMock` name, as a literal or as `import("...")`, under any alias of `vi`. */
 function mockedSpecifiers(program: EstreeNode): string[] {
+  const vi = viNames(program);
   const out: string[] = [];
   const stack = [program];
   for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
@@ -127,7 +165,7 @@ function mockedSpecifiers(program: EstreeNode): string[] {
       const callee = node.callee as EstreeNode | undefined;
       const object = nameOf(callee?.object);
       const property = nameOf(callee?.property);
-      const isVi = object === "vi" || object === "vitest";
+      const isVi = object !== undefined && vi.has(object);
       if (callee?.type === "MemberExpression" && isVi && MOCK_CALLS.has(property ?? "")) {
         const [first] = (node.arguments as EstreeNode[] | undefined) ?? [];
         const literal = first?.type === "ImportExpression" ? stringValue(first.source) : stringValue(first);
@@ -216,14 +254,87 @@ interface ImportRewriter {
   plugin(): VitestImportRewritePlugin;
 }
 
+type VitestProject = VitestConfigureContext["project"];
+
+/**
+ * Digest of everything a rewrite reads besides the test file itself: each barrel's export map and `sideEffects` gate,
+ * and the setup files.
+ */
+function rewriteInputsDigest(barrels: Map<string, BarrelState>, setupFiles: string[]): string {
+  const barrelInputs = [...barrels]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([file, state]) => [
+      file,
+      state.sideEffectFree,
+      state.packageJson ?? null,
+      [...state.exports.values()].map((exp) => [exp.name, exp.kind, exp.file]),
+    ]);
+  const setupInputs = setupFiles.map((file) => {
+    try {
+      return [file, readFileSync(file, "utf8")];
+    } catch {
+      return [file, null];
+    }
+  });
+  return createHash("sha256").update(JSON.stringify([barrelInputs, setupInputs])).digest("hex");
+}
+
 /**
  * Rewrites a static named import of a generated barrel into imports of the member files the barrel re-exports the
  * names from, in test files only. Namespace, default, bare, type-only, unknown-name and attributed imports, imports in
- * a file that mocks the barrel, and imports of a barrel whose package does not declare `"sideEffects": false` keep the
- * barrel; each file reports how many it kept and why.
+ * a file that mocks the barrel, imports of a barrel any setup file mocks, and imports of a barrel whose package does
+ * not declare `"sideEffects": false` keep the barrel; each file reports how many it kept and why.
  */
 function createImportRewriter(info: (line: string) => void, warn: (line: string) => void): ImportRewriter {
   let barrels = new Map<string, BarrelState>();
+  const projects: VitestProject[] = [];
+  let generated = false;
+  let digest: string | undefined;
+  let setupMocked: Promise<Set<string>> | undefined;
+
+  function setupFiles(): string[] {
+    return [...new Set(projects.flatMap((project) => project.config.setupFiles))].sort();
+  }
+
+  /** Whether `file` is a file Vitest runs as a test: the projects' `include`/`exclude`, or the default names. */
+  function isTestFile(file: string, code: string): boolean {
+    if (projects.length === 0) {
+      return TEST_FILE.test(file);
+    }
+    return projects.some((project) => project.matchesTestGlob(file, () => code));
+  }
+
+  function rewritable(id: string, code: string): string | undefined {
+    const file = id.split("?")[0] ?? id;
+    if (barrels.size === 0 || id.includes("\0") || file.includes("/node_modules/") || !isTestFile(file, code)) {
+      return undefined;
+    }
+    return barrels.has(canonicalizeBestEffort(file)) ? undefined : file;
+  }
+
+  /** Barrels any setup file mocks: a mock there applies to every test file, so no test file may skip those barrels. */
+  async function mockedInSetup(ctx: VitestTransformContext): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const setup of setupFiles()) {
+      let text: string;
+      try {
+        text = readFileSync(setup, "utf8");
+      } catch {
+        warn(`firkin: warn kept every barrel import: cannot read setup file ${display(setup)}`);
+        for (const barrel of barrels.keys()) {
+          out.add(barrel);
+        }
+        continue;
+      }
+      for (const match of text.matchAll(SETUP_MOCK)) {
+        const barrel = await barrelFor(ctx, match[2] ?? "", setup);
+        if (barrel !== undefined) {
+          out.add(barrel);
+        }
+      }
+    }
+    return out;
+  }
 
   async function barrelFor(
     ctx: VitestTransformContext,
@@ -243,11 +354,8 @@ function createImportRewriter(info: (line: string) => void, warn: (line: string)
     code: string,
     id: string,
   ): Promise<{ code: string; map: null } | null> {
-    const file = id.split("?")[0] ?? id;
-    if (barrels.size === 0 || id.includes("\0") || file.includes("/node_modules/") || !TEST_FILE.test(file)) {
-      return null;
-    }
-    if (barrels.has(canonicalizeBestEffort(file))) {
+    const file = rewritable(id, code);
+    if (file === undefined) {
       return null;
     }
     const program = this.parse(code);
@@ -265,7 +373,8 @@ function createImportRewriter(info: (line: string) => void, warn: (line: string)
       return null;
     }
 
-    const mocked = new Set<string>();
+    setupMocked ??= mockedInSetup(this);
+    const mocked = new Set(await setupMocked);
     for (const spec of mockedSpecifiers(program)) {
       const barrel = await barrelFor(this, spec, file);
       if (barrel !== undefined) {
@@ -313,9 +422,32 @@ function createImportRewriter(info: (line: string) => void, warn: (line: string)
   return {
     update(result: GenerateResult): void {
       barrels = buildBarrels(result);
+      generated = true;
+      digest = undefined;
+      setupMocked = undefined;
     },
     plugin(): VitestImportRewritePlugin {
-      return { name: "firkin:vitest-imports", transform };
+      return {
+        name: "firkin:vitest-imports",
+        // Vitest's on-disk module cache keys a transform by the file's own content, so a rewrite must also be keyed
+        // by the barrel export maps, package gates and setup files it read, or a later run reuses a stale one.
+        configureVitest(context: VitestConfigureContext): void {
+          projects.push(context.project);
+          digest = undefined;
+          context.defineCacheKeyGenerator?.(({ id, sourceCode }) => {
+            if (!generated) {
+              // Before the first generate a test file's rewrite is unknown, so it must not be cached at all.
+              return isTestFile(id.split("?")[0] ?? id, sourceCode) ? false : undefined;
+            }
+            if (rewritable(id, sourceCode) === undefined) {
+              return undefined;
+            }
+            digest ??= rewriteInputsDigest(barrels, setupFiles());
+            return digest;
+          });
+        },
+        transform,
+      };
     },
   };
 }

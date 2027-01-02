@@ -68,7 +68,7 @@ const context = {
 };
 
 /** Runs the plugin pair under `VITEST` (or not), generates once, and returns a transform for test files. */
-async function setup(exports, { packageJson, vitest = true } = {}) {
+async function setup(exports, { packageJson, vitest = true, project } = {}) {
   const pkg = makePackage(exports, packageJson);
   const stdout = [];
   const stderr = [];
@@ -92,12 +92,28 @@ async function setup(exports, { packageJson, vitest = true } = {}) {
     }
   }
   const [base, rewrite] = plugins;
+  // Vitest calls `configureVitest`, and may ask for cache keys, before the base plugin's first generate.
+  const generators = [];
+  const cacheKey = (file) => generators.map((generate) => generate({ id: path.join(pkg.root, file), sourceCode: "" }));
+  let keyBeforeGenerate;
+  if (project !== undefined) {
+    rewrite.configureVitest({ project: project(pkg.root), defineCacheKeyGenerator: (g) => generators.push(g) });
+    keyBeforeGenerate = { test: cacheKey("test/a.test.ts"), source: cacheKey("src/a.ts") };
+  }
   await base.buildStart();
   const transform = (code, file = "test/a.test.ts") => rewrite.transform.call(context, code, path.join(pkg.root, file));
-  return { ...pkg, base, rewrite, transform, stdout, stderr };
+  return { ...pkg, base, rewrite, transform, cacheKey, keyBeforeGenerate, stdout, stderr };
 }
 
 const src = (root, file) => JSON.stringify(path.join(root, "src", file));
+
+/** A Vitest project whose `include` is `check/**\/*.check.ts` and whose setup files are `setupFiles` under the root. */
+const checkProject =
+  (setupFiles = []) =>
+  (root) => ({
+    config: { setupFiles: setupFiles.map((file) => path.join(root, file)) },
+    matchesTestGlob: (id) => id.startsWith(path.join(root, "check")) && id.endsWith(".check.ts"),
+  });
 
 describe("firkinVitestPlugin", () => {
   it("returns the firkin Vite plugin unchanged in shape, then the import rewrite", async () => {
@@ -204,5 +220,62 @@ describe("firkinVitestPlugin", () => {
     assert.equal(await transform(code), null);
     assert.equal(stdout.length, 1);
     assert.match(stdout[0], /\(bare 2, attributes 1\)$/);
+  });
+
+  it("keeps every barrel import of a file that mocks the barrel through an alias of vi", async () => {
+    const { transform, stdout } = await setup([["a", "value", "a.ts"]]);
+    const code =
+      'import { vi as v } from "vitest";\nimport { a } from "../src/index.ts";\nv.mock("../src/index.ts");\n';
+    assert.equal(await transform(code), null);
+    assert.match(stdout[0], /\(mocked 1\)$/);
+  });
+
+  it("keeps a barrel in every test file when a setup file mocks it, under any callee name", async () => {
+    const { root, transform, stdout } = await setup(
+      [
+        ["a", "value", "a.ts"],
+        ["b", "value", "b.ts"],
+      ],
+      { project: checkProject(["setup.ts"]) },
+    );
+    writeFileSync(path.join(root, "setup.ts"), 'import { vi as v } from "vitest";\nv.mock("./src/index.ts");\n');
+    assert.equal(await transform('import { a } from "../src/index.ts";\n', "check/a.check.ts"), null);
+    assert.match(stdout[0], /check\/a\.check\.ts \(mocked 1\)$/);
+  });
+
+  it("rewrites the files the Vitest project's include and exclude select, not the default test names", async () => {
+    const { root, transform } = await setup([["a", "value", "a.ts"]], { project: checkProject() });
+    assert.equal(await transform('import { a } from "../src/index.ts";\n', "test/a.test.ts"), null);
+    const out = await transform('import { a } from "../src/index.ts";\n', "check/a.check.ts");
+    assert.equal(out.code, `import { a } from ${src(root, "a.ts")};\n`);
+  });
+
+  it("keys Vitest's module cache for test files by the export maps, sideEffects gates and setup files", async () => {
+    const pkg = await setup([["a", "value", "a.ts"]], { project: checkProject(["setup.ts"]) });
+    assert.deepEqual(pkg.keyBeforeGenerate, { test: [undefined], source: [undefined] });
+    assert.deepEqual(pkg.cacheKey("src/a.ts"), [undefined]);
+    const keys = [pkg.cacheKey("check/a.check.ts?v=1")[0]];
+    assert.match(keys[0], /^[0-9a-f]{64}$/);
+    assert.deepEqual(pkg.cacheKey("check/b.check.ts"), [keys[0]]);
+
+    const regenerate = async () => {
+      await pkg.base.buildStart();
+      keys.push(pkg.cacheKey("check/a.check.ts")[0]);
+    };
+    pkg.result.entries[0].exports[0].file = path.join(pkg.root, "src", "a2.ts");
+    await regenerate();
+    writeFileSync(path.join(pkg.root, "package.json"), JSON.stringify({ name: "pkg" }));
+    await regenerate();
+    writeFileSync(path.join(pkg.root, "setup.ts"), 'vi.mock("./src/index.ts");\n');
+    await regenerate();
+    await regenerate();
+    assert.equal(new Set(keys).size, 4);
+    assert.equal(keys[3], keys[4]);
+  });
+
+  it("bails a test file out of Vitest's module cache until the barrels are generated", async () => {
+    const everyFile = (root) => ({ ...checkProject()(root), matchesTestGlob: (id) => id.endsWith(".test.ts") });
+    const pkg = await setup([["a", "value", "a.ts"]], { project: everyFile });
+    assert.deepEqual(pkg.keyBeforeGenerate, { test: [false], source: [undefined] });
   });
 });

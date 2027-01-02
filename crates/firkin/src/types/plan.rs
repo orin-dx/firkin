@@ -196,6 +196,8 @@ pub struct EntryGenerateResult {
     pub changed: bool,
     /// Number of exported symbols.
     pub export_count: usize,
+    /// Each name the barrel emits with the member file it re-exports it from, sorted by name bytes.
+    pub exports: Vec<BarrelExport>,
     /// Counts of exports left out of the barrel keyed by reason.
     pub omitted_exports: BTreeMap<OmitReason, usize>,
     /// Excluded file counts by reason.

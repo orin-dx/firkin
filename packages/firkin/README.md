@@ -87,11 +87,12 @@ export default defineConfig({
 });
 ```
 
-`firkinVitestPlugin(options)` is the Vite plugin plus one step that runs only under Vitest and only in test files (`*.test.*`, `*.spec.*`): `import { a, b as c } from "../src/index"` becomes an import of each name from the member file the barrel re-exports it from. A test then loads the modules it uses instead of every module behind the barrel, and coverage lists only those files. On a 500-module package with 30 tests importing one to three names, summed collect time fell by about 96% and coverage went from 501 files to 51.
+`firkinVitestPlugin(options)` is the Vite plugin plus one step that runs only under Vitest and only in the files Vitest runs as tests (its `include`/`exclude`): `import { a, b as c } from "../src/index"` becomes an import of each name from the member file the barrel re-exports it from. A test then loads the modules it uses instead of every module behind the barrel, and coverage lists only those files. On a 500-module package with 30 tests importing one to three names, summed collect time fell by about 96% and coverage went from 501 files to 51.
 
 - It rewrites only when the barrel's nearest `package.json` declares `"sideEffects": false`, the same promise that lets a bundler skip unused re-exports. Otherwise it keeps the imports and warns once per barrel.
 - Modules under test keep their barrel imports, so `vi.mock` of the barrel still reaches them.
-- It keeps the barrel import, and logs a count per file, for namespace (`import * as`), default and bare (`import "./index"`) imports, imports with attributes, a name the barrel exports only as a type, a name it does not export, and every import of a barrel the file passes to `vi.mock` or `vi.doMock`.
+- It keeps the barrel import, and logs a count per file, for namespace (`import * as`), default and bare (`import "./index"`) imports, imports with attributes, a name the barrel exports only as a type, a name it does not export, and every import of a barrel the file passes to `vi.mock` or `vi.doMock` (also through `import { vi as v } from "vitest"`). A barrel that a `setupFiles` module mocks is never rewritten in any test file.
+- Vitest's on-disk module cache (`fsModuleCache`) is keyed by the barrels' export maps, their `sideEffects` gates and the setup files, so moving an export or editing `package.json` re-rewrites on the next run.
 - Type-only imports are already erased when it runs. Dynamic `import()` and `export ... from` of the barrel are left as written.
 
 ## Native binding

@@ -17,6 +17,7 @@ fn sample_generate_entry(name: &str, file: Utf8PathBuf, changed: bool, export_co
         content: String::new(),
         changed,
         export_count,
+        exports: Vec::new(),
         excluded_counts: BTreeMap::new(),
         diagnostics: Vec::new(),
         omitted_exports: BTreeMap::new(),

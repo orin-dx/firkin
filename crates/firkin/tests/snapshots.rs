@@ -29,6 +29,7 @@ fn sample_generate_fixture() -> (Utf8PathBuf, Vec<EntryGenerateResult>, RunStats
             content: String::new(),
             changed: true,
             export_count: 3,
+            exports: Vec::new(),
             excluded_counts,
             diagnostics: vec![Diagnostic::new(
                 DiagnosticLevel::Warn,
@@ -44,6 +45,7 @@ fn sample_generate_fixture() -> (Utf8PathBuf, Vec<EntryGenerateResult>, RunStats
             content: String::new(),
             changed: false,
             export_count: 2,
+            exports: Vec::new(),
             excluded_counts: BTreeMap::new(),
             diagnostics: Vec::new(),
             omitted_exports: BTreeMap::new(),
@@ -871,6 +873,7 @@ fn truncation_marker_is_counted_across_text_and_toon() {
                 content: String::new(),
                 changed,
                 export_count,
+                exports: Vec::new(),
                 excluded_counts: BTreeMap::new(),
                 diagnostics: Vec::new(),
                 omitted_exports: BTreeMap::new(),

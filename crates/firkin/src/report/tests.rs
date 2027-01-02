@@ -8,8 +8,8 @@ use super::*;
 use crate::config::ProjectOverrides;
 use crate::session::Session;
 use crate::types::{
-    CyclePolicy, EntryPlan, ExcludeReason, FileDecision, ProjectSettings, Provenanced, ResolvedEntry,
-    ResolvedExtension, TypeFormat, ValueSource,
+    BarrelExport, CyclePolicy, EntryPlan, ExcludeReason, ExportKind, FileDecision, ProjectSettings, Provenanced,
+    ResolvedEntry, ResolvedExtension, TypeFormat, ValueSource,
 };
 
 #[test]
@@ -141,12 +141,14 @@ fn generate_and_verify_reports_aggregate_counts_and_filter_derived() {
     let mut excluded_counts = BTreeMap::new();
     excluded_counts.insert(ExcludeReason::DefaultFloor, 2);
 
+    let a_export = BarrelExport { name: "a".to_owned(), kind: ExportKind::Value, file: base.join("src/a.ts") };
     let gen_entries = vec![EntryGenerateResult {
         name: "index".to_owned(),
         file: base.join("src/index.ts"),
         content: String::new(),
         changed: true,
         export_count: 4,
+        exports: vec![a_export.clone()],
         excluded_counts,
         diagnostics: vec![Diagnostic::new(
             DiagnosticLevel::Error,
@@ -162,6 +164,7 @@ fn generate_and_verify_reports_aggregate_counts_and_filter_derived() {
 
     let gen_report = GenerateReport::from_results(&base, &gen_entries, &project_diags, &stats, false);
     assert_eq!(gen_report.written, 1);
+    assert_eq!(gen_report.entries[0].exports, vec![a_export]);
     assert_eq!(gen_report.unchanged, 0);
     assert_eq!(gen_report.skipped_files.get("default floor (test/story/spec/.d.ts)"), Some(&2));
     assert_eq!(gen_report.diagnostics.len(), 1);

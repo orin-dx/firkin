@@ -8,7 +8,8 @@
 
 - On a 500-module package, summed collect time fell by about 96% and coverage lists 51 files instead of 501.
 - It rewrites only when the barrel's `package.json` declares `"sideEffects": false`; otherwise it warns once and leaves imports alone.
-- Only test files (`*.test.*`, `*.spec.*`) are rewritten, so code under test still sees a `vi.mock` of the barrel.
-- Namespace, default and bare imports, type-only names, and imports of a barrel the file passes to `vi.mock` keep the barrel, and each file logs how many it kept and why.
+- Only the files Vitest runs as tests (its `include`/`exclude`) are rewritten, so code under test still sees a `vi.mock` of the barrel.
+- Namespace, default and bare imports, type-only names, and imports of a barrel the file (under any alias of `vi`) or any setup file passes to `vi.mock` keep the barrel, and each file logs how many it kept and why.
+- With Vitest's `fsModuleCache` on, a test file's cached rewrite is keyed by the barrels' export maps, `sideEffects` gates and setup files, so the next run picks up a moved export or an edited `package.json`.
 - Native addon: each `generate` entry result gains `exports`, every name the barrel emits with its `kind` and the absolute `file` it is re-exported from.
-- Library: `EntryPlan` gains `exports`, a `Vec` of the new `types::BarrelExport` (`name`, `kind`, `file`).
+- Library: `EntryPlan`, `EntryGenerateResult` and `report::GenerateEntryReport` gain `exports`, a `Vec` of the new `types::BarrelExport` (`name`, `kind`, `file`).
