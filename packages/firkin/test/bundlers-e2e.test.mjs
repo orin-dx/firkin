@@ -20,7 +20,7 @@ import { rolldown } from "rolldown";
 import { build as viteBuild, createServer as viteCreateServer } from "vite";
 
 const USE_DIST = process.env.FIRKIN_TEST_DIST === "1";
-const { firkinPlugin, firkinRolldownPlugin } = await import(
+const { firkinPlugin, firkinRolldownPlugin, firkinVitestPlugin } = await import(
   USE_DIST ? "../dist/index.js" : "../src/index.ts"
 );
 
@@ -420,6 +420,56 @@ describe("real Vite and Rolldown bundler E2E with native firkin addon", () => {
           );
           assert.equal(readFileSync(barrelB, "utf8"), 'export { B } from "./b";\n');
           assert.equal(statSync(barrelB).mtimeMs, barrelBStat.mtimeMs);
+        } finally {
+          await server.close();
+        }
+      },
+    );
+  });
+
+  it("real vite.createServer under VITEST loads only the member files a test imports from the barrel", async (t) => {
+    const binding = loadBindingOrSkip(t);
+    if (binding === null) {
+      return;
+    }
+
+    await withTempProject(
+      {
+        "package.json": `${JSON.stringify({ name: "vitest-e2e", type: "module", sideEffects: false }, null, 2)}\n`,
+        "src/a.ts": "export const a = 1;\nexport interface Shape { id: number }\n",
+        "src/renamed.ts": "const inner = 41;\nexport { inner as answer };\n",
+        "src/heavy.ts": "export const heavy = (() => { throw new Error('heavy.ts must not load'); })();\n",
+        "test/a.test.ts":
+          'import { a, type Shape } from "../src/index";\nimport { answer } from "../src/index";\n' +
+          "const s: Shape = { id: a };\nexport const seen = [s.id, answer];\n",
+      },
+      async (cwd) => {
+        const saved = process.env.VITEST;
+        process.env.VITEST = "true";
+        let plugins;
+        try {
+          plugins = firkinVitestPlugin({ cwd, header: false }, { binding, stdout: () => {}, stderr: () => {} });
+        } finally {
+          if (saved === undefined) {
+            delete process.env.VITEST;
+          } else {
+            process.env.VITEST = saved;
+          }
+        }
+        const server = await viteCreateServer({
+          root: cwd,
+          configFile: false,
+          logLevel: "silent",
+          optimizeDeps: { noDiscovery: true },
+          server: { middlewareMode: true, watch: null },
+          plugins,
+        });
+        try {
+          await server.pluginContainer.buildStart({});
+          const mod = await server.ssrLoadModule(path.join(cwd, "test/a.test.ts"));
+          assert.deepEqual(mod.seen, [1, 41]);
+          const loaded = [...server.moduleGraph.idToModuleMap.keys()].map((id) => path.relative(cwd, id)).sort();
+          assert.deepEqual(loaded, ["src/a.ts", "src/renamed.ts", "test/a.test.ts"]);
         } finally {
           await server.close();
         }

@@ -36,6 +36,10 @@
     "./rolldown-plugin": {
       "types": "./dist/rolldown-plugin.d.ts",
       "import": "./dist/rolldown-plugin.js"
+    },
+    "./vitest": {
+      "types": "./dist/vitest-plugin.d.ts",
+      "import": "./dist/vitest-plugin.js"
     }
   },
   "optionalDependencies": {

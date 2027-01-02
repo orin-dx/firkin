@@ -55,11 +55,21 @@ export interface RunStats {
   resolversCreated: number;
 }
 
+export interface BarrelExport {
+  /** Exported name; importing it from `file` gives the same binding as importing it from the barrel. */
+  name: string;
+  kind: "value" | "type";
+  /** Canonical absolute path of the member file the barrel re-exports `name` from. */
+  file: string;
+}
+
 export interface GenerateEntryResult {
   name: string;
   file: string;
   changed: boolean;
   exportCount: number;
+  /** Each name the barrel emits with the member file it re-exports it from, sorted by name bytes. */
+  exports: BarrelExport[];
   diagnostics: Diagnostic[];
 }
 

@@ -27,6 +27,7 @@ fn dummy_project_plan(project_root: &Utf8Path, output_paths: &[Utf8PathBuf]) -> 
             content: String::new(),
             export_count: 0,
             export_names: Vec::new(),
+            exports: Vec::new(),
             inputs: Vec::new(),
             matched_files: Vec::new(),
             excluded_counts: BTreeMap::new(),

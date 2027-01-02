@@ -12,7 +12,10 @@ use std::sync::LazyLock;
 use camino::{Utf8Path, Utf8PathBuf};
 use firkin::error::FirkinError;
 use firkin::report::{ExplainReport, GenerateReport, ReportDiagnostic, VerifyReport};
-use firkin::types::{CyclePolicy, DepthMode, EntriesMode, OverrideSource, RunStats, SpecifierExtension, TypeFormat};
+use firkin::types::{
+    BarrelExport, CyclePolicy, DepthMode, EntriesMode, ExportKind, OverrideSource, RunStats, SpecifierExtension,
+    TypeFormat,
+};
 use firkin::{
     EntryOverride, ExecutionTarget, FileIoError, FileIoOp, ProjectOverrides, Session, into_utf8_path, resolve_path,
 };
@@ -32,9 +35,10 @@ mod target;
 #[cfg(feature = "panic-trigger")]
 pub use ffi::panic_trigger::{panic_for_test, panic_for_test_async};
 pub use ffi::{
-    GenerateTask, NapiDiagnostic, NapiEntryOverride, NapiExplainEntry, NapiExplainResult, NapiExplainSetting,
-    NapiFileExplain, NapiGenerateEntryResult, NapiGenerateResult, NapiOptions, NapiRunStats, NapiVerifyEntryResult,
-    NapiVerifyResult, NapiWorkspaceOptions, clear_cache, explain, generate, generate_async, verify,
+    GenerateTask, NapiBarrelExport, NapiDiagnostic, NapiEntryOverride, NapiExplainEntry, NapiExplainResult,
+    NapiExplainSetting, NapiFileExplain, NapiGenerateEntryResult, NapiGenerateResult, NapiOptions, NapiRunStats,
+    NapiVerifyEntryResult, NapiVerifyResult, NapiWorkspaceOptions, clear_cache, explain, generate, generate_async,
+    verify,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +244,14 @@ pub(crate) fn explain_with_session(
     Ok(convert_explain_report(&report))
 }
 
+fn convert_barrel_export(export: &BarrelExport) -> NapiBarrelExport {
+    let kind = match export.kind {
+        ExportKind::Value => "value",
+        ExportKind::Type => "type",
+    };
+    NapiBarrelExport { name: export.name.clone(), kind: kind.to_owned(), file: export.file.as_str().to_owned() }
+}
+
 /// Runs `call`, turning a panic into a JavaScript `Error` so it never unwinds across the FFI edge.
 ///
 /// `#[napi(catch_unwind)]` covers work on the JavaScript thread only; an async task's `compute` runs on a libuv
@@ -262,14 +274,17 @@ fn convert_generate_report(report: &GenerateReport, planned: &PlannedTarget) -> 
         unplanned_roots: planned.unplanned_roots(),
         member_parent_dirs: planned.member_parent_dirs(),
         workspace_markers: planned.workspace_markers(),
+        // The report holds one entry per planned entry, in plan order.
         entries: report
             .entries
             .iter()
-            .map(|entry| NapiGenerateEntryResult {
+            .zip(planned.plans.iter().flat_map(|plan| &plan.entries))
+            .map(|(entry, plan)| NapiGenerateEntryResult {
                 name: entry.name.clone(),
                 file: entry.file.clone(),
                 changed: entry.changed,
                 export_count: to_u32(entry.export_count),
+                exports: plan.exports.iter().map(convert_barrel_export).collect(),
                 diagnostics: entry.diagnostics.iter().map(convert_diagnostic).collect(),
             })
             .collect(),

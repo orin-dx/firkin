@@ -247,6 +247,15 @@ What [08](08-napi-and-plugins.md) said and what changed:
 
 - **TOON error blocks** ([07](07-cli-and-output.md#errors)). michi 0.14 dropped `exit_code` from error blocks and removed `DomainError::exit_code()`; 0.13 removed `AgentResponse::as_error()`, which marked JSON and MCP as an error while the text read as a success. Fix: firkin no longer rewrites an `exit_code` line into TOON errors, since the process exit status already says it, and a failing TOON report leads with a `DomainError` block so the text reads as a failure.
 
+## Vitest import rewrite, 0.3 (2027-01-01)
+
+Spike in `.scratch/vitest-rewrite/`: 500 modules behind one barrel, 30 Vitest 5.1 files importing one to three names. Summed collect time fell from 22 to 156 s to 0.8 to 5.5 s, modules loaded per file from 500 to 1 to 5, v8 coverage from 501 files to 51. What [ADR 0005](../adr/0005-module-facts-with-binding-identity.md) implied and what changed:
+
+- **Target file** ([08](08-napi-and-plugins.md#vitest-import-rewrite)). Wrong: ADR 0005 said the rewrite's "barrel-to-declaring-file map falls out of the plan". An `ExportOrigin` names the declaring file and the binding's local name, and `const inner = 1; export { inner as answer }` exports no `inner`. Fix: the rewrite imports each name, under the barrel's name for it, from the member file the barrel re-exports it from. That is one hop, always importable, and what each plan already chose. The result carries it as `exports` per entry.
+- **Side effects.** Skipping the barrel skips its other member files, so a test that relies on a member's top-level code fails (reproduced). Fix: rewrite only when the barrel's nearest `package.json` declares `"sideEffects": false`, the promise bundlers already rely on to skip unused re-exports; otherwise warn once and keep the imports.
+- **Mocks.** `vi.mock` of the barrel no longer applies once the import names member files (reproduced). Fix: a file that mocks a barrel keeps its imports of it, and only test files are rewritten, so a module under test that imports the barrel still sees the mock. The transform runs in normal order, after TypeScript is stripped, so type-only imports are already gone and `vi.mock` is not yet hoisted.
+- **Namespaces and defaults.** The barrel never re-exports `default` and never emits `export *`, and `export * as ns` in a member is a named binding like any other. `import * as` and default imports of a barrel are kept and counted.
+
 ## Open questions
 
 1. **License. Resolved: MIT.** The owner first proposed "MIT-NC", which is not a defined license. FSL-1.1-MIT was the alternative, since the sibling repos use it. MIT was chosen on 2026-12-25 because firkin is consumed as a build dependency and bundler plugin, and the owner has no concern about competing use of firkin itself. `LICENSE` and `Cargo.toml` are MIT. `deny.toml` still allows FSL-1.1-MIT because `michi` is a dependency under it.

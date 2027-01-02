@@ -9,8 +9,8 @@ use oxc_syntax::identifier::is_identifier_name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::types::{
-    Diagnostic, DiagnosticCode, DiagnosticLevel, ExportItem, ExportKind, ExportOrigin, FileExports, OmitReason,
-    RelativePath, ResolvedExtension, TypeFormat,
+    BarrelExport, Diagnostic, DiagnosticCode, DiagnosticLevel, ExportItem, ExportKind, ExportOrigin, FileExports,
+    OmitReason, RelativePath, ResolvedExtension, TypeFormat,
 };
 
 /// Deterministic header comment prepended to non-empty generated barrels when enabled.
@@ -38,6 +38,8 @@ pub struct GeneratedBarrel {
     pub export_count: usize,
     /// Sorted unique export names emitted, for comparison without re-parsing.
     pub expected_exports: Vec<String>,
+    /// Each emitted name with the member file it is re-exported from, sorted by name bytes.
+    pub exports: Vec<BarrelExport>,
     /// Counts of exports member files declare that the barrel leaves out, keyed by reason.
     pub omitted: BTreeMap<OmitReason, usize>,
     /// Names from [`GenerateOptions::omit`] that at least one member file exports.
@@ -240,6 +242,14 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let chosen = choose_emitting_files(&coalesced, &mut diagnostics);
     let expected_exports: BTreeSet<String> = chosen.keys().map(|name| (*name).to_owned()).collect();
+    let exports: Vec<BarrelExport> = chosen
+        .iter()
+        .map(|(name, &(idx, kind))| BarrelExport {
+            name: (*name).to_owned(),
+            kind,
+            file: coalesced[idx].0.abs_path.clone(),
+        })
+        .collect();
     let per_file_surviving: Vec<(&FileExports, Vec<(&str, ExportKind)>)> = coalesced
         .iter()
         .enumerate()
@@ -262,6 +272,7 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
             content: String::new(),
             export_count: 0,
             expected_exports: Vec::new(),
+            exports: Vec::new(),
             omitted,
             matched_omit,
             diagnostics,
@@ -280,6 +291,7 @@ pub fn generate_barrel(files: &[FileExports], opts: &GenerateOptions<'_>) -> Gen
         content,
         export_count,
         expected_exports: expected_exports.into_iter().collect(),
+        exports,
         omitted,
         matched_omit,
         diagnostics,

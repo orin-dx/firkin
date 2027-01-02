@@ -115,6 +115,8 @@ export default defineConfig({
 
 Plugins inherit entries from `build.lib.entry` / `input` automatically, watch file additions and removals during dev, and reuse a process-lifetime parse cache.
 
+In `vitest.config.ts`, `firkinVitestPlugin()` from `@orin-dx/firkin/vitest` also rewrites a test's named barrel imports to the files that export them, so each test loads only what it uses. It applies to packages that declare `"sideEffects": false`; see [packages/firkin](packages/firkin/README.md#vitest-import-rewrite).
+
 ## Performance
 
 Real subprocess wall-clock medians (4.3 MB native binary, macOS arm64, zero Node or TypeScript runtime dependency):
